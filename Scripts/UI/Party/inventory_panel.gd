@@ -7,11 +7,19 @@ extends Control
 
 signal closed
 
-const WINDOW_SIZE := Vector2(860.0, 620.0)
+const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
+const TextureRegion = preload("res://Scripts/Core/World/texture_region_utils.gd")
+
+## 主界面占视口比例；物品图标使用统一像素尺寸并保持等比。
+const WINDOW_RATIO := Vector2(0.80, 0.80)
+const MIN_WINDOW_SIZE := Vector2(860.0, 620.0)
+const MAX_WINDOW_SIZE := Vector2(1580.0, 900.0)
+const ITEM_ICON_SIZE: int = 40
 
 var _context: WorldContext = null
 var _selected_item_id: String = ""
 
+var _window: PanelContainer = null
 var _gold_label: Label = null
 var _item_list: VBoxContainer = null
 var _empty_label: Label = null
@@ -77,7 +85,13 @@ func refresh() -> void:
 		]
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.focus_mode = Control.FOCUS_NONE
-		button.custom_minimum_size = Vector2(0.0, 36.0)
+		button.custom_minimum_size = Vector2(0.0, 52.0)
+		button.add_theme_font_size_override("font_size", 15)
+		# 图标作为按钮内容，不额外覆盖点击区域；数量仍由按钮文本展示。
+		button.icon = _item_icon_texture(item_id)
+		button.expand_icon = false
+		button.add_theme_constant_override("icon_max_width", ITEM_ICON_SIZE)
+		button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		button.pressed.connect(_on_item_pressed.bind(item_id))
 		_item_list.add_child(button)
 		_item_buttons[item_id] = button
@@ -235,6 +249,39 @@ func _item_type_text(item_id: String) -> String:
 	return "未知"
 
 
+## 物品图标统一由物品/装备配置提供；马匹按实例外观生成缩略图。
+func _item_icon_texture(item_id: String) -> Texture2D:
+	if _context == null or item_id.is_empty():
+		return null
+	if MountInstanceData.is_mount_item(item_id):
+		var instances := _context.player_profile.get_mount_instances(item_id)
+		if instances.is_empty():
+			return null
+		return MountThumbnail.build_icon_texture(
+			instances[0].coat_style_id,
+			instances[0].saddle_style_id,
+			ITEM_ICON_SIZE
+		)
+	if _context.unit_manager != null:
+		var equipment := _context.unit_manager.get_equipment_config(item_id)
+		if equipment != null:
+			return _load_icon_texture(equipment.get_icon_path())
+	if _context.item_manager != null:
+		var item := _context.item_manager.get_item_config(item_id)
+		if item != null:
+			return _load_icon_texture(item.get_icon_path())
+	return null
+
+
+func _load_icon_texture(path: String) -> Texture2D:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	var texture := load(path) as Texture2D
+	if texture == null:
+		return null
+	return TextureRegion.get_square_icon_texture(texture, ITEM_ICON_SIZE)
+
+
 func _item_description(item_id: String) -> String:
 	if _context != null and _context.unit_manager != null:
 		var equipment := _context.unit_manager.get_equipment_config(item_id)
@@ -251,6 +298,16 @@ func _item_description(item_id: String) -> String:
 	return "该物品缺少静态配置，仅显示当前持有数量。"
 
 
+func _apply_window_size() -> void:
+	if _window == null:
+		return
+	var available := get_viewport_rect().size if is_inside_tree() else Vector2.ZERO
+	var window_size := MapUiKitScript.fit_panel_size(
+		available, WINDOW_RATIO, MIN_WINDOW_SIZE, MAX_WINDOW_SIZE
+	)
+	MapUiKitScript.center_panel(_window, window_size)
+
+
 func _build() -> void:
 	var dim := ColorRect.new()
 	dim.name = "InventoryPanelDim"
@@ -259,24 +316,18 @@ func _build() -> void:
 	_set_full_rect(dim)
 	add_child(dim)
 
-	var window := PanelContainer.new()
-	window.name = "InventoryPanelWindow"
-	window.anchor_left = 0.5
-	window.anchor_top = 0.5
-	window.anchor_right = 0.5
-	window.anchor_bottom = 0.5
-	window.offset_left = -WINDOW_SIZE.x * 0.5
-	window.offset_top = -WINDOW_SIZE.y * 0.5
-	window.offset_right = WINDOW_SIZE.x * 0.5
-	window.offset_bottom = WINDOW_SIZE.y * 0.5
-	add_child(window)
+	_window = PanelContainer.new()
+	_window.name = "InventoryPanelWindow"
+	_apply_window_size()
+	resized.connect(_apply_window_size)
+	add_child(_window)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 20)
 	margin.add_theme_constant_override("margin_right", 20)
 	margin.add_theme_constant_override("margin_top", 16)
 	margin.add_theme_constant_override("margin_bottom", 16)
-	window.add_child(margin)
+	_window.add_child(margin)
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)

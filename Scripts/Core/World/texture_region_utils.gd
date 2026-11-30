@@ -11,6 +11,7 @@ extends RefCounted
 
 static var _used_rect_cache: Dictionary = {}
 static var _trimmed_texture_cache: Dictionary = {}
+static var _square_icon_cache: Dictionary = {}
 
 
 ## 返回贴图非透明像素范围；无有效像素或读取失败时回退到整张贴图。
@@ -60,10 +61,57 @@ static func get_effective_size(texture: Texture2D) -> Vector2:
 	return Vector2(get_used_rect(texture).size)
 
 
+## 把非透明区域等比缩放进 target_size 方形画布并居中，供按钮图标等固定尺寸使用。
+## 使用最近邻缩放保持像素风；结果按“贴图路径 + 尺寸”缓存。
+static func get_square_icon_texture(
+	texture: Texture2D, target_size: int
+) -> Texture2D:
+	if texture == null or target_size <= 0:
+		return get_trimmed_texture(texture)
+	var key: String = "%s|square|%d" % [_texture_key(texture), target_size]
+	if _square_icon_cache.has(key):
+		return _square_icon_cache[key] as Texture2D
+
+	var used := get_used_rect(texture)
+	var image := texture.get_image()
+	if image == null or used.size.x <= 0 or used.size.y <= 0:
+		var fallback := get_trimmed_texture(texture)
+		_square_icon_cache[key] = fallback
+		return fallback
+	if image.is_compressed():
+		image.decompress()
+	if image.get_format() != Image.FORMAT_RGBA8:
+		image.convert(Image.FORMAT_RGBA8)
+
+	var region := image.get_region(used)
+	var factor: float = minf(
+		float(target_size) / float(region.get_width()),
+		float(target_size) / float(region.get_height())
+	)
+	var target_width: int = maxi(1, int(round(region.get_width() * factor)))
+	var target_height: int = maxi(1, int(round(region.get_height() * factor)))
+	region.resize(target_width, target_height, Image.INTERPOLATE_NEAREST)
+
+	var canvas := Image.create(target_size, target_size, false, Image.FORMAT_RGBA8)
+	canvas.fill(Color(0.0, 0.0, 0.0, 0.0))
+	canvas.blit_rect(
+		region,
+		Rect2i(Vector2i.ZERO, Vector2i(target_width, target_height)),
+		Vector2i(
+			(target_size - target_width) >> 1,
+			(target_size - target_height) >> 1
+		)
+	)
+	var result := ImageTexture.create_from_image(canvas)
+	_square_icon_cache[key] = result
+	return result
+
+
 ## 清空缓存；只用于测试或资源热重载。
 static func clear_cache() -> void:
 	_used_rect_cache.clear()
 	_trimmed_texture_cache.clear()
+	_square_icon_cache.clear()
 
 
 static func _texture_key(texture: Texture2D) -> String:

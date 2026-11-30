@@ -344,7 +344,8 @@ Continue / Load Game
 | `party_position_changed` | `party_id` | `WorldMapManager` | 大地图图标 |
 | `party_arrived` | `party_id` | `WorldMapManager` | 大地图（只对玩家部队触发到达暂停） |
 | `party_battle_state_changed` | `party_id`, `battle_state` | `BattleManager` | 大地图图标、UI |
-| `faction_relations_changed` | 无 | `FactionManager`（玩家宣战）、`KingdomManager`（战争/附庸变化） | 大地图部队外环与建筑名称底板 |
+| `faction_relations_changed` | 无 | `FactionManager`（玩家宣战）、`KingdomManager`（战争/结盟/附庸变化） | 大地图部队外环与建筑名称底板、王国系统入口 |
+| `kingdom_policy_changed` | `kingdom_id`, `policy_id`, `enabled` | `KingdomManager.set_policy_enabled()` | 预留统一政策效果系统；当前无订阅者 |
 | `settlement_interaction_requested` | `settlement_id` | 大地图输入/交互 | 地点面板 |
 | `settlement_entered` | `settlement_id`, `party_id` | `WorldMap` | 世界日志 |
 | `settlement_exited` | `settlement_id`, `party_id` | `VillageScene` | 世界日志 |

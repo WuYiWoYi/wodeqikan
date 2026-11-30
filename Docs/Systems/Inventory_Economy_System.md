@@ -168,10 +168,14 @@
 - 实现：`Scripts/UI/Party/inventory_panel.gd`（`InventoryPanel`）。
 - 只读展示 `PlayerProfile`：
   - 当前金币；
-  - 物品名称、类型、持有数量；
+  - 物品贴图、名称、类型、持有数量；
   - 选中物品的描述（装备显示槽位与属性加成，普通物品显示 `ItemConfig.description`）。
-- 同 ID 物品合并为一个条目；数量为 0 的物品不显示。
+- 每个条目左侧显示固定 40×40 图标，名称、类型与数量在图标右侧；图标只作为按钮内容，不改变整行点击区域。
+- 图标按物品 ID 关联，不在 UI 中按名称判断：马匹优先使用 `MountThumbnail.build_icon_texture()` 按实例毛色/马鞍合成缩略图；其余装备读取 `EquipmentConfig.icon_texture_path`，普通物品读取 `ItemConfig.icon_texture_path`。路径缺失或加载失败时不显示图标。
+- 所有图标经 `TextureRegionUtils.get_square_icon_texture()` 去除透明边距、等比缩放并居中到方形画布，保持原始比例，不拉伸、不覆盖文字。
+- 同 ID 物品合并为一个条目；数量为 0 的物品不显示。马匹仍按 `mount_instances` 逐匹保存，UI 合并只影响展示，不合并实例。
 - 未注册的物品 ID 使用“未知物品（ID）”回退，不导致 UI 崩溃。
+- 窗口按视口宽高的 80% 计算并保留边距（`MapUiKit.fit_panel_size()`），列表与详情继续由容器和滚动区域排布。
 - 排序按显示名、再按物品 ID，刷新后顺序稳定。
 - 打开时压入 `PAUSE_REASON_UI_PANEL`，关闭时成对释放；不恢复 1x/2x 基础倍率。
 - 背包面板唯一的写操作是牲畜宰杀（见 4.2.1）；上/下马、晋升仍分别经过 `UnitManager.equip_mount()` / `unequip_mount()` / `promote_tier()`。

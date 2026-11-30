@@ -13,4 +13,5 @@ move_speed_bonus = 0.0
 attack_range_bonus = 0.0
 weapon_attack_range = 14.0
 visual_part = ""
+icon_texture_path = "res://art/我的骑砍临时美术/正式美术_其他/道具物品贴图/道具贴图_铁剑.png"
 allowed_unit_config_ids = Array[String]([])

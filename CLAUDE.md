@@ -67,6 +67,7 @@
 | 每日面包/草料、补给缺口、NPC 采购 | `Docs/Systems/Supply_System.md` |
 | 封地、采邑征召、税收缓存、冒险者候选人 | `Docs/Systems/Fief_Recruitment_System.md`、`Adventurer_Recruitment_System.md` |
 | 贵族/家族/王国、关系、选举、战争传播 | `Docs/Systems/Political_Hierarchy_System.md`、`Lord_System.md` |
+| 王国系统界面、家族板块、王国政策、外交 | `Docs/Systems/Political_Hierarchy_System.md` |
 | 世界日志 | `Docs/Systems/World_Log_System.md` |
 | 百科 | `Docs/Systems/Encyclopedia_System.md` |
 | 存档结构、Schema、迁移 | `Docs/Systems/Save_System.md` |

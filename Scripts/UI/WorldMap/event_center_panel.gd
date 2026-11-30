@@ -7,10 +7,14 @@ extends Control
 
 signal closed
 
-const WINDOW_SIZE := Vector2(1080.0, 640.0)
+const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
+const WINDOW_RATIO := Vector2(0.80, 0.80)
+const MIN_WINDOW_SIZE := Vector2(1080.0, 640.0)
+const MAX_WINDOW_SIZE := Vector2(1560.0, 880.0)
 const LIST_WIDTH: float = 320.0
 
 var _context: WorldContext = null
+var _window_panel: PanelContainer = null
 var _events: Array[Dictionary] = []
 var _selected_event_id: String = ""
 var _signature: String = ""
@@ -93,6 +97,16 @@ func _build_signature(events: Array[Dictionary]) -> String:
 	return "||".join(parts)
 
 
+func _apply_window_size() -> void:
+	if _window_panel == null:
+		return
+	var available := get_viewport_rect().size if is_inside_tree() else Vector2.ZERO
+	var window_size := MapUiKitScript.fit_panel_size(
+		available, WINDOW_RATIO, MIN_WINDOW_SIZE, MAX_WINDOW_SIZE
+	)
+	MapUiKitScript.center_panel(_window_panel, window_size)
+
+
 func _build() -> void:
 	var dim := ColorRect.new()
 	dim.name = "EventCenterDim"
@@ -101,24 +115,18 @@ func _build() -> void:
 	_set_full_rect(dim)
 	add_child(dim)
 
-	var panel := PanelContainer.new()
-	panel.name = "EventCenterPanel"
-	panel.anchor_left = 0.5
-	panel.anchor_top = 0.5
-	panel.anchor_right = 0.5
-	panel.anchor_bottom = 0.5
-	panel.offset_left = -WINDOW_SIZE.x * 0.5
-	panel.offset_top = -WINDOW_SIZE.y * 0.5
-	panel.offset_right = WINDOW_SIZE.x * 0.5
-	panel.offset_bottom = WINDOW_SIZE.y * 0.5
-	add_child(panel)
+	_window_panel = PanelContainer.new()
+	_window_panel.name = "EventCenterPanel"
+	_apply_window_size()
+	resized.connect(_apply_window_size)
+	add_child(_window_panel)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 20)
 	margin.add_theme_constant_override("margin_right", 20)
 	margin.add_theme_constant_override("margin_top", 16)
 	margin.add_theme_constant_override("margin_bottom", 16)
-	panel.add_child(margin)
+	_window_panel.add_child(margin)
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)

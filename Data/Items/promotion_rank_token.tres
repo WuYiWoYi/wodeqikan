@@ -8,3 +8,4 @@ item_id = "promotion_rank_token"
 display_name = "晋升凭证"
 description = "用于提升士兵兵种等级的消耗品。不提供装备外观。"
 item_type = 0
+icon_texture_path = "res://art/我的骑砍临时美术/正式美术_其他/道具物品贴图/道具贴图_晋升凭证.png"

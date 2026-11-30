@@ -28,7 +28,7 @@
 | 4 基础战斗 | 部分实现 | 实时/多方战斗、离屏小时结算、中途加入、增援、队形、结算已实现；士气、高级指挥、寻路、AI 撤退未做 |
 | 5 战斗结算与表现 | 已实现 | BattleResult、玩家角色、攻击规则、骑乘、动画、撤退、奖励、控制权转移 |
 | 6 村庄/经济/大地图 | 已实现 | 村庄小场景、对话、背包/金币/工资统计、三级兵种/晋升、世界日历、世界日志、弓箭手、大地图交互 |
-| 7 封地与政治经济 | 部分实现 | 封地所有权、采邑征召、普通/贵族冒险者招募、NPC 冒险者招募、家族面板、人口/税收缓存、贵族/家族/王国已实现；任务、训练、外交、城堡攻防、领地转让、军团、世界战争未做 |
+| 7 封地与政治经济 | 部分实现 | 封地所有权、采邑征召、普通/贵族冒险者招募、NPC 冒险者招募、家族面板、人口/税收缓存、贵族/家族/王国、王国系统界面已实现；任务、训练、外交操作、城堡攻防、领地转让、军团、世界战争未做 |
 | 8 战场/增援/政治/地图/百科 | 已实现 | 1800×1024 战场、增援、Noble/House/Kingdom、三级百科、Schema v5（旧 5000×3000 地图已被 2026-11-27 重建取代） |
 | 9 地点布局与旗帜 | 已实现 | 部队内部旗帜放大；旧 9 地点布局已被 2026-11-27 大地图重建取代 |
 | 10 战后追击/AI 助攻/大地图交互 | 已实现 | 战后冷却与追击恢复、AI 加入既有战斗、增援部署、行动意图悬浮、二次确认 |
@@ -49,6 +49,9 @@
 | 15 后续：日志折叠/玩家宣战/阵营视觉（2026-11-27） | 已实现 | 大地图日志默认折叠为最新事件文本、点击展开/点击别处折叠；玩家主动攻击按家族与王国宣战并连带敌对；部队绿/红外环与建筑名称绿/红底板统一走 `FactionManager` 玩家关系接口；个人宣战记录存入已有 `factions` 容器，不升级 Schema |
 | 15 后续：家族领地/贵族初始化（2026-11-27） | 已实现 | 领地只归属家族（`owner_house_id` 唯一权威），个人所有者字段删除并迁移旧档；17 家族 51 名 NPC 贵族各指挥一支部队，共 56 支部队；59 处家族领地；同家族全部成员可征召；3 处地名修正与六方势力名称核定 |
 | 15 后续：村庄经济升级（2026-11-28） | 已实现 | 35 村特产；动态上限 = (保底 + 特产) × 户数；每日 00:00 补上限 25%；按库存比例四段定价；猪/肉关联与非堆叠实例；宰杀得 20 肉；小数金币；大地图特产图标；Schema v11 |
+| 15 后续：部队散布与折叠日志（2026-11-30） | 已实现 | 家族部队以驻地为圆心随机散布（可通行/避开建筑/最小间距/环形兜底），不改编制与 AI；大地图折叠日志显示最近 10 条，展开态不变 |
+| 15 后续：王国系统界面（2026-11-30） | 已实现 | 大地图王国入口按玩家所属有效王国动态启用；独立覆盖层含家族/王国政策/外交三板块；家族封地与兵力实时读取；3 条配置驱动政策可启用/禁用并随王国存档；结盟关系与统一外交状态接口；Schema 不升级 |
+| 15 后续：系统界面布局与物品贴图（2026-11-30） | 已实现 | 家族条目整行可点击；政策/外交改为左列表右详情；王国/部队/背包/家族/事件中心/市场/酒馆/雇佣兵窗口按视口约 78–86% 放大并保留边距；物品贴图按配置 ID 关联，新增晋升凭证/铁剑图标，马匹按实例外观合成缩略图；Schema 不升级 |
 
 ## 2. 已实现能力（按系统）
 
@@ -57,14 +60,14 @@
 - **战斗**：`BattleSession` 多战斗注册表；屏幕战斗与离屏 AI 战斗并行；离屏战斗每游戏小时结算；增援加入既有会话；1800×1024 战场；360°定向矩形攻击、多人围攻、实体最小间距；长矛近战在戳击有效帧结算伤害（每次攻击最多一次，前摇/戳击前半无伤害），受击白闪/受击动作/0.24s 僵直，统一 `unit_attack_started`/`unit_hit`/`unit_staggered` 事件；阵亡后先倒地再按 `CorpseConfig` 留存/淡出，尸体不参与战斗与结算；每个角色按脚底 Y 获得唯一 z 波段（`rank × 72`），全部非影子部件随角色整体排序，内部部件层级保持；有效伤害 +1 经验、击杀额外 +10；统一 `BattleResultData`；玩家撤退、控制权转移、经验/金币/战利品；按 tier 负伤、俘虏池分配；玩家侧战败时角色进入俘虏池；结算后无成员部队从世界移除，只剩伤兵的部队保留。详见 [Combat_System.md](../Systems/Combat_System.md)、[Wounded_Prisoner_System.md](../Systems/Wounded_Prisoner_System.md)。
 - **大地图与 AI**：定义驱动地图、A* 折线移动（无障碍时保持直线）、边界/湖泊/山脉不可通行、跟随、视野、统一遭遇判定、玩家追击接触、战后冷却；玩家移动目标标记与动态虚线；商队/治安队/强盗/家族骑士 AI；多战斗标记与按 `side_index` 汇总；地点家族旗帜与停留部队旗帜条；WASD 自由镜头；左 Alt 详细悬浮；顶栏中央昼夜滚动窗口、紧贴其左侧的世界时间、金币/移速/部队人数图标数值与 ALT 明细；事件中心与家族入口；右侧事件框、小型待处理提醒与详情弹窗；建筑面板打开时仍可打开百科/部队/家族/背包/事件但禁用时间控制；采邑与冒险者招募统一浮动提示。详见 [World_Map_System.md](../Systems/World_Map_System.md)、[AI_System.md](../Systems/AI_System.md)。
 - **经济与补给**：玩家/共享背包、两位小数金币、三级工资（1/3/7，**不自动扣除**）；每日收支预览复用工资与税收缓存（不结算）；马匹与猪独立实例、逐件交易；村庄基础面包/草料 + 35 村特产、动态上限随户数、每日 00:00 按上限 25% 补货、按库存比例四段定价；猪特产关联肉；背包可宰杀牲畜获得 20 肉；城镇按 `scope` 出售面包/草料/马匹；每日补给结算与 NPC 低补给采购；城镇酒馆菜单嵌入地点面板，出售俘虏打开独立界面；俘虏价格按兵种 tier（5/20/60）与 NPC 领主统一价（100）；普通招募 Tier1 = 5、Tier3 = 400，采邑征召不耗金币；雇佣兵 Tier2 基础 35 / Tier3 80，经验加价 +0/+10/+30，坐骑 +30，日薪 4/9；新游戏初始金币 10000。价格唯一来源为 `RecruitmentConfig` / `MarketGoodsConfig`，工资唯一来源为 `UnitConfig`。详见 [Inventory_Economy_System.md](../Systems/Inventory_Economy_System.md)、[Mercenary_System.md](../Systems/Mercenary_System.md)、[Mount_System.md](../Systems/Mount_System.md)、[Supply_System.md](../Systems/Supply_System.md)、[Wounded_Prisoner_System.md](../Systems/Wounded_Prisoner_System.md)。
-- **政治与封地**：Noble/House/Kingdom 层级、领袖死亡选举、战争传播、统一关系查询与敌对势力聚合查询、强盗对所有政治家族敌对；以玩家为中心的统一关系接口（家族/部队/地点/王国）与玩家主动攻击宣战（王国连带、独立家族单点、无王国玩家同样生效、个人宣战记录随档保存）；封地只归属家族（`owner_house_id` 唯一权威，无个人所有者字段）、统一征召授权 `is_authorized_owner()`（请求者家族 == 所有者家族）、采邑储备/成组征召、村庄普通与贵族冒险者候选人、NPC 普通冒险者招募、税收缓存（**只缓存不结算**）；17 家族 51 名 NPC 贵族按 `_family_specs()` 生成，每位贵族独立指挥一支部队；大地图家族面板只读展示家族贵族与封地。详见 [Political_Hierarchy_System.md](../Systems/Political_Hierarchy_System.md)、[Fief_Recruitment_System.md](../Systems/Fief_Recruitment_System.md)、[Adventurer_Recruitment_System.md](../Systems/Adventurer_Recruitment_System.md)。
+- **政治与封地**：Noble/House/Kingdom 层级、领袖死亡选举、战争传播、统一关系查询与敌对势力聚合查询、强盗对所有政治家族敌对；以玩家为中心的统一关系接口（家族/部队/地点/王国）与玩家主动攻击宣战（王国连带、独立家族单点、无王国玩家同样生效、个人宣战记录随档保存）；封地只归属家族（`owner_house_id` 唯一权威，无个人所有者字段）、统一征召授权 `is_authorized_owner()`（请求者家族 == 所有者家族）、采邑储备/成组征召、村庄普通与贵族冒险者候选人、NPC 普通冒险者招募、税收缓存（**只缓存不结算**）；17 家族 51 名 NPC 贵族按 `_family_specs()` 生成，每位贵族独立指挥一支部队；大地图家族面板只读展示家族贵族与封地；王国系统覆盖层提供家族列表/详情、配置驱动政策启用与外交关系展示，入口由 `WorldContext.get_player_kingdom()` 统一判断。详见 [Political_Hierarchy_System.md](../Systems/Political_Hierarchy_System.md)、[Fief_Recruitment_System.md](../Systems/Fief_Recruitment_System.md)、[Adventurer_Recruitment_System.md](../Systems/Adventurer_Recruitment_System.md)。
 - **雇佣兵**：独立于酒馆场景的全局池（初始 10、每 12 世界小时 +1、每酒馆容量 7、24 小时流转、2 小时旅行）；四类 Tier2/3 雇佣兵；独立招募界面左侧列表、右侧真实 `UnitVisual` 预览（装备/罩袍/头盔/缨饰/武器/马匹），预览单位不进入仓储；Tier2/3 使用等级罩袍，无赖骑士获得专属缨饰且雇佣兵不使用家族长矛；NPC 领主按低优先级检查、同价同薪招募；已招募雇佣兵显式标记并禁止换装。详见 [Mercenary_System.md](../Systems/Mercenary_System.md)。
 - **玩家被俘与逃脱**：玩家侧战败后角色成为胜利方真实俘虏，HP/装备/数据保留，原部队禁用但保留为身份锚点；被俘期间镜头跟随押送方，左侧面板显示押送部队与 HP，部队面板只读、时间倍率仍可切换；所有俘虏按游戏小时独立恢复；满血后按配置间隔/概率逃脱，在押送方附近合法位置重建只含玩家的部队，并获得 2 游戏小时 AI 主动攻击豁免；顶栏 HP 实时读取真实 UnitData。详见 [Captivity_System.md](../Systems/Captivity_System.md)、[World_Map_System.md](../Systems/World_Map_System.md)、[AI_System.md](../Systems/AI_System.md)。
 - **地点与村庄**：村庄小场景、头人对话、越界倒计时、采邑/候选人入口；贵族冒险者以步行人物+独立战马呈现，普通人选不受影响；城镇市场与酒馆；城镇/城堡仍无独立小场景。详见 [Village_System.md](../Systems/Village_System.md)、[Settlement_System.md](../Systems/Settlement_System.md)。
 - **存档**：JSON + `schema_version`（当前 v11）、临时文件 + 校验 + `.bak` 替换、跨进程读写；保存五级经验/等级折算、领主身份、赎回记录、全局雇佣兵池/外观快照与 `is_mercenary` 身份、玩家被俘状态/恢复与逃脱计时/保护期、小数金币、猪实例、村庄 `map_key`/特产/户数/经济状态与每日补货日期；战斗会话与待确认俘虏份额不进入存档。详见 [Save_System.md](../Systems/Save_System.md)。
 - **赎回与事件 UI**：NPC 领主出售后按世界时间等待 12–48 小时，生成可接受/取消的家族赎回请求；领主仍被玩家关押时按 3–12 小时生成可接受/拒绝的赎买请求。两种流程共用管理器与事件中心，但来源互斥、等待与拒绝规则不同。接受支付一次赎金并复用/重建领主部队；关押期请求在领主被出售、释放或转移后立即失效。大地图右侧纵向事件框与小型待处理提醒都只读取事件中心；详情弹窗逐帧校验，失效即关闭。详见 [Lord_Ransom_System.md](../Systems/Lord_Ransom_System.md)、[World_Map_System.md](../Systems/World_Map_System.md)。
 - **新游戏文化/身份选择**：主菜单「新游戏」进入独立全屏场景 `Scenes/Identity/identity_select.tscn`，流程为文化选择 → 身份选择 → 最终路线预览。文化与身份均由 `Data/Cultures`、`Data/Identity/*` 配置生成；左侧展示名称/类型/可滚动背景与独立加成面板，右侧纵向选项区分悬浮与选中，点击只选定、必须点确认才推进；每级默认选中第一项，退回只回上一级并保留选择；底部路线预览实时显示「文化 → 类型 → 身份」。只有预览页「开始游戏」调用 `GameManager.start_new_game(identity_id, category_id, culture_id)`；此前不创建世界、不写存档，天赋/加成不实际生效。瓦伊拉家族新增独立旗帜/罩袍/缨饰/长矛美术并接入 `FamilyConfig`。详见 [Identity_Selection_System.md](../Systems/Identity_Selection_System.md)。
-- **UI/日志/百科**：世界日志最多 20 条并随 v3 起入档，大地图默认折叠为最新事件文本、点击展开、点击其他区域折叠；百科改为一级分类（王国/家族/地点）→ 条目列表 → 二级详情，并显示敌对王国/敌对独立家族；事件中心聚合封地/补给/伤兵/冒险者/赎回等现有状态，任务栏暂为空；家族面板按队伍/封地只读展示并支持点击定位；大地图日期/时间段、地点面板、部队面板（成员/俘虏列表与缩略图）、背包、市场、内嵌酒馆菜单与独立出售窗口等程序化 UI。大地图左键单击/双击判定、玩家到达自动暂停与“已暂停”提示也已接入。详见 [World_Log_System.md](../Systems/World_Log_System.md)、[Encyclopedia_System.md](../Systems/Encyclopedia_System.md)。
+- **UI/日志/百科**：世界日志最多 20 条并随 v3 起入档，大地图默认折叠为最近 10 条事件文本、点击展开、点击其他区域折叠；百科改为一级分类（王国/家族/地点）→ 条目列表 → 二级详情，并显示敌对王国/敌对独立家族；事件中心聚合封地/补给/伤兵/冒险者/赎回等现有状态，任务栏暂为空；家族面板按队伍/封地只读展示并支持点击定位；大地图日期/时间段、地点面板、部队面板（成员/俘虏列表与缩略图）、背包、市场、内嵌酒馆菜单与独立出售窗口等程序化 UI。大地图左键单击/双击判定、玩家到达自动暂停与“已暂停”提示也已接入。详见 [World_Log_System.md](../Systems/World_Log_System.md)、[Encyclopedia_System.md](../Systems/Encyclopedia_System.md)。
 
 ## 3. 当前明确未实现 / 下一步
 
@@ -82,7 +85,7 @@
 10. **存档后续**：自动存档、v1→v2 完整迁移、跨实体引用统一校验、随机种子入档。
 11. **离屏战斗平衡**：伤兵/俘虏、士气、撤退、更长时限；小时中间态展示。
 12. **输入与 UI 适配**：Input Map、手柄/触屏入口、UI 缩放主题、小场景镜头缩放/边缘拖动。
-13. **政治/外交 UI**：宣战/议和、战争胜负与停战、附庸叛离、领地转让/继承。
+13. **政治/外交**：宣战/议和/结盟操作 UI、战争胜负与停战、政策效果结算、附庸叛离、领地转让/继承。
 14. **百科/日志/小地图**：百科搜索/排序/筛选（分类与详情跳转已实现）、日志过滤/点击定位、远离战场的小地图指示。
 
 ## 4. 当前风险与已知限制
@@ -141,6 +144,7 @@
 - **身份开局阵营关系测试（2026-11-27）**：新增 `identity_faction_relation_test`（六个身份经 `FactionManager` 统一接口判定：贵族继承所属王国、敌国战争传播、平民仅玩家本人同阵营、瓦伊拉独立家族不加入/不卷入他国、文化/无主建筑/中立默认值、大地图部队绿/红外环与建筑绿/红底板）。更新 `world_map_layout_test`（61 地点/17 家族/52 贵族/56 部队/59 处所有权）、`political_hierarchy_test`（默认身份加入埃克托、玩家骑士、存档身份字段）、`fief_adventurer_system_test`、`family_panel_ui_test`、`fief_adventurer_ui_test`、`noble_adventurer_recruitment_test`、`player_faction_relation_ui_test`、`encyclopedia_ui_test`、`battle_reinforcement_test`、`milestone1_test`、`milestone1_restart_test`，以及移除巡逻队后的地图/遭遇/战斗测试（`stage13_world_map_ui_test`、`world_map_input_test`、`world_map_milestone6_test`、`battle_occupancy_ui_test`、`faction_bandit_hostility_test`、`neutral_party_interaction_test`、`player_battle_interaction_test`、`player_encounter_test`、`world_map_battle_marker_test`、`event_center_test`）。全部通过；退出时 `resources still in use` 为既有无害告警。
 - **家族领地/贵族初始化测试（2026-11-27）**：更新并通过 `political_hierarchy_test`（6 王国名称/民族/附庸、按配置的国王爵位与 6 名国王姓名、17 家族、51 名 NPC + 玩家共 52 名贵族、56 支部队、59 处家族领地、17 名领袖姓名、同家族任意成员可征召且非同家族拒绝、不再存在个人所有者字段、存档 52 名贵族、领袖死亡后选举坦雷德）、`world_map_layout_test`（52 贵族/56 部队/117 实体、埃克托尼亚/埃克托/贝特努要塞、59 处所有者、塞洛斯要塞/巴达洛斯要塞无主）、`fief_adventurer_system_test`（所有者改为家族）、`fief_adventurer_ui_test`（所有者家族文本）、`noble_adventurer_recruitment_test`（家族领袖与同家族 AI 征召）、`family_panel_ui_test`、`event_center_test`、`player_faction_relation_ui_test`、`encyclopedia_ui_test`（封地 19、国王姓名）、`identity_startup_test`（墨西西 2 处封地）、`identity_faction_relation_test`（埃克托城镇/村庄同阵营）、`lord_ransom_test`、`milestone1_test`、`milestone1_restart_test`。`--import` 无脚本错误。
 - **村庄经济升级测试（2026-11-28）**：重写 `village_stock_test`（动态上限/户数缩放/特产叠加、四段价格与盐的配置悖论、小数购买、每日 25% 补货/同日去重/上限钳制/旧档不补发/破坏村庄、猪实例与关联肉、宰杀两次失败、马匹宰杀、小数金币与实例序列化）；更新 `market_manager_test`、`town_market_ui_test`、`ai_supply_purchase_test` 与 Schema v11 相关断言（`save_persistence_test`、`save_migration_test`、`lord_ransom_test`、`political_hierarchy_test`）。**本轮环境没有可用的 Godot 可执行文件，以上测试尚未实际运行**；下次启动编辑器需先 `--import` 再执行 L2 相关测试。
+- **王国系统测试（2026-11-30）**：新增 `kingdom_system_test`（无家族/独立家族禁用入口、加入王国解锁、建立王国解锁、退出后重新禁用、家族列表与默认选中、封地/兵力实时数据与空状态、政策配置/启用/禁用/写王国数据、5 个他国和平/战争/结盟展示、自身不重复、关闭不改变镜头与时间、政策/结盟/战争序列化往返、旧存档缺字段回退默认）。同时回归并通过：`main_map_info_test`（新增入口后 1280 宽度顶栏仍不重叠）、`family_panel_ui_test`、`encyclopedia_ui_test`、`political_hierarchy_test`、`world_map_layout_test`、`identity_startup_test`、`milestone1_test`。
 - **已知失败**：`Tests/UnitTests/supply_manager_test.tscn` 的“NPC 记录 1 份草料缺口”断言未通过，原因与阶段 13 无关（KI534）。`Tests/UnitTests/unit_visual_test.tscn` 的马腿枢轴/贴图可见性断言仍失败。两项本轮均未修改。
 - **未完成的验收**：非 headless 视觉验收（地点布局、44 像素旗帜、动画观感）尚未记录。
 - **测试策略**：默认只运行验证本次修改的最小测试集（L1–L4），规则见 [03_Design_Conventions.md §10](../03_Design_Conventions.md#10-测试规范)。运行命令见 [Test_Commands.md](Test_Commands.md)。

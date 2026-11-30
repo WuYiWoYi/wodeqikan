@@ -60,6 +60,8 @@ const SLOT_DISPLAY_NAMES: Array[String] = ["武器", "副手", "头盔", "盔甲
 @export var visual_layer: int = 0
 ## 可选素材锚点（素材左上角像素坐标）；(-1,-1) 表示使用部件默认锚点。
 @export var visual_anchor: Vector2 = Vector2(-1.0, -1.0)
+## 背包/交易列表中的装备图标；空字符串表示使用占位图标。
+@export var icon_texture_path: String = ""
 ## 预留：未来可用于职业装备限制；当前不做校验。
 @export var allowed_unit_config_ids: Array[String] = []
 
@@ -105,6 +107,11 @@ func slot_display_name() -> String:
 	if index < 0 or index >= SLOT_DISPLAY_NAMES.size():
 		return "未知"
 	return SLOT_DISPLAY_NAMES[index]
+
+
+## 背包/交易列表使用的图标路径；未配置时返回空字符串。
+func get_icon_path() -> String:
+	return icon_texture_path.strip_edges()
 
 
 ## 返回属性加成的可读文本，例如 "攻击 +2  生命 +5"；无加成返回空字符串。

@@ -6,6 +6,75 @@
 
 ---
 
+## 2026-11-30 · 系统界面布局优化与背包物品贴图
+
+### 变更
+
+- **王国家族板块**：家族旗帜改为条目按钮自身图标，不再作为独立控件；点击旗帜、名称、简略信息或空白区域均选中同一家族。
+- **王国政策板块**：改为左列表（图标、名称、启用状态）＋右详情（图标、名称、完整描述、效果、状态、启用/禁用按钮）；状态切换后保持当前选中政策。
+- **王国外交板块**：改为左列表（旗帜、名称、统治家族、外交状态）＋右详情（名称、旗帜、统治家族、国王、成员家族、当前关系与预留操作区）；外交状态始终以文字展示，不依赖颜色判断。
+- **系统窗口尺寸**：新增 `MapUiKit.fit_panel_size()` / `center_panel()`，王国、部队、背包、家族、事件中心、市场、酒馆、雇佣兵界面按视口约 78–86% 尺寸居中显示，并始终保留 24 像素边距；沿用容器与滚动区域布局。
+- **背包物品贴图**：条目左侧显示 40×40 图标；图标按 ID 从 `EquipmentConfig.icon_texture_path` / `ItemConfig.icon_texture_path` 读取，缺失时不显示；马匹按 `MountInstanceData` 的毛色与马鞍合成缩略图；统一经 `TextureRegionUtils.get_square_icon_texture()` 等比缩放，不改变点击区域。
+- **新增图标**：晋升凭证、铁剑；其余装备复用现有头盔、盾牌、罩袍、弓与马匹美术。
+
+### 验证
+
+- `kingdom_system_test`：家族旗帜位于按钮内、政策左右切换与状态同步、外交左右切换与状态同步、选中项不被状态刷新重置，全部通过。
+- `town_market_ui_test`：背包全部显示物品均有贴图、马匹条目使用缩略图、窗口存在，全部通过。
+- 回归通过：`party_panel_test`、`party_economy_ui_test`、`family_panel_ui_test`、`event_center_test`、`mercenary_system_test`、`stage13_tavern_test`、`stage13_world_map_ui_test`、`stage13_prisoner_ui_flow_test`。
+
+### 文档
+
+- 更新 `Political_Hierarchy_System.md`（王国三板块布局与窗口尺寸）、`Inventory_Economy_System.md`（背包贴图与图标来源）、`Current_Status.md`。
+
+---
+
+## 2026-11-30 · 王国系统界面：家族 / 王国政策 / 外交
+
+### 新增
+
+- **大地图入口**：顶栏新增「王国」按钮，仅当玩家家族所属王国有效时启用；状态由 `WorldContext.get_player_kingdom()` 实时判断，加入/退出王国、建立王国与王国失效后自动更新。
+- **王国系统覆盖层** `KingdomPanel`：顶部展示王国名称、统治家族旗帜、国王与成员家族数量；「家族 / 王国政策 / 外交」三板块默认进入家族，切换不关闭面板。
+- **家族板块**：成员家族列表按徽章/名称/领袖/统治或附庸身份动态生成，默认优先玩家家族；右侧实时读取基本信息、家族封地（`owner_house_id`）与各贵族部队兵力/状态，空数据有明确空状态。
+- **王国政策**：新增 `KingdomPolicyConfig` 与 `Data/Kingdoms/Policies/*.tres`（3 条测试政策）；启用状态保存在 `KingdomData.policy_states`，读取缺失时回退配置默认值；`KingdomManager.set_policy_enabled()` 为唯一写入口并广播 `EventBus.kingdom_policy_changed`。
+- **外交**：`KingdomData.allied_kingdom_ids` 与 `declare_alliance()` / `end_alliance()` / `are_allied()`；`get_diplomatic_status()` 统一返回和平/战争/结盟（战争优先）。外交板块只展示其他有效王国，不展示自身。
+
+### 变更
+
+- `KingdomData.to_dict()` / `from_dict()` 增量保存 `allied_kingdom_ids`、`policy_states`；旧存档缺失时为空表，不升级 Schema。
+- `declare_war()` 解除双方既有结盟，保持战争/结盟互斥；`KingdomManager.validate()` 增加结盟对称与冲突校验。
+- 顶栏右侧容器宽度调整为 600，容纳新增入口并保持 1280 宽度下不与居中昼夜窗口重叠。
+
+### 验证
+
+- 新增 `kingdom_system_test.tscn`：入口禁用/解锁/重新禁用/建立王国解锁、三板块数据、政策切换与序列化、外交三态、关闭不改变镜头与世界时间、旧存档字段回退，全部通过。
+- 回归通过：`main_map_info_test`、`family_panel_ui_test`、`encyclopedia_ui_test`、`political_hierarchy_test`、`world_map_layout_test`、`identity_startup_test`、`milestone1_test`。
+
+### 文档
+
+- 更新 `Political_Hierarchy_System.md`（王国系统界面、结盟接口、持久化）、`01_Core_Architecture.md`（政策信号）、`CLAUDE.md`（任务导航）、`Current_Status.md`。
+
+---
+
+## 2026-11-30 · 家族部队初始随机散布与大地图折叠日志显示最近 10 条
+
+### 变更
+
+- **家族部队初始分布**：`WorldInitializer` 不再按固定偏移排列家族部队；以所属家族驻地地点为圆心，在 120–320 世界像素环形区域内随机角度/随机距离取点。候选点校验 `WorldTerrain.is_passable()`、距任意建筑中心 ≥ 100、与已布置部队及玩家出生点间距 ≥ 70；随机 32 次失败后走确定性环形兜底，最终回退到可通行安全点。
+- **不变项**：家族归属、部队编制、AI 类型、巡逻任务、移动速度与玩家出生点均未改变；读档不调用初始化，旧存档位置保持不变。
+- **折叠日志**：大地图左下角 `WorldLogPanel` 折叠态由“仅最新 1 条”改为“最近 10 条”；使用固定 10 个标签池节点（最新一条仍为 `WorldLogCollapsedText`），刷新只更新文本与可见性；折叠高度按可见条数动态计算，可展开区域为所有可见日志文本矩形的并集。展开态数量、布局与交互不变。
+
+### 验证
+
+- `world_map_layout_test.tscn`：新增 51 支家族部队初始位置可通行、避开建筑、保持最小间距、位于所属驻地附近的断言；连续运行 5 次通过。
+- `world_log_ui_test.tscn`：新增折叠态显示最近 10 条、窗口随新日志前移、第 11 条以前不显示的断言；通过。
+
+### 文档
+
+- 更新 `World_Map_System.md` 4.3、11.5、20.5 与 `World_Log_System.md` 4.1、6。
+
+---
+
 ## 2026-11-28 · 村庄经济升级：特产、动态库存、比例价格、每日补货与牲畜宰杀
 
 ### 变更

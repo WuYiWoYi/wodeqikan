@@ -17,10 +17,14 @@ signal mercenary_recruit_requested(settlement_id: String)
 ## 出售成功后广播结果，供大地图刷新金币/背包等只读显示。
 signal prisoners_sold(result: Dictionary)
 
-const WINDOW_SIZE := Vector2(960.0, 620.0)
+const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
+const WINDOW_RATIO := Vector2(0.78, 0.78)
+const MIN_WINDOW_SIZE := Vector2(960.0, 620.0)
+const MAX_WINDOW_SIZE := Vector2(1500.0, 860.0)
 const ROW_MIN_HEIGHT := 34.0
 
 var _context: WorldContext = null
+var _window_panel: PanelContainer = null
 var _settlement: SettlementData = null
 ## 嵌入模式：作为城镇信息面板的一段内容，不再创建独立二级窗口。
 var _embedded: bool = false
@@ -138,6 +142,16 @@ func is_menu_visible() -> bool:
 # ---------------------------------------------------------------------------
 
 
+func _apply_window_size() -> void:
+	if _window_panel == null:
+		return
+	var available := get_viewport_rect().size if is_inside_tree() else Vector2.ZERO
+	var window_size := MapUiKitScript.fit_panel_size(
+		available, WINDOW_RATIO, MIN_WINDOW_SIZE, MAX_WINDOW_SIZE
+	)
+	MapUiKitScript.center_panel(_window_panel, window_size)
+
+
 func _build() -> void:
 	var column: VBoxContainer = null
 	if _embedded:
@@ -155,24 +169,18 @@ func _build() -> void:
 		_set_full_rect(dim)
 		add_child(dim)
 
-		var panel := PanelContainer.new()
-		panel.name = "TavernPanelBody"
-		panel.anchor_left = 0.5
-		panel.anchor_top = 0.5
-		panel.anchor_right = 0.5
-		panel.anchor_bottom = 0.5
-		panel.offset_left = -WINDOW_SIZE.x * 0.5
-		panel.offset_top = -WINDOW_SIZE.y * 0.5
-		panel.offset_right = WINDOW_SIZE.x * 0.5
-		panel.offset_bottom = WINDOW_SIZE.y * 0.5
-		add_child(panel)
+		_window_panel = PanelContainer.new()
+		_window_panel.name = "TavernPanelBody"
+		_apply_window_size()
+		resized.connect(_apply_window_size)
+		add_child(_window_panel)
 
 		var margin := MarginContainer.new()
 		margin.add_theme_constant_override("margin_left", 22)
 		margin.add_theme_constant_override("margin_right", 22)
 		margin.add_theme_constant_override("margin_top", 18)
 		margin.add_theme_constant_override("margin_bottom", 18)
-		panel.add_child(margin)
+		_window_panel.add_child(margin)
 
 		column = VBoxContainer.new()
 		column.add_theme_constant_override("separation", 10)

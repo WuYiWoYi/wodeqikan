@@ -18,6 +18,10 @@ var ruling_house_id: String = ""
 var king_noble_id: String = ""
 var vassal_house_ids: Array[String] = []
 var enemy_kingdom_ids: Array[String] = []
+var allied_kingdom_ids: Array[String] = []
+## 王国政策启用状态：{ policy_id: bool }。
+## 缺失的键表示尚未由玩家决策，展示时使用政策配置的默认状态。
+var policy_states: Dictionary = {}
 var kingdom_color: Color = Color.WHITE
 ## 失去有效统治家族/国王时置为 false，等待后续政治流程处理。
 var is_active: bool = true
@@ -29,6 +33,16 @@ func has_vassal(house_id: String) -> bool:
 
 func is_at_war_with(other_kingdom_id: String) -> bool:
 	return enemy_kingdom_ids.has(other_kingdom_id)
+
+
+func is_allied_with(other_kingdom_id: String) -> bool:
+	return allied_kingdom_ids.has(other_kingdom_id)
+
+
+## 缺失键返回 default_enabled，让旧存档沿用政策配置的默认状态。
+func is_policy_enabled(policy_id: String, default_enabled: bool) -> bool:
+	var value: Variant = policy_states.get(policy_id)
+	return bool(value) if value is bool else default_enabled
 
 
 func get_all_house_ids() -> Array[String]:
@@ -50,6 +64,8 @@ func to_dict() -> Dictionary:
 		"king_noble_id": king_noble_id,
 		"vassal_house_ids": vassal_house_ids.duplicate(),
 		"enemy_kingdom_ids": enemy_kingdom_ids.duplicate(),
+		"allied_kingdom_ids": allied_kingdom_ids.duplicate(),
+		"policy_states": policy_states.duplicate(),
 		"kingdom_color": kingdom_color.to_html(true),
 		"is_active": is_active,
 	}
@@ -81,4 +97,19 @@ static func from_dict(data: Dictionary) -> KingdomData:
 			var enemy_id: String = str(value)
 			if not enemy_id.is_empty() and not kingdom.enemy_kingdom_ids.has(enemy_id):
 				kingdom.enemy_kingdom_ids.append(enemy_id)
+
+	var allied_values: Variant = data.get("allied_kingdom_ids", [])
+	if allied_values is Array:
+		for value: Variant in allied_values:
+			var allied_id: String = str(value)
+			if not allied_id.is_empty() and not kingdom.allied_kingdom_ids.has(allied_id):
+				kingdom.allied_kingdom_ids.append(allied_id)
+
+	# 旧存档没有 policy_states：保持空表，读取时回退到政策配置默认值。
+	var policy_values: Variant = data.get("policy_states", {})
+	if policy_values is Dictionary:
+		for policy_id: Variant in policy_values:
+			var value: Variant = policy_values[policy_id]
+			if value is bool:
+				kingdom.policy_states[str(policy_id)] = value
 	return kingdom

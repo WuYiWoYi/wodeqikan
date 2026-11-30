@@ -128,6 +128,10 @@ func _test_inventory_panel() -> void:
 	_check(inventory != null and inventory.visible, "点击背包打开背包面板")
 	if inventory == null:
 		return
+	var inventory_window := inventory.find_child(
+		"InventoryPanelWindow", true, false
+	) as Control
+	_check(inventory_window != null, "背包使用独立覆盖层窗口")
 	var gold_label := inventory.find_child("InventoryGoldLabel", true, false) as Label
 	_check(
 		gold_label != null
@@ -152,6 +156,22 @@ func _test_inventory_panel() -> void:
 		inventory.find_child("InventoryItem_promotion_rank_token", true, false) != null,
 		"背包按物品 ID 合并显示晋升凭证"
 	)
+	var inventory_panel := inventory as InventoryPanel
+	_check(inventory_panel != null, "背包面板类型可读取显示物品")
+	if inventory_panel != null:
+		var missing_icons: Array[String] = []
+		for item_id: String in inventory_panel.get_display_item_ids():
+			var item_button := inventory.find_child(
+				"InventoryItem_%s" % item_id, true, false
+			) as Button
+			if item_button == null or item_button.icon == null:
+				missing_icons.append(item_id)
+		_check(
+			missing_icons.is_empty(),
+			"背包所有物品条目均有贴图：%s" % str(missing_icons)
+		)
+	if horse_item != null:
+		_check(horse_item.icon != null, "马匹条目使用实际外观缩略图")
 	_check(
 		TimeManager.has_pause_reason(GameManager.PAUSE_REASON_UI_PANEL),
 		"背包打开期间压入 UI 暂停"

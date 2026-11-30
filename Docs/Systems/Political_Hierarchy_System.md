@@ -1,6 +1,6 @@
 # 贵族 / 家族 / 王国体系
 
-**状态：** 阶段 8 已交付；2026-11-27 补全为六方势力（统治家族 + 附庸家族 + 民族），并改为家族独占领地所有权、17 家族 51 名指定贵族
+**状态：** 阶段 8 已交付；2026-11-27 补全为六方势力（统治家族 + 附庸家族 + 民族），并改为家族独占领地所有权、17 家族 51 名指定贵族；2026-11-30 新增王国系统界面（家族/政策/外交）、政策静态配置与结盟关系，并完成家族整行点击、政策/外交双栏布局与系统窗口放大
 **相关代码：** `Scripts/Entities/Noble/`、`Scripts/Entities/House/`、`Scripts/Entities/Kingdom/`、`Scripts/Core/World/noble_manager.gd`、`house_manager.gd`、`kingdom_manager.gd`、`faction_manager.gd`、`world_initializer.gd`
 **存档：** Schema v11（政治字段自 v5 起为 `nobles` / `houses` / `kingdoms`，保留 `lords` 兼容副本；v10 追加 `people_name` 等可选字段；v11 为金币与村庄经济字段）
 
@@ -13,7 +13,9 @@
 ├── 统治家族 id（ruling_house_id）
 ├── 国王 noble id（king_noble_id）
 ├── 附庸家族 id 列表（vassal_house_ids）
-└── 敌对王国 id 列表（enemy_kingdom_ids）
+├── 敌对王国 id 列表（enemy_kingdom_ids）
+├── 结盟王国 id 列表（allied_kingdom_ids）
+└── 政策启用状态（policy_states: { policy_id: bool }）
 
 家族 HouseData
 ├── 领袖 noble id（leader_noble_id）
@@ -201,10 +203,33 @@ Schema v5 新增：
 3. 通过 `banner_id` 解析家族。
 4. 重建部队、封地与关系链接。
 
-## 10. 未实现
+## 10. 王国系统界面（2026-11-30）
+
+大地图右上角新增「王国」入口，只有玩家家族所属王国有效时启用；判断统一走 `WorldContext.get_player_kingdom()`，不读取按钮或 UI 状态。家族加入/退出、建立王国、王国失效后入口按实际数据自动更新。
+
+主界面为独立覆盖层 `KingdomPanel`，顶部展示王国名称、统治家族旗帜、国王与成员家族数量；板块为「家族 / 王国政策 / 外交」，默认家族，切换不关闭面板。窗口尺寸按视口宽高的 86% 计算并保留边距（`MapUiKit.fit_panel_size()`），内容仍由容器与滚动区域排布。
+
+- **家族板块**：左侧列表由 `KingdomManager.get_all_houses_of_kingdom()` 动态生成（旗帜、名称、领袖、统治/附庸身份），默认优先选中玩家家族，否则统治家族；右侧基本信息、封地（`HouseManager.get_house_settlements()`）、兵力（贵族 `party_id` → 真实 `PartyData`）与综合信息预留区均实时读取，不保存副本。空封地/空部队显示空状态，查看不修改任何数据。家族旗帜作为条目按钮自身的图标，点击旗帜、名称、空白处或简略信息均命中同一按钮，不存在独立旗帜点击逻辑。
+- **政策板块**：左侧为政策列表（图标、名称、启用状态），右侧为选中政策详情（图标、名称、完整描述、效果描述、当前状态与启用/禁用按钮）。配置来自 `Data/Kingdoms/Policies/*.tres`（`KingdomPolicyConfig`），启用状态存入 `KingdomData.policy_states`；读取时缺失键回退到 `default_enabled`，旧存档无需迁移。启用/禁用唯一写入口是 `KingdomManager.set_policy_enabled()`，成功后广播 `EventBus.kingdom_policy_changed`，不在此结算效果；状态切换后保持当前选中政策。
+- **外交板块**：左侧为其他有效王国列表（旗帜、名称、统治家族、和平/战争/结盟状态），右侧为选中王国详情（名称、旗帜、统治家族、国王、成员家族、当前外交关系与预留操作区）。状态统一由 `KingdomManager.get_diplomatic_status()` 解释，战争优先于结盟；状态始终以文字展示，不依赖旗帜或 UI 颜色判断。列表不展示玩家自己的王国，也不展示失效王国。本阶段只读展示，无宣战/议和/结盟操作 UI。
+
+## 11. 结盟与外交接口
+
+- `KingdomData.allied_kingdom_ids` 与 `enemy_kingdom_ids` 一样对称保存；`declare_alliance()` / `end_alliance()` 是唯一写入入口，`are_allied()` / `get_allied_kingdoms()` 提供查询。
+- 战争与结盟互斥：`declare_war()` 会解除双方既有结盟；交战状态下 `declare_alliance()` 拒绝执行。
+- `get_diplomatic_status(a, b)` 返回 `PEACE / WAR / ALLIANCE`，是 UI 与后续外交系统的统一解释入口；UI 不直接读取两个 ID 列表。
+- 初始六方仍然全部和平，不预置结盟。
+
+## 12. 持久化补充
+
+- `KingdomData.to_dict()` 新增 `allied_kingdom_ids` 与 `policy_states`；两者都是增量可选字段，缺失时按空表恢复并按配置默认值展示政策，不升级 Schema。
+- 旧存档的王国、家族、领地、部队与既有战争数据不受影响。
+
+## 13. 未实现
 
 - 领地转让/继承。
-- 战争胜负结算与完整外交 UI；`KingdomManager.declare_war()` / `end_war()` 只切换敌对关系并传播到成员家族。
+- 战争胜负结算、宣战/议和/结盟操作 UI；`KingdomManager.declare_war()` / `end_war()` / `declare_alliance()` 只切换关系并传播到成员家族。
+- 政策效果结算；当前只有配置、启用状态与广播接口，各系统尚未消费。
 - 附庸叛离、家族外交与关系 UI。
 - 玩家晋升爵位或成为国王的流程。
 - 绕过 `kill_noble()` 的外部修改不会触发选举。

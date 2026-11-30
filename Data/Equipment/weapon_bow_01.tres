@@ -21,4 +21,5 @@ visual_part = ""
 visual_texture_path = "res://art/我的骑砍临时美术/武器弓临时.png"
 visual_layer = 0
 visual_anchor = Vector2(27, 36)
+icon_texture_path = "res://art/我的骑砍临时美术/武器弓临时.png"
 allowed_unit_config_ids = Array[String]([])

@@ -12,4 +12,5 @@ max_hp_bonus = 8
 move_speed_bonus = 0.0
 attack_range_bonus = 0.0
 visual_part = ""
+icon_texture_path = "res://art/我的骑砍临时美术/正式美术_其他/雇佣兵美术/2级雇佣兵罩袍.png"
 allowed_unit_config_ids = Array[String]([])

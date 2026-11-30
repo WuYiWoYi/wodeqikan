@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="KingdomPolicyConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Config/kingdom_policy_config.gd" id="1_policy"]
+
+[resource]
+script = ExtResource("1_policy")
+policy_id = "POLICY_CENTRALIZATION"
+policy_name = "中央集权"
+description = "加强统治家族对王国事务的控制，削弱地方家族的独立倾向。"
+effect_description = "王国成员家族的忠诚缓慢上升。"
+icon_path = "res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_人数.png"
+default_enabled = true
+effect_id = "effect_centralization"

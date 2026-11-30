@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="KingdomPolicyConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Config/kingdom_policy_config.gd" id="1_policy"]
+
+[resource]
+script = ExtResource("1_policy")
+policy_id = "POLICY_MILITARY_DRILL"
+policy_name = "军事操练"
+description = "要求全国部队定期操练，以提高集结与行军效率。"
+effect_description = "王国成员家族的部队行军速度提升。"
+icon_path = "res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_移速.png"
+default_enabled = false
+effect_id = "effect_military_drill"

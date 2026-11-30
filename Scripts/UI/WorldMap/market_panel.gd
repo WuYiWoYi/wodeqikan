@@ -15,11 +15,15 @@ signal closed
 ## 交易成功后广播结果，供 WorldMap 刷新其他只读面板。
 signal traded(result: Dictionary)
 
-const WINDOW_SIZE := Vector2(1220.0, 700.0)
+const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
+const WINDOW_RATIO := Vector2(0.84, 0.82)
+const MIN_WINDOW_SIZE := Vector2(1220.0, 700.0)
+const MAX_WINDOW_SIZE := Vector2(1640.0, 900.0)
 const ROW_ICON_SIZE := Vector2(40.0, 40.0)
 const INFO_MODULATE := Color(0.82, 0.82, 0.78)
 
 var _context: WorldContext = null
+var _window: PanelContainer = null
 var _settlement: SettlementData = null
 var _session: TradeSession = null
 var _feedback_text: String = ""
@@ -662,6 +666,16 @@ func _update_totals() -> void:
 # ---------------------------------------------------------------------------
 
 
+func _apply_window_size() -> void:
+	if _window == null:
+		return
+	var available := get_viewport_rect().size if is_inside_tree() else Vector2.ZERO
+	var window_size := MapUiKitScript.fit_panel_size(
+		available, WINDOW_RATIO, MIN_WINDOW_SIZE, MAX_WINDOW_SIZE
+	)
+	MapUiKitScript.center_panel(_window, window_size)
+
+
 func _build() -> void:
 	var dim := ColorRect.new()
 	dim.name = "MarketPanelDim"
@@ -670,25 +684,19 @@ func _build() -> void:
 	_set_full_rect(dim)
 	add_child(dim)
 
-	var window := PanelContainer.new()
-	window.name = "MarketPanelWindow"
-	window.anchor_left = 0.5
-	window.anchor_top = 0.5
-	window.anchor_right = 0.5
-	window.anchor_bottom = 0.5
-	window.offset_left = -WINDOW_SIZE.x * 0.5
-	window.offset_top = -WINDOW_SIZE.y * 0.5
-	window.offset_right = WINDOW_SIZE.x * 0.5
-	window.offset_bottom = WINDOW_SIZE.y * 0.5
-	window.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(window)
+	_window = PanelContainer.new()
+	_window.name = "MarketPanelWindow"
+	_window.mouse_filter = Control.MOUSE_FILTER_STOP
+	_apply_window_size()
+	resized.connect(_apply_window_size)
+	add_child(_window)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 20)
 	margin.add_theme_constant_override("margin_right", 20)
 	margin.add_theme_constant_override("margin_top", 16)
 	margin.add_theme_constant_override("margin_bottom", 16)
-	window.add_child(margin)
+	_window.add_child(margin)
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)

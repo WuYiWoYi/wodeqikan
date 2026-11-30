@@ -210,15 +210,20 @@ const DEFAULT_VILLAGE_SCENE_PATH: String = "res://Scenes/Village/village.tscn"
 const IDENTITY_SPAWN_OFFSET: Vector2 = Vector2(0.0, 140.0)
 ## 直接调用 create_new_world() 未传身份时的默认正式身份（仅测试/兼容入口）。
 const DEFAULT_IDENTITY_ID: String = "IDENTITY_EKTOR_SECOND_SON"
-## 家族部队出生点相对家族驻地地点的偏移。
-const FAMILY_PARTY_OFFSET: Vector2 = Vector2(0.0, 96.0)
-## 同一家族多名贵族各自部队的错位，避免所有部队重叠在同一坐标。
-const FAMILY_NOBLE_PARTY_OFFSETS: Array[Vector2] = [
-	Vector2(0.0, 0.0),
-	Vector2(90.0, 0.0),
-	Vector2(-90.0, 0.0),
-	Vector2(0.0, 90.0),
-]
+## 家族部队随机散布：以家族驻地地点为圆心，在环形区域内随机取点。
+## 参数集中在此，便于后续调整散布范围与部队间距。
+const FAMILY_PARTY_SCATTER_MIN_RADIUS: float = 120.0
+const FAMILY_PARTY_SCATTER_MAX_RADIUS: float = 320.0
+## 任意两支家族部队初始位置的最近距离，避免明显重叠。
+const FAMILY_PARTY_MIN_SPACING: float = 70.0
+## 单次散布的随机尝试次数；失败后走确定性环形兜底，避免初始化卡死。
+const FAMILY_PARTY_SCATTER_ATTEMPTS: int = 32
+## 家族部队初始位置与任意建筑中心的最小距离，避免落在建筑占用区域内。
+const FAMILY_PARTY_SETTLEMENT_CLEARANCE: float = 100.0
+## 兜底搜索的环形步长。
+const FAMILY_PARTY_FALLBACK_STEP: float = 40.0
+## 无法找到合法位置时使用的最终偏移（随后仍会收敛到可通行点）。
+const FAMILY_PARTY_FALLBACK_OFFSET: Vector2 = Vector2(0.0, 96.0)
 const FAMILY_PATROL_RADIUS: float = 200.0
 
 
@@ -291,6 +296,24 @@ static func create_new_world(
 	# 家族领袖只由 nobles 中 leader=true 的成员担任。若玩家身份直接接管该家族，
 	# 配置中的原领袖仍作为普通成员存在，随后由玩家接管领袖标记。
 	var family_leader_nobles: Dictionary = {}
+	# 家族部队初始位置共享一份占位表与建筑坐标表，保证同一家族的部队
+	# 自然散布在驻地附近、不同家族之间也不会明显重叠。
+	var family_party_positions: Array[Vector2] = []
+	var settlement_positions: Array[Vector2] = []
+	for settlement_value: Dictionary in definition.get_world_settlements():
+		settlement_positions.append(
+			settlement_value.get("world_position", Vector2.ZERO) as Vector2
+		)
+	var scatter_rng := RandomNumberGenerator.new()
+	scatter_rng.randomize()
+	# 玩家出生点先占位，避免家族部队随机落在玩家初始位置附近；
+	# 位置公式与下方创建玩家时完全一致，不改变玩家出生点。
+	var player_start := _safe_position(
+		context,
+		definition.get_settlement_world_position(identity.spawn_location_id)
+			+ IDENTITY_SPAWN_OFFSET
+	)
+	family_party_positions.append(player_start)
 	for spec: Dictionary in _family_specs():
 		var family_id: String = str(spec["family_id"])
 		var house_id: String = str(spec["house_id"])
@@ -308,15 +331,24 @@ static func create_new_world(
 			var is_house_leader: bool = configured_leader and not player_takes_house
 			var party_name: String = "%s骑士" % short_name if configured_leader \
 				else "%s骑士" % noble_name
+			var party_position := _noble_party_position(
+				context,
+				seat_position,
+				index,
+				scatter_rng,
+				family_party_positions,
+				settlement_positions
+			)
 			var party := _create_family_party(
 				context,
 				family_id,
 				party_name,
-				_noble_party_position(context, seat_position, index)
+				party_position
 			)
 			if party == null:
 				push_error("家族部队创建失败: %s/%s" % [family_id, noble_name])
 				return false
+			family_party_positions.append(party.world_position)
 			var rank_value: int = int(
 				noble_spec.get("rank", int(NobleData.Rank.KNIGHT))
 			)
@@ -341,11 +373,7 @@ static func create_new_world(
 			)
 
 	# 玩家部队与身份：身份配置是出生位置、家族、爵位的唯一权威来源。
-	var player_start := _safe_position(
-		context,
-		definition.get_settlement_world_position(identity.spawn_location_id)
-			+ IDENTITY_SPAWN_OFFSET
-	)
+	# player_start 已在上方按同一公式计算并作为家族部队散布的占位点。
 	var player_party := context.party_manager.create_party(
 		PLAYER_FACTION_ID,
 		player_start,
@@ -818,14 +846,95 @@ static func _family_specs() -> Array[Dictionary]:
 	]
 
 
-## 同一家族的多名贵族围绕驻地错位出生，并统一收敛到可通行点。
+## 家族部队围绕所属驻地随机散布：随机角度 + 随机距离，并校验
+## 可通行、避开建筑占用区、与已布置部队保持最小间距。
+## 多次随机失败时走确定性环形兜底，最终仍回退到安全位置，避免初始化卡死。
 static func _noble_party_position(
-	context: WorldContext, seat_position: Vector2, index: int
+	context: WorldContext,
+	seat_position: Vector2,
+	index: int,
+	rng: RandomNumberGenerator,
+	occupied_positions: Array[Vector2],
+	settlement_positions: Array[Vector2]
 ) -> Vector2:
-	var offset := FAMILY_NOBLE_PARTY_OFFSETS[
-		index % FAMILY_NOBLE_PARTY_OFFSETS.size()
-	]
-	return _safe_position(context, seat_position + FAMILY_PARTY_OFFSET + offset)
+	for _attempt: int in range(FAMILY_PARTY_SCATTER_ATTEMPTS):
+		var angle: float = rng.randf_range(0.0, TAU)
+		var distance: float = rng.randf_range(
+			FAMILY_PARTY_SCATTER_MIN_RADIUS, FAMILY_PARTY_SCATTER_MAX_RADIUS
+		)
+		var candidate: Vector2 = seat_position + Vector2(
+			cos(angle), sin(angle)
+		) * distance
+		if _is_family_party_position_valid(
+			context, candidate, occupied_positions, settlement_positions
+		):
+			return candidate
+	var fallback := _fallback_family_party_position(
+		context, seat_position, index, occupied_positions, settlement_positions
+	)
+	return fallback
+
+
+## 候选点是否适合作为家族部队初始位置。
+static func _is_family_party_position_valid(
+	context: WorldContext,
+	candidate: Vector2,
+	occupied_positions: Array[Vector2],
+	settlement_positions: Array[Vector2],
+	ignore_spacing: bool = false
+) -> bool:
+	if context != null and context.world_terrain != null:
+		if not context.world_terrain.is_passable(candidate):
+			return false
+	for settlement_position: Vector2 in settlement_positions:
+		if candidate.distance_to(settlement_position) \
+				< FAMILY_PARTY_SETTLEMENT_CLEARANCE:
+			return false
+	if ignore_spacing:
+		return true
+	for occupied: Vector2 in occupied_positions:
+		if candidate.distance_to(occupied) < FAMILY_PARTY_MIN_SPACING:
+			return false
+	return true
+
+
+## 随机散布失败后的确定性兜底：从驻地向外按环搜索合法点。
+static func _fallback_family_party_position(
+	context: WorldContext,
+	seat_position: Vector2,
+	index: int,
+	occupied_positions: Array[Vector2],
+	settlement_positions: Array[Vector2]
+) -> Vector2:
+	var base_angle: float = TAU * float(index % 4) / 4.0
+	var radius: float = FAMILY_PARTY_SCATTER_MIN_RADIUS
+	while radius <= FAMILY_PARTY_SCATTER_MAX_RADIUS * 2.0:
+		var samples: int = maxi(8, int(ceil(TAU * radius / 45.0)))
+		for sample: int in range(samples):
+			var angle: float = base_angle + TAU * float(sample) / float(samples)
+			var candidate: Vector2 = seat_position + Vector2(
+				cos(angle), sin(angle)
+			) * radius
+			if _is_family_party_position_valid(
+				context, candidate, occupied_positions, settlement_positions
+			):
+				return candidate
+		radius += FAMILY_PARTY_FALLBACK_STEP
+	# 仍失败时放宽部队间距，至少保证可通行且不落在建筑占用区。
+	radius = FAMILY_PARTY_SCATTER_MIN_RADIUS
+	while radius <= FAMILY_PARTY_SCATTER_MAX_RADIUS * 2.0:
+		var relaxed_samples: int = maxi(8, int(ceil(TAU * radius / 45.0)))
+		for sample: int in range(relaxed_samples):
+			var angle: float = base_angle + TAU * float(sample) / float(relaxed_samples)
+			var candidate: Vector2 = seat_position + Vector2(
+				cos(angle), sin(angle)
+			) * radius
+			if _is_family_party_position_valid(
+				context, candidate, occupied_positions, settlement_positions, true
+			):
+				return candidate
+		radius += FAMILY_PARTY_FALLBACK_STEP
+	return _safe_position(context, seat_position + FAMILY_PARTY_FALLBACK_OFFSET)
 
 
 ## 写入贵族效忠链：普通成员效忠本家族领袖，附庸家族领袖效忠国王。

@@ -120,6 +120,26 @@ func _run() -> void:
 	text = str(_map.call("get_world_log_text"))
 	_check(text.contains("上限事件 24"), "最新日志保持可见")
 	_check(not text.contains("第一条世界事件"), "最旧日志被清理")
+	_check(_visible_collapsed_count(panel) == 10, "折叠状态显示最近 10 条日志")
+	_check(
+		_has_visible_collapsed_text(panel, "上限事件 24")
+			and _has_visible_collapsed_text(panel, "上限事件 15"),
+		"折叠状态包含最近 10 条中的最新与最旧条目"
+	)
+	_check(
+		not _has_visible_collapsed_text(panel, "上限事件 14"),
+		"折叠状态不显示第 11 条以前的日志"
+	)
+	_context.world_log_manager.add_event(
+		WorldLogEntry.EventType.OTHER, "折叠态新增事件"
+	)
+	await get_tree().process_frame
+	_check(
+		_has_visible_collapsed_text(panel, "折叠态新增事件")
+			and not _has_visible_collapsed_text(panel, "上限事件 15"),
+		"新日志进入后折叠窗口前移，仍只显示最新 10 条"
+	)
+	_check(_visible_collapsed_count(panel) == 10, "折叠窗口始终最多 10 条")
 
 	# 面板可见时仍保留地图移动入口。
 	var target := _player.world_position + Vector2(120.0, 0.0)
@@ -170,6 +190,28 @@ func _test_collapse_interaction(
 		panel.mouse_filter != Control.MOUSE_FILTER_STOP,
 		"折叠面板不阻挡地图点击"
 	)
+
+
+func _visible_collapsed_labels(panel: PanelContainer) -> Array[Label]:
+	var result: Array[Label] = []
+	for node: Node in panel.find_children(
+		"WorldLogCollapsed*", "Label", true, false
+	):
+		var label := node as Label
+		if label != null and label.visible:
+			result.append(label)
+	return result
+
+
+func _visible_collapsed_count(panel: PanelContainer) -> int:
+	return _visible_collapsed_labels(panel).size()
+
+
+func _has_visible_collapsed_text(panel: PanelContainer, needle: String) -> bool:
+	for label: Label in _visible_collapsed_labels(panel):
+		if label.text.contains(needle):
+			return true
+	return false
 
 
 func _count_entry_labels() -> int:

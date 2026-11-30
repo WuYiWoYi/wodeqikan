@@ -9,15 +9,22 @@ extends PanelContainer
 const PANEL_WIDTH: float = 460.0
 const PANEL_HEIGHT: float = 220.0
 const BOTTOM_MARGIN: float = 54.0
-## 大地图折叠态只显示最新一条事件文本，高度按单行文本与内边距计算。
-const COLLAPSED_HEIGHT: float = 42.0
+## 大地图折叠态显示最近 10 条事件文本，高度按实际条目数与内边距计算。
+const COLLAPSED_ENTRY_LIMIT: int = 10
+const COLLAPSED_MIN_HEIGHT: float = 42.0
+const COLLAPSED_MARGIN_HEIGHT: float = 16.0
+const COLLAPSED_FONT_SIZE: int = 13
 
 var _log_manager: WorldLogManager = null
 var _scroll: ScrollContainer = null
 var _content: VBoxContainer = null
 var _title: Label = null
 var _separator: HSeparator = null
+var _collapsed_box: VBoxContainer = null
+## 固定标签池：节点身份保持稳定，日志刷新只更新文本与可见性。
+var _collapsed_labels: Array[Label] = []
 var _collapsed_label: Label = null
+var _collapsed_height: float = COLLAPSED_MIN_HEIGHT
 
 ## 大地图日志默认折叠为纯事件文本；村庄等场景保持完整面板。
 var _collapsible: bool = false
@@ -142,19 +149,22 @@ func _build() -> void:
 	_content.add_theme_constant_override("separation", 3)
 	_scroll.add_child(_content)
 
-	# 折叠态只保留最新事件文本；标题、分隔线与滚动区域隐藏。
-	_collapsed_label = _make_label("", 13)
-	_collapsed_label.name = "WorldLogCollapsedText"
-	_collapsed_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_collapsed_label.clip_text = true
-	_collapsed_label.add_theme_color_override("font_color", Color("#f3ead6"))
-	_collapsed_label.add_theme_color_override(
-		"font_shadow_color", Color(0.0, 0.0, 0.0, 0.9)
-	)
-	_collapsed_label.add_theme_constant_override("shadow_offset_x", 1)
-	_collapsed_label.add_theme_constant_override("shadow_offset_y", 1)
-	_collapsed_label.visible = false
-	column.add_child(_collapsed_label)
+	# 折叠态保留最近若干条事件文本；标题、分隔线与滚动区域隐藏。
+	_collapsed_box = VBoxContainer.new()
+	_collapsed_box.name = "WorldLogCollapsedContent"
+	_collapsed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_collapsed_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_collapsed_box.add_theme_constant_override("separation", 1)
+	_collapsed_box.visible = false
+	column.add_child(_collapsed_box)
+	for slot: int in range(COLLAPSED_ENTRY_LIMIT):
+		var label := _make_collapsed_label("")
+		label.name = "WorldLogCollapsedText" \
+			if slot == COLLAPSED_ENTRY_LIMIT - 1 else "WorldLogCollapsedEntry_%d" % slot
+		label.visible = false
+		_collapsed_box.add_child(label)
+		_collapsed_labels.append(label)
+	_collapsed_label = _collapsed_labels[-1]
 
 
 ## 大地图启用折叠；村庄等共享面板保持完整显示。
@@ -194,13 +204,13 @@ func collapse() -> void:
 ## 折叠时只替换面板装饰与容器表现，事件文本保持可见。
 func _apply_visibility_state() -> void:
 	if _scroll == null or _title == null or _separator == null \
-			or _collapsed_label == null:
+			or _collapsed_box == null:
 		return
 	var expanded: bool = not _collapsible or _expanded
 	_title.visible = expanded
 	_separator.visible = expanded
 	_scroll.visible = expanded
-	_collapsed_label.visible = not expanded
+	_collapsed_box.visible = not expanded
 	if expanded:
 		remove_theme_stylebox_override("panel")
 		mouse_filter = Control.MOUSE_FILTER_STOP if _collapsible \
@@ -208,10 +218,10 @@ func _apply_visibility_state() -> void:
 		offset_top = -BOTTOM_MARGIN - PANEL_HEIGHT
 		offset_bottom = -BOTTOM_MARGIN
 	else:
-		# 折叠态不绘制底板，也不拦截任何鼠标事件。
+		# 折叠态不绘制底板，也不拦截任何鼠标事件；高度随最近日志条数变化。
 		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		offset_top = -BOTTOM_MARGIN - COLLAPSED_HEIGHT
+		offset_top = -BOTTOM_MARGIN - _collapsed_height
 		offset_bottom = -BOTTOM_MARGIN
 
 
@@ -219,31 +229,97 @@ func get_collapsed_text() -> String:
 	return _collapsed_label.text if _collapsed_label != null else ""
 
 
-## 折叠态可点击展开的区域：只有事件文本本身，不包含面板空白范围。
+## 折叠态可点击展开的区域：最近若干条日志文本自身的屏幕矩形并集，
+## 不包含面板空白范围。
 func get_collapsed_interaction_rect() -> Rect2:
-	if _collapsed_label == null or not _collapsed_label.visible:
+	if _collapsed_box == null or not _collapsed_box.visible:
 		return Rect2()
-	var rect := _collapsed_label.get_global_rect()
-	var font := _collapsed_label.get_theme_font("font")
-	var font_size: int = _collapsed_label.get_theme_font_size("font_size")
+	var combined := Rect2()
+	var has_rect: bool = false
+	for label: Label in _collapsed_labels:
+		if not is_instance_valid(label) or not label.visible:
+			continue
+		var rect := _collapsed_label_rect(label)
+		if has_rect:
+			combined = combined.merge(rect)
+		else:
+			combined = rect
+			has_rect = true
+	return combined
+
+
+func _collapsed_label_rect(label: Label) -> Rect2:
+	var rect := label.get_global_rect()
+	var font := label.get_theme_font("font")
+	var font_size: int = label.get_theme_font_size("font_size")
 	var text_width: float = rect.size.x
-	if font != null and not _collapsed_label.text.is_empty():
+	if font != null and not label.text.is_empty():
 		text_width = font.get_string_size(
-			_collapsed_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size
+			label.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, font_size
 		).x
 	rect.size.x = clampf(text_width + 4.0, 1.0, rect.size.x)
 	rect.size.y = maxf(rect.size.y, 18.0)
 	return rect
 
 
+## 折叠态只更新最近 COLLAPSED_ENTRY_LIMIT 条文本；不影响完整滚动内容。
 func _refresh_collapsed_text() -> void:
-	if _collapsed_label == null:
+	if _collapsed_box == null or _collapsed_labels.is_empty():
 		return
 	var entries: Array[WorldLogEntry] = (
 		_log_manager.get_entries() if _log_manager != null else []
 	)
-	_collapsed_label.text = entries[-1].text if not entries.is_empty() \
-		else "暂无世界事件"
+	var visible_count: int = 1 if entries.is_empty() else mini(
+		entries.size(), COLLAPSED_ENTRY_LIMIT
+	)
+	var first_slot: int = COLLAPSED_ENTRY_LIMIT - visible_count
+	for slot: int in range(COLLAPSED_ENTRY_LIMIT):
+		var label: Label = _collapsed_labels[slot]
+		var show_slot: bool = slot >= first_slot
+		label.visible = show_slot
+		if not show_slot:
+			label.text = ""
+			continue
+		if entries.is_empty():
+			label.text = "暂无世界事件"
+			continue
+		var entry_index: int = entries.size() - (COLLAPSED_ENTRY_LIMIT - slot)
+		label.text = entries[entry_index].text
+	_update_collapsed_height()
+	_apply_visibility_state()
+
+
+func _make_collapsed_label(text: String) -> Label:
+	var label := _make_label(text, COLLAPSED_FONT_SIZE)
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.clip_text = true
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.add_theme_color_override("font_color", Color("#f3ead6"))
+	label.add_theme_color_override(
+		"font_shadow_color", Color(0.0, 0.0, 0.0, 0.9)
+	)
+	label.add_theme_constant_override("shadow_offset_x", 1)
+	label.add_theme_constant_override("shadow_offset_y", 1)
+	return label
+
+
+func _update_collapsed_height() -> void:
+	if _collapsed_box == null:
+		return
+	var content_height: float = 0.0
+	var visible_count: int = 0
+	for label: Label in _collapsed_labels:
+		if not label.visible:
+			continue
+		content_height += label.get_combined_minimum_size().y
+		visible_count += 1
+	if visible_count > 1:
+		content_height += float(visible_count - 1) * 1.0
+	_collapsed_height = clampf(
+		content_height + COLLAPSED_MARGIN_HEIGHT,
+		COLLAPSED_MIN_HEIGHT,
+		PANEL_HEIGHT
+	)
 
 
 func _scroll_to_bottom() -> void:

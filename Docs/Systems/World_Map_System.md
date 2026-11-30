@@ -234,6 +234,7 @@ WorldSimulation 更新 PartyData.world_position
   - `ScrollContainer` 支持历史记录滚动；
   - 新事件通过 `entry_added` 自动刷新并滚动到最新。
 - 面板与滚动区域使用 `MOUSE_FILTER_PASS`，日志文本不拦截输入，不影响地图点击和移动。
+- 大地图默认折叠：折叠态显示最近 10 条日志文本，点击任一日志文本展开完整面板；折叠高度按实际条数动态计算。详细规则见 [World_Log_System.md](World_Log_System.md) 4.1。
 - 详细事件来源、上限与存档恢复见 [World_Log_System.md](World_Log_System.md)。
 
 ### 4.4 时间显示
@@ -573,6 +574,8 @@ WorldSimulation 更新 PartyData.world_position
 - 每个 NPC 家族一支骑士部队（`<家族简称>骑士`，如巴里骑士、墨西西骑士、伯克纳骑士），由该家族领袖指挥；当前共 18 支。六方势力的统治者家族部队名称见 `Political_Hierarchy_System.md`。
 - 两支强盗：东路强盗、荒野强盗，沿用 BANDIT 阵营与 AI，拥有独立出生点与路线。
 - `WorldInitializer` 只在新游戏创建时生成；读档不调用初始化，不会重复生成。
+- 家族部队初始位置不以固定坐标排列：以所属家族驻地地点为圆心，在 `FAMILY_PARTY_SCATTER_MIN_RADIUS..FAMILY_PARTY_SCATTER_MAX_RADIUS`（当前 120–320 世界像素）内按随机角度 + 随机距离取点；候选点必须 `WorldTerrain.is_passable()`、距任意建筑中心至少 `FAMILY_PARTY_SETTLEMENT_CLEARANCE`（100）、且与已布置部队（含玩家出生点）保持 `FAMILY_PARTY_MIN_SPACING`（70）。多次随机失败后按确定性环形搜索兜底，最终回退到可通行安全点，保证初始化不卡死。
+- 散布只改变新游戏家族部队的初始 `world_position`；家族归属、编制、AI 类型、巡逻任务、移动速度与玩家出生点均不变，已有存档读取原位置。
 
 ### 11.6 悬浮描边（部队与建筑）
 
@@ -929,6 +932,7 @@ WorldSimulation 更新 PartyData.world_position
 - 穿越山脉的路线会绕行且全程可通行，无障碍路线保持两点直线；
 - 最近地点对行程 5.77±0.6 游戏小时（现实约 11.5 秒），`WORLD_MAP_SPEED_SCALE == 0.08`；
 - 17 个正式家族、6 王国、51 名 NPC 贵族（默认贵族身份下 52 名）、56 支部队、59 处家族所有权；六方势力名称/民族/统治家族/附庸正确且初始无战争；
+- 51 支家族部队初始位置全部可通行、避开建筑占用区、彼此保持最小间距且位于所属家族驻地附近；
 - 地点引用到的家族旗帜资源存在，克里卡与伯克纳旗帜命名/引用正确。
 
 ### 20.6 旧存档兼容

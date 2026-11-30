@@ -80,14 +80,16 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 - 村庄实例与滚动区域使用 `MOUSE_FILTER_PASS`，日志标签不拦截输入；大地图折叠/展开态的输入策略见 4.1。
 - 面板不显示时数据仍保留在 `WorldLogManager` 中；重新进入大地图会按当前历史重建。
 
-### 4.1 大地图折叠态（2026-11-27）
+### 4.1 大地图折叠态（2026-11-27，2026-11-30 扩展为最近 10 条）
 
 - 大地图实例调用 `WorldLogPanel.set_collapsible(true)`，默认折叠；村庄实例保持完整面板。
-- 折叠态只显示最新一条事件文本 `WorldLogCollapsedText`；隐藏 Panel 底板、标题、分隔线、滚动区域与滚动条。
-- 折叠时面板 `mouse_filter = IGNORE`，不拦截地图点击；可展开区域只有事件文本自身的屏幕矩形，空白区域不参与交互。
-- 点击事件文本展开完整面板；展开态 `mouse_filter = STOP`，面板自身区域内的点击与滚动不再落到地图。
+- 折叠态显示最近 `COLLAPSED_ENTRY_LIMIT = 10` 条事件文本，按现有日志顺序排列（最新在下方）；不足 10 条时显示实际条数，空历史显示「暂无世界事件」。
+- 折叠态固定使用 10 个标签池节点：最新一条始终是 `WorldLogCollapsedText`，其余为 `WorldLogCollapsedEntry_0..8`；刷新只更新文本与可见性，不重建节点。隐藏 Panel 底板、标题、分隔线、滚动区域与滚动条。
+- 折叠面板高度按可见条目数动态计算（单行截断文本 + 内边距），不超过完整面板高度；面板仍锚定左下角，不改变原有位置。
+- 折叠时面板 `mouse_filter = IGNORE`，不拦截地图点击；可展开区域为所有可见事件文本矩形的并集，空白区域不参与交互。
+- 点击任一日志文本展开完整面板；展开态 `mouse_filter = STOP`，面板自身区域内的点击与滚动不再落到地图；展开态日志数量与布局不变。
 - 日志展开后，点击其矩形之外任意位置（地图或其他 UI）都会折叠。折叠/展开判断在 `WorldMap._input`/`_unhandled_input` 中完成，不改变其他交互本身。
-- 折叠状态不属于永久状态；事件新增只更新文本与历史，不改变当前展开/折叠状态。
+- 折叠状态不属于永久状态；事件新增只更新文本与历史，不改变当前展开/折叠状态；折叠窗口随新日志前移，始终只保留最新 10 条。
 - 折叠/展开不销毁任何节点；`WorldLogEntry_*`、标题与滚动区域始终存在，仅切换可见性。
 
 ## 5. 持久化
@@ -101,7 +103,7 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 ## 6. 测试
 
 - `Tests/UnitTests/world_log_manager_test.tscn`：事件类型、战斗/胜负/消灭/遭遇/地点/征召/冒险者文本、扩展事件、20 条上限/第 21 条淘汰/100 条读档裁剪、`PLAYER_TRADE` 序列化。
-- `Tests/SystemTests/world_log_ui_test.tscn`：左下角固定面板、自动刷新、滚动区域、20 条显示上限、不阻挡地图移动；默认折叠只显示最新事件、点击文本展开、点击其他区域折叠、折叠面板不拦截输入。
+- `Tests/SystemTests/world_log_ui_test.tscn`：左下角固定面板、自动刷新、滚动区域、20 条显示上限、不阻挡地图移动；默认折叠显示最近 10 条（含新增后窗口前移）、点击文本展开、点击其他区域折叠、折叠面板不拦截输入。
 - `Tests/UnitTests/market_manager_test.tscn`：玩家交易写日志、失败不写日志、NPC 来源不写日志。
 - `Tests/SystemTests/town_market_ui_test.tscn`：成功确认后新增一条交易日志。
 - `Tests/SystemTests/fief_adventurer_system_test.tscn`：采邑/冒险者日志文本与去重。

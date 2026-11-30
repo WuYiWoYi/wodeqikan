@@ -12,4 +12,5 @@ max_hp_bonus = 3
 move_speed_bonus = 0.0
 attack_range_bonus = 0.0
 visual_part = ""
+icon_texture_path = "res://art/正式人物美术/头盔美术/头盔_1级_样式1.png"
 allowed_unit_config_ids = Array[String]([])

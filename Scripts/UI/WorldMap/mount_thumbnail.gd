@@ -8,10 +8,96 @@ extends Control
 
 const CANVAS_SIZE: Vector2 = Vector2(48.0, 96.0)
 
+## 背包/交易行使用的方形马匹图标缓存，键为毛色 + 马鞍 + 目标尺寸。
+static var _icon_texture_cache: Dictionary = {}
+
 var coat_style_id: String = "brown"
 var saddle_style_id: String = "saddle_01"
 
 var _textures: Array[Texture2D] = []
+
+
+## 把实际毛色/马鞍的部件贴图合成为方形图标，供按钮图标等非绘制控件使用。
+## 复用 MountVisualConfig 与 HorseVisual 的叠放顺序，不新增马匹美术。
+static func build_icon_texture(
+	coat_style_id_value: String,
+	saddle_style_id_value: String,
+	target_size: int
+) -> Texture2D:
+	var key: String = "%s|%s|%d" % [
+		coat_style_id_value, saddle_style_id_value, target_size
+	]
+	if _icon_texture_cache.has(key):
+		return _icon_texture_cache[key] as Texture2D
+
+	var paths: Dictionary = MountVisualConfig.get_coat_paths(coat_style_id_value)
+	var layer_paths: Array[String] = [
+		str(paths.get("front_leg_1", "")),
+		str(paths.get("front_leg_2", "")),
+		str(paths.get("back_leg_1", "")),
+		str(paths.get("back_leg_2", "")),
+		str(paths.get("body", "")),
+		MountVisualConfig.get_saddle_path(saddle_style_id_value),
+		str(paths.get("head", "")),
+	]
+	var images: Array[Image] = []
+	for path: String in layer_paths:
+		if path.is_empty() or not ResourceLoader.exists(path):
+			continue
+		var texture := load(path) as Texture2D
+		if texture == null:
+			continue
+		var image := texture.get_image()
+		if image == null:
+			continue
+		if image.is_compressed():
+			image.decompress()
+		if image.get_format() != Image.FORMAT_RGBA8:
+			image.convert(Image.FORMAT_RGBA8)
+		images.append(image)
+	if images.is_empty():
+		return null
+
+	var canvas_size := Vector2i.ZERO
+	for image: Image in images:
+		canvas_size.x = maxi(canvas_size.x, image.get_width())
+		canvas_size.y = maxi(canvas_size.y, image.get_height())
+	var canvas := Image.create(
+		canvas_size.x, canvas_size.y, false, Image.FORMAT_RGBA8
+	)
+	canvas.fill(Color(0.0, 0.0, 0.0, 0.0))
+	for image: Image in images:
+		canvas.blend_rect(
+			image,
+			Rect2i(Vector2i.ZERO, image.get_size()),
+			Vector2i.ZERO
+		)
+
+	var used := canvas.get_used_rect()
+	if used.size.x <= 0 or used.size.y <= 0:
+		return null
+	var cropped := canvas.get_region(used)
+	var factor: float = minf(
+		float(target_size) / float(cropped.get_width()),
+		float(target_size) / float(cropped.get_height())
+	)
+	var target_width: int = maxi(1, int(round(cropped.get_width() * factor)))
+	var target_height: int = maxi(1, int(round(cropped.get_height() * factor)))
+	cropped.resize(target_width, target_height, Image.INTERPOLATE_NEAREST)
+
+	var icon := Image.create(target_size, target_size, false, Image.FORMAT_RGBA8)
+	icon.fill(Color(0.0, 0.0, 0.0, 0.0))
+	icon.blit_rect(
+		cropped,
+		Rect2i(Vector2i.ZERO, Vector2i(target_width, target_height)),
+		Vector2i(
+			(target_size - target_width) >> 1,
+			(target_size - target_height) >> 1
+		)
+	)
+	var result := ImageTexture.create_from_image(icon)
+	_icon_texture_cache[key] = result
+	return result
 
 
 func _ready() -> void:

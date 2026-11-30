@@ -8,6 +8,7 @@ const TextureRegion = preload("res://Scripts/Core/World/texture_region_utils.gd"
 const MoveTargetGuideScript = preload("res://Scripts/Systems/WorldMap/move_target_guide.gd")
 const EventCenterPanelScript = preload("res://Scripts/UI/WorldMap/event_center_panel.gd")
 const FamilyPanelScript = preload("res://Scripts/UI/WorldMap/family_panel.gd")
+const KingdomPanelScript = preload("res://Scripts/UI/WorldMap/kingdom_panel.gd")
 const EventFeedScript = preload("res://Scripts/UI/WorldMap/event_feed.gd")
 const EventDetailDialogScript = preload("res://Scripts/UI/WorldMap/event_detail_dialog.gd")
 const EventReminderScript = preload("res://Scripts/UI/WorldMap/event_reminder.gd")
@@ -264,6 +265,10 @@ var _save_panel = null
 
 ## 百科覆盖层：只读取政治管理器，不复制静态数据。
 var _encyclopedia_panel = null
+## 王国系统覆盖层：家族 / 王国政策 / 外交。
+var _kingdom_panel = null
+## 顶栏王国入口；玩家没有有效王国时禁用。
+var _kingdom_button: Button = null
 
 
 func _ready() -> void:
@@ -373,6 +378,7 @@ func _process(delta: float) -> void:
 	_update_stationed_parties()
 	_update_player_info()
 	_update_top_info()
+	_update_kingdom_entry_state()
 	_update_captive_ui()
 	_update_battle_display()
 	_update_focus_state()
@@ -384,6 +390,7 @@ func _process(delta: float) -> void:
 	_refresh_encyclopedia_if_needed()
 	_refresh_event_center_if_needed()
 	_refresh_family_panel_if_needed()
+	_refresh_kingdom_panel_if_needed()
 	_refresh_event_feed_if_needed()
 	_last_player_position = _player_party.world_position
 
@@ -862,6 +869,9 @@ func _on_faction_relations_changed() -> void:
 	_refresh_faction_visuals()
 	if _family_panel != null and _family_panel.visible:
 		_family_panel.refresh()
+	_update_kingdom_entry_state()
+	if _kingdom_panel != null and _kingdom_panel.visible:
+		_kingdom_panel.refresh()
 
 
 ## 供自动化测试/调试读取当前关系对应的大地图表现。
@@ -1123,6 +1133,7 @@ func _build_ui() -> void:
 	_build_encyclopedia_panel()
 	_build_event_center_panel()
 	_build_family_panel()
+	_build_kingdom_panel()
 	_build_event_feed()
 	_build_event_reminder()
 	# 市场是覆盖层，最后加入以保证显示在地点/背包面板之上。
@@ -1169,6 +1180,9 @@ func _register_overlays() -> void:
 	)
 	_overlays.register_overlay(
 		"family", _family_panel, GameManager.PAUSE_REASON_UI_PANEL
+	)
+	_overlays.register_overlay(
+		"kingdom", _kingdom_panel, GameManager.PAUSE_REASON_UI_PANEL
 	)
 	_overlays.register_overlay(
 		"event_detail", _event_detail_dialog, GameManager.PAUSE_REASON_UI_PANEL
@@ -1287,7 +1301,7 @@ func _build_top_bar() -> void:
 	right.anchor_left = 1.0
 	right.anchor_right = 1.0
 	right.anchor_bottom = 1.0
-	right.offset_left = -512.0
+	right.offset_left = -600.0
 	right.alignment = BoxContainer.ALIGNMENT_END
 	right.add_theme_constant_override("separation", 4)
 	content.add_child(right)
@@ -1327,6 +1341,12 @@ func _build_top_bar() -> void:
 	family_button.tooltip_text = "查看家族贵族与封地"
 	family_button.pressed.connect(_on_family_pressed)
 	right.add_child(family_button)
+
+	_kingdom_button = _make_top_bar_button("王国", "KingdomButton")
+	_kingdom_button.tooltip_text = "尚未加入或建立王国"
+	_kingdom_button.disabled = true
+	_kingdom_button.pressed.connect(_on_kingdom_pressed)
+	right.add_child(_kingdom_button)
 
 	var inventory_button := _make_top_bar_button("背包", "InventoryButton")
 	inventory_button.tooltip_text = "查看玩家金币与持有物品"
@@ -1456,6 +1476,74 @@ func _refresh_family_panel_if_needed() -> void:
 
 func get_family_panel():
 	return _family_panel
+
+
+# ---------------------------------------------------------------------------
+# 王国系统（家族 / 王国政策 / 外交）
+# ---------------------------------------------------------------------------
+
+
+func _build_kingdom_panel() -> void:
+	_kingdom_panel = KingdomPanelScript.new()
+	_kingdom_panel.name = "KingdomOverlay"
+	_kingdom_panel.visible = false
+	_kingdom_panel.closed.connect(_on_kingdom_closed)
+	_ui_root.add_child(_kingdom_panel)
+	_kingdom_panel.setup(_context)
+
+
+## 入口状态只依赖玩家家族所属的有效王国，不读取按钮或 UI 状态。
+func _update_kingdom_entry_state() -> void:
+	if _kingdom_button == null or _context == null:
+		return
+	var kingdom := _context.get_player_kingdom()
+	var enabled: bool = kingdom != null
+	if _kingdom_button.disabled == enabled:
+		_kingdom_button.disabled = not enabled
+	_kingdom_button.tooltip_text = (
+		"进入王国系统（%s）" % kingdom.kingdom_name if enabled
+		else "尚未加入或建立王国"
+	)
+
+
+func open_kingdom_system() -> bool:
+	if _context == null or _kingdom_panel == null:
+		return false
+	if _context.get_player_kingdom() == null:
+		return false
+	if _kingdom_panel.visible or _battle_transition_started:
+		return false
+	if _has_open_modal(true):
+		return false
+	_overlays.acquire_pause("kingdom")
+	_kingdom_panel.open()
+	_set_time_buttons_enabled(false)
+	_update_time_ui()
+	return true
+
+
+func close_kingdom_system() -> void:
+	if _kingdom_panel != null and _kingdom_panel.visible:
+		_kingdom_panel.close()
+
+
+func _on_kingdom_pressed() -> void:
+	open_kingdom_system()
+
+
+func _on_kingdom_closed() -> void:
+	_overlays.release_pause("kingdom")
+	_refresh_time_buttons()
+	_update_time_ui()
+
+
+func _refresh_kingdom_panel_if_needed() -> void:
+	if _kingdom_panel != null and _kingdom_panel.visible:
+		_kingdom_panel.refresh_if_needed()
+
+
+func get_kingdom_panel():
+	return _kingdom_panel
 
 
 ## 把镜头定位到地点；复用大地图自由镜头与边界限制，不改变玩家部队。

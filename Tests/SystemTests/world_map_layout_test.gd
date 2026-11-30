@@ -52,6 +52,7 @@ func _run() -> void:
 	_test_terrain_and_paths()
 	_test_time_calibration()
 	_test_political_layout()
+	_test_family_party_distribution()
 	_test_flags()
 
 
@@ -300,6 +301,53 @@ func _test_political_layout() -> void:
 			"领地归属正确: %s" % settlement_name
 		)
 	_check(owner_count == 59, "59 处领地的所有权归属于家族")
+
+
+## 家族部队初始分布：驻地附近随机散布、可通行、避开建筑、彼此不重叠。
+func _test_family_party_distribution() -> void:
+	var terrain := _context.world_terrain
+	var settlements := _context.settlement_manager.get_all_settlements()
+	var parties: Array[PartyData] = []
+	var all_passable: bool = true
+	var clear_of_settlements: bool = true
+	for party: PartyData in _context.party_manager.get_all_parties():
+		if party.party_kind != PartyData.PartyKind.FAMILY:
+			continue
+		parties.append(party)
+		if terrain == null or not terrain.is_passable(party.world_position):
+			all_passable = false
+		for settlement: SettlementData in settlements:
+			if party.world_position.distance_to(settlement.world_position) \
+					< WorldInitializer.FAMILY_PARTY_SETTLEMENT_CLEARANCE - 0.5:
+				clear_of_settlements = false
+	var spaced: bool = true
+	for i: int in range(parties.size()):
+		for j: int in range(i + 1, parties.size()):
+			if parties[i].world_position.distance_to(parties[j].world_position) \
+					< WorldInitializer.FAMILY_PARTY_MIN_SPACING - 0.5:
+				spaced = false
+	var seat_by_family: Dictionary = {}
+	for spec: Dictionary in WorldInitializer._family_specs():
+		seat_by_family[str(spec["family_id"])] = _context.world_map_definition \
+			.get_settlement_world_position(str(spec["seat_key"]))
+	var near_seat: bool = true
+	for party: PartyData in parties:
+		var seat_value: Variant = seat_by_family.get(
+			party.family_id, party.world_position
+		)
+		var seat: Vector2 = seat_value if seat_value is Vector2 \
+			else party.world_position
+		if party.world_position.distance_to(seat) \
+				> WorldInitializer.FAMILY_PARTY_SCATTER_MAX_RADIUS * 2.0 + 1.0:
+			near_seat = false
+	_check(
+		parties.size() == EXPECTED_PARTY_COUNT - 5,
+		"%d 支家族部队参与初始散布" % (EXPECTED_PARTY_COUNT - 5)
+	)
+	_check(all_passable, "家族部队初始位置全部位于可通行区域")
+	_check(clear_of_settlements, "家族部队初始位置避开建筑占用区域")
+	_check(spaced, "家族部队初始位置保持最小间距、不重叠")
+	_check(near_seat, "家族部队初始位置位于所属家族驻地附近")
 
 
 func _test_flags() -> void:

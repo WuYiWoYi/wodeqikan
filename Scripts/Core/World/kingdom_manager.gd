@@ -9,8 +9,20 @@ extends RefCounted
 ## - 王国战争关系对称保存，并由 FactionManager 传递给家族/部队查询。
 ##
 ## 不实现建立王国、加入/退出王国、宣战/停战 UI 与 AI 决策。
+##
+## 王国政策配置是只读静态资源；启用状态保存在 KingdomData.policy_states。
+## 外交关系以 KingdomData.enemy_kingdom_ids / allied_kingdom_ids 对称保存，
+## 统一由 get_diplomatic_status() 解释，UI 不直接读取字段。
+
+enum DiplomaticStatus {
+	PEACE,
+	WAR,
+	ALLIANCE,
+}
 
 var _kingdoms: Dictionary = {}
+## { policy_id: KingdomPolicyConfig }；只读静态配置，不进入存档。
+var _policy_configs: Dictionary = {}
 var _id_generator: IdGenerator = null
 var _house_manager: HouseManager = null
 var _noble_manager: NobleManager = null
@@ -31,6 +43,62 @@ func setup(
 
 func set_world_log_manager(world_log_manager: WorldLogManager) -> void:
 	_world_log_manager = world_log_manager
+
+
+## 注册全部政策静态配置；重复调用是幂等的（同 ID 后者覆盖）。
+func setup_policy_configs(configs: Array[KingdomPolicyConfig]) -> void:
+	_policy_configs.clear()
+	for config: KingdomPolicyConfig in configs:
+		register_policy_config(config)
+
+
+func register_policy_config(config: KingdomPolicyConfig) -> bool:
+	if config == null or not config.validate():
+		last_error = "王国政策配置无效。"
+		return false
+	_policy_configs[config.policy_id] = config
+	return true
+
+
+func get_policy_configs() -> Array[KingdomPolicyConfig]:
+	var result: Array[KingdomPolicyConfig] = []
+	for value: Variant in _policy_configs.values():
+		var config := value as KingdomPolicyConfig
+		if config != null:
+			result.append(config)
+	result.sort_custom(func(a: KingdomPolicyConfig, b: KingdomPolicyConfig) -> bool:
+		return a.policy_id < b.policy_id
+	)
+	return result
+
+
+func get_policy_config(policy_id: String) -> KingdomPolicyConfig:
+	return _policy_configs.get(policy_id) as KingdomPolicyConfig
+
+
+## 实际启用状态 = 王国显式决策，其次政策配置默认值。
+func is_policy_enabled(kingdom_id: String, policy_id: String) -> bool:
+	var kingdom := get_kingdom(kingdom_id)
+	var config := get_policy_config(policy_id)
+	if kingdom == null or config == null:
+		return false
+	return kingdom.is_policy_enabled(policy_id, config.default_enabled)
+
+
+## 政策启用/禁用唯一写入口；只改王国数据并广播事实，不在此结算效果。
+func set_policy_enabled(
+	kingdom_id: String, policy_id: String, enabled: bool
+) -> bool:
+	var kingdom := get_kingdom(kingdom_id)
+	var config := get_policy_config(policy_id)
+	if kingdom == null or config == null:
+		last_error = "王国或政策不存在。"
+		return false
+	if kingdom.is_policy_enabled(policy_id, config.default_enabled) == enabled:
+		return true
+	kingdom.policy_states[policy_id] = enabled
+	EventBus.kingdom_policy_changed.emit(kingdom_id, policy_id, enabled)
+	return true
 
 
 func create_kingdom(
@@ -231,6 +299,13 @@ func declare_war(a_kingdom_id: String, b_kingdom_id: String) -> bool:
 	if not b.enemy_kingdom_ids.has(a_kingdom_id):
 		b.enemy_kingdom_ids.append(a_kingdom_id)
 		changed = true
+	# 战争与结盟互斥：开战即解除双方既有结盟。
+	if a.allied_kingdom_ids.has(b_kingdom_id):
+		a.allied_kingdom_ids.erase(b_kingdom_id)
+		changed = true
+	if b.allied_kingdom_ids.has(a_kingdom_id):
+		b.allied_kingdom_ids.erase(a_kingdom_id)
+		changed = true
 	if changed:
 		EventBus.faction_relations_changed.emit()
 	return true
@@ -256,6 +331,84 @@ func are_at_war(a_kingdom_id: String, b_kingdom_id: String) -> bool:
 		return false
 	var a := get_kingdom(a_kingdom_id)
 	return a != null and a.is_at_war_with(b_kingdom_id)
+
+
+## 结盟关系对称保存；战争与结盟互斥，已有战争时不建立结盟。
+func declare_alliance(a_kingdom_id: String, b_kingdom_id: String) -> bool:
+	if a_kingdom_id == b_kingdom_id:
+		return false
+	var a := get_kingdom(a_kingdom_id)
+	var b := get_kingdom(b_kingdom_id)
+	if a == null or b == null:
+		return false
+	if are_at_war(a_kingdom_id, b_kingdom_id):
+		last_error = "交战中的王国不能直接结盟。"
+		return false
+	var changed: bool = false
+	if not a.allied_kingdom_ids.has(b_kingdom_id):
+		a.allied_kingdom_ids.append(b_kingdom_id)
+		changed = true
+	if not b.allied_kingdom_ids.has(a_kingdom_id):
+		b.allied_kingdom_ids.append(a_kingdom_id)
+		changed = true
+	if changed:
+		EventBus.faction_relations_changed.emit()
+	return true
+
+
+func end_alliance(a_kingdom_id: String, b_kingdom_id: String) -> bool:
+	var a := get_kingdom(a_kingdom_id)
+	var b := get_kingdom(b_kingdom_id)
+	if a == null or b == null:
+		return false
+	var changed: bool = a.allied_kingdom_ids.has(b_kingdom_id) \
+		or b.allied_kingdom_ids.has(a_kingdom_id)
+	a.allied_kingdom_ids.erase(b_kingdom_id)
+	b.allied_kingdom_ids.erase(a_kingdom_id)
+	if changed:
+		EventBus.faction_relations_changed.emit()
+	return true
+
+
+func are_allied(a_kingdom_id: String, b_kingdom_id: String) -> bool:
+	if a_kingdom_id.is_empty() or b_kingdom_id.is_empty() \
+			or a_kingdom_id == b_kingdom_id:
+		return false
+	var a := get_kingdom(a_kingdom_id)
+	return a != null and a.is_allied_with(b_kingdom_id)
+
+
+## 外交关系统一解释入口：战争优先于结盟，其余为和平。
+func get_diplomatic_status(
+	a_kingdom_id: String, b_kingdom_id: String
+) -> DiplomaticStatus:
+	if are_at_war(a_kingdom_id, b_kingdom_id):
+		return DiplomaticStatus.WAR
+	if are_allied(a_kingdom_id, b_kingdom_id):
+		return DiplomaticStatus.ALLIANCE
+	return DiplomaticStatus.PEACE
+
+
+func diplomatic_status_text(status: DiplomaticStatus) -> String:
+	match status:
+		DiplomaticStatus.WAR:
+			return "战争"
+		DiplomaticStatus.ALLIANCE:
+			return "结盟"
+		_:
+			return "和平"
+
+
+func get_allied_kingdoms(kingdom_id: String) -> Array[KingdomData]:
+	var result: Array[KingdomData] = []
+	var kingdom := get_kingdom(kingdom_id)
+	if kingdom == null:
+		return result
+	for allied_id: String in kingdom.allied_kingdom_ids:
+		var allied := get_kingdom(allied_id)
+		if allied != null:
+			result.append(allied)
+	return result
 
 
 func get_enemy_kingdoms(kingdom_id: String) -> Array[KingdomData]:
@@ -349,6 +502,15 @@ func validate() -> Array[String]:
 				errors.append("王国 %s 引用了不存在的敌国 %s" % [kingdom.kingdom_id, enemy_id])
 			elif not enemy.enemy_kingdom_ids.has(kingdom.kingdom_id):
 				errors.append("王国 %s 与 %s 的战争关系不对称" % [kingdom.kingdom_id, enemy_id])
+		for allied_id: String in kingdom.allied_kingdom_ids:
+			var allied := get_kingdom(allied_id)
+			if allied == null:
+				errors.append("王国 %s 引用了不存在的盟国 %s" % [kingdom.kingdom_id, allied_id])
+				continue
+			if not allied.allied_kingdom_ids.has(kingdom.kingdom_id):
+				errors.append("王国 %s 与 %s 的结盟关系不对称" % [kingdom.kingdom_id, allied_id])
+			if kingdom.enemy_kingdom_ids.has(allied_id):
+				errors.append("王国 %s 与 %s 同时处于战争与结盟" % [kingdom.kingdom_id, allied_id])
 	return errors
 
 

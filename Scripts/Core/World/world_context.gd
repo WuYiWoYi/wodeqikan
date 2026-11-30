@@ -16,6 +16,8 @@ const EQUIPMENT_CONFIG_DIR: String = "res://Data/Equipment"
 const ITEM_CONFIG_DIR: String = "res://Data/Items"
 const MARKET_GOODS_CONFIG_DIR: String = "res://Data/Market"
 const FAMILY_CONFIG_DIR: String = "res://Data/Families"
+## 王国政策静态配置；启用状态保存在 KingdomData.policy_states。
+const KINGDOM_POLICY_CONFIG_DIR: String = "res://Data/Kingdoms/Policies"
 const APPEARANCE_CONFIG_PATH: String = "res://Data/Appearance/appearance_config.tres"
 const SETTLEMENT_ECONOMY_CONFIG_PATH: String = \
 	"res://Data/Settlements/settlement_economy_config.tres"
@@ -260,6 +262,18 @@ func get_player_house() -> HouseData:
 	if noble != null and not noble.house_id.is_empty():
 		return house_manager.get_house(noble.house_id)
 	return house_manager.get_player_house()
+
+
+## 玩家当前所属的有效王国。只读现有家族/王国数据：
+## 玩家家族必须在王国成员列表中，且王国仍有效；否则返回 null。
+func get_player_kingdom() -> KingdomData:
+	var house := get_player_house()
+	if house == null or house.kingdom_id.is_empty():
+		return null
+	var kingdom := kingdom_manager.get_kingdom(house.kingdom_id)
+	if kingdom == null or not kingdom.is_active:
+		return null
+	return kingdom
 
 
 ## 平民身份：身份选择明确为 COMMONER，不创建家族/贵族记录。
@@ -868,6 +882,16 @@ func register_static_configs() -> bool:
 		if not family_registry.register_config(family_config):
 			push_error("家族配置注册失败: %s" % path)
 			success = false
+
+	var policy_configs: Array[KingdomPolicyConfig] = []
+	for path: String in _list_resource_paths(KINGDOM_POLICY_CONFIG_DIR):
+		var policy_config := load(path) as KingdomPolicyConfig
+		if policy_config == null:
+			push_error("无法加载王国政策配置: %s" % path)
+			success = false
+			continue
+		policy_configs.append(policy_config)
+	kingdom_manager.setup_policy_configs(policy_configs)
 
 	village_specialty_config = load(
 		VILLAGE_SPECIALTY_CONFIG_PATH

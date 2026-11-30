@@ -7,7 +7,13 @@ extends Control
 
 signal closed
 
+const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
+const WINDOW_RATIO := Vector2(0.84, 0.82)
+const MIN_WINDOW_SIZE := Vector2(1280.0, 660.0)
+const MAX_WINDOW_SIZE := Vector2(1640.0, 920.0)
+
 var _context: WorldContext = null
+var _window: PanelContainer = null
 var _party: PartyData = null
 var _selected_unit_id: String = ""
 var _member_items: Dictionary = {}
@@ -99,6 +105,16 @@ func get_selected_unit_id() -> String:
 	return _selected_unit_id
 
 
+func _apply_window_size() -> void:
+	if _window == null:
+		return
+	var available := get_viewport_rect().size if is_inside_tree() else Vector2.ZERO
+	var window_size := MapUiKitScript.fit_panel_size(
+		available, WINDOW_RATIO, MIN_WINDOW_SIZE, MAX_WINDOW_SIZE
+	)
+	MapUiKitScript.center_panel(_window, window_size)
+
+
 func _build() -> void:
 	var dim := ColorRect.new()
 	dim.name = "PartyPanelDim"
@@ -107,25 +123,18 @@ func _build() -> void:
 	_set_full_rect(dim)
 	add_child(dim)
 
-	var window := PanelContainer.new()
-	window.name = "PartyPanelWindow"
-	window.anchor_left = 0.5
-	window.anchor_top = 0.5
-	window.anchor_right = 0.5
-	window.anchor_bottom = 0.5
-	# 横向优先扩大，为士兵/俘虏双列条目留出足够宽度；纵向只小幅增加。
-	window.offset_left = -640.0
-	window.offset_top = -330.0
-	window.offset_right = 640.0
-	window.offset_bottom = 330.0
-	add_child(window)
+	_window = PanelContainer.new()
+	_window.name = "PartyPanelWindow"
+	_apply_window_size()
+	resized.connect(_apply_window_size)
+	add_child(_window)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 20)
 	margin.add_theme_constant_override("margin_right", 20)
 	margin.add_theme_constant_override("margin_top", 16)
 	margin.add_theme_constant_override("margin_bottom", 16)
-	window.add_child(margin)
+	_window.add_child(margin)
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
