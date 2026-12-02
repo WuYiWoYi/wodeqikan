@@ -31,6 +31,9 @@ const VILLAGE_SPECIALTY_CONFIG_PATH: String = \
 	"res://Data/Settlements/village_specialties.tres"
 const RECRUITMENT_CONFIG_PATH: String = \
 	"res://Data/Recruitment/recruitment_config.tres"
+## NPC 领主战略阈值/评分与性格权重；只读，不进入存档。
+const LORD_STRATEGY_CONFIG_PATH: String = \
+	"res://Data/Lords/lord_strategy_config.tres"
 ## 旧存档升级 v6 时，为完全没有补给数据的部队补几天起步物资与少量资金。
 const MIGRATION_SUPPLY_DAYS: int = 3
 const MIGRATION_NPC_GOLD: int = 200
@@ -66,6 +69,8 @@ var economy_config: SettlementEconomyConfig = null
 var village_specialty_config: VillageSpecialtyConfig = null
 ## 统一招募价格与雇佣兵世界刷新参数；只读静态资源，不进入存档。
 var recruitment_config: RecruitmentConfig = null
+## 领主战略阈值/评分与性格权重；只读静态资源，不进入存档。
+var lord_strategy_config: LordStrategyConfig = null
 ## 玩家与 AI 贵族的初始声望配置；只读，不进入存档。
 var prestige_config: PrestigeConfig = null
 ## 贵族/家族/王国是本阶段的政治实体层级；lord_manager 指向同一个 NobleManager，
@@ -1049,6 +1054,18 @@ func _wire_managers() -> void:
 			recruitment_config = RecruitmentConfig.new()
 	recruitment_config.sanitize()
 
+	if lord_strategy_config == null:
+		lord_strategy_config = load(
+			LORD_STRATEGY_CONFIG_PATH
+		) as LordStrategyConfig
+		if lord_strategy_config == null:
+			push_warning(
+				"无法加载领主战略配置，使用脚本默认值: %s"
+				% LORD_STRATEGY_CONFIG_PATH
+			)
+			lord_strategy_config = LordStrategyConfig.new()
+	lord_strategy_config.sanitize()
+
 	unit_manager.setup(id_generator)
 	party_manager.setup(unit_manager, id_generator)
 	settlement_manager.setup(id_generator)
@@ -1071,6 +1088,7 @@ func _wire_managers() -> void:
 	)
 	vision_manager.setup(party_manager, faction_manager, unit_manager)
 	world_map_manager.setup(party_manager, vision_manager)
+	world_map_manager.bind_settlement_manager(settlement_manager)
 	battle_manager.setup(
 		unit_manager, party_manager, id_generator, faction_manager, player_profile
 	)
@@ -1085,6 +1103,10 @@ func _wire_managers() -> void:
 		party_manager, faction_manager, battle_manager, world_map_manager
 	)
 	world_log_manager.setup(battle_manager, party_manager, settlement_manager)
+	# 家族/王国事件按事件发生时的玩家身份过滤；日志只读政治实体，不保存副本。
+	world_log_manager.set_political_context(
+		noble_manager, house_manager, kingdom_manager, unit_manager
+	)
 	# 市场交易是玩家物品/金币变动的唯一业务入口；日志只记录玩家来源交易。
 	market_manager.setup(
 		settlement_manager, unit_manager, item_manager, world_log_manager
@@ -1183,7 +1205,10 @@ func _wire_managers() -> void:
 		economy_config,
 		supply_manager,
 		market_manager,
-		adventurer_recruitment_manager
+		adventurer_recruitment_manager,
+		lord_strategy_config,
+		kingdom_manager,
+		house_manager
 	)
 	world_simulation.bind(
 		unit_manager,

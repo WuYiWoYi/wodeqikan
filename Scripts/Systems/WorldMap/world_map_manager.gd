@@ -20,12 +20,16 @@ const FOLLOW_REFRESH_INTERVAL: float = 0.5
 const FOLLOW_COMPLETE_RADIUS: float = 14.0
 ## 跟随目标移动超过该距离才重新寻路，避免原地抖动时反复计算 A*。
 const PATH_REFRESH_DISTANCE: float = 32.0
+## 部队停止移动且与建筑距离不超过该值时，视为已进入建筑。
+## 与大地图停留部队旗帜使用同一判定半径。
+const PARTY_SETTLEMENT_RADIUS: float = 26.0
 
 var world_bounds: Rect2 = Rect2()
 ## 绑定时启用边界/湖泊/山脉寻路；旧存档或手动构造的测试世界保持直线移动。
 var terrain: WorldTerrain = null
 var _party_manager: PartyManager = null
 var _vision_manager: VisionManager = null
+var _settlement_manager: SettlementManager = null
 var _follow_timer: float = 0.0
 ## party_id → {points: PackedVector2Array, index: int, goal: Vector2}
 ## 路径是移动过程的临时状态，不写入 PartyData，也不进入存档。
@@ -39,6 +43,31 @@ func setup(party_manager: PartyManager, vision_manager: VisionManager = null) ->
 
 func bind_vision(vision_manager: VisionManager) -> void:
 	_vision_manager = vision_manager
+
+
+## 由 WorldContext 装配；未绑定时不产生建筑状态判定，旧测试保持原行为。
+func bind_settlement_manager(settlement_manager: SettlementManager) -> void:
+	_settlement_manager = settlement_manager
+
+
+## 部队“已进入建筑”的权威判定：必须已停止移动，且当前坐标位于某个建筑范围内。
+## 只看真实当前位置，不读取移动目标或 target_position。
+## 返回 stable settlement_id；未进入建筑时返回空字符串。
+func get_party_settlement_id(party: PartyData) -> String:
+	if party == null or _settlement_manager == null:
+		return ""
+	if party.movement_state == PartyData.MovementState.MOVING:
+		return ""
+	var nearest_id: String = ""
+	var nearest_distance: float = PARTY_SETTLEMENT_RADIUS
+	for settlement: SettlementData in _settlement_manager.get_all_settlements():
+		if settlement == null:
+			continue
+		var distance := settlement.world_position.distance_to(party.world_position)
+		if distance <= nearest_distance:
+			nearest_distance = distance
+			nearest_id = settlement.settlement_id
+	return nearest_id
 
 
 ## 由 WorldContext 在新世界尺寸与地图定义匹配时装配；传 null 表示回退到直线移动。
@@ -88,6 +117,9 @@ func set_party_follow(follower_id: String, target_id: String) -> bool:
 		return false
 	if target.member_unit_ids.is_empty():
 		return false
+	# 目标已经在建筑内时不建立新的跟随；调用方可退回普通移动。
+	if not get_party_settlement_id(target).is_empty():
+		return false
 
 	follower.current_order = PartyData.OrderType.FOLLOW_PARTY
 	follower.current_target_id = target_id
@@ -112,6 +144,10 @@ func cancel_follow(party_id: String) -> bool:
 func update_party_movement(fixed_delta: float) -> void:
 	if _party_manager == null:
 		return
+
+	# 每个 tick 先检查被跟随目标是否已进入建筑；进入后立即结束跟随，
+	# 不等待 0.5 秒的跟随刷新周期，也不读取目标的移动目标点。
+	_clear_follows_into_settlements()
 
 	_follow_timer += fixed_delta
 	if _follow_timer >= FOLLOW_REFRESH_INTERVAL:
@@ -315,6 +351,25 @@ func _refresh_follow_targets() -> void:
 			_clear_follow(party)
 
 
+## 目标已进入任何建筑（村庄/城镇/城堡）时，跟随方立即失去目标：
+## 清除跟随指令与目标引用，并广播事实供大地图暂停时间。
+func _clear_follows_into_settlements() -> void:
+	if _party_manager == null:
+		return
+	for party: PartyData in _party_manager.get_all_parties():
+		if party == null or party.current_order != PartyData.OrderType.FOLLOW_PARTY:
+			continue
+		var target := _party_manager.get_party(party.current_target_id)
+		var settlement_id: String = get_party_settlement_id(target)
+		if settlement_id.is_empty():
+			continue
+		var target_id: String = target.party_id
+		_clear_follow(party)
+		EventBus.party_follow_target_entered_settlement.emit(
+			party.party_id, target_id, settlement_id
+		)
+
+
 ## 更新单个跟随者；仍可跟随返回 true，否则 false（由调用方决定清理）。
 func _refresh_follow_party(party: PartyData) -> bool:
 	if _party_manager == null or party == null:
@@ -328,6 +383,9 @@ func _refresh_follow_party(party: PartyData) -> bool:
 	if target == null or target.party_id == party.party_id:
 		return false
 	if target.member_unit_ids.is_empty():
+		return false
+	# 目标已进入建筑：不再刷新其位置，等待统一清理流程结束跟随。
+	if not get_party_settlement_id(target).is_empty():
 		return false
 	# 目标正在离屏战斗中：保持追击关系但原地等待，战斗结束后自动恢复跟随。
 	# 不能直接清除跟随指令，否则玩家追上后目标刚打完仗，双方会僵在原地。

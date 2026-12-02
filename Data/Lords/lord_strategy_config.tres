@@ -1,0 +1,35 @@
+[gd_resource type="Resource" script_class="LordStrategyConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Config/lord_strategy_config.gd" id="1_strategy"]
+
+[resource]
+script = ExtResource("1_strategy")
+enabled = true
+target_switch_margin = 60.0
+attack_min_combat_strength = 8
+attack_advantage_ratio = 1.25
+attack_enemy_radius = 600.0
+attack_support_radius = 600.0
+retreat_power_ratio = 1.6
+retreat_safe_radius = 500.0
+defense_threat_radius = 450.0
+defense_engage_radius = 500.0
+defense_max_distance = 3500.0
+max_defenders_per_settlement = 2
+min_defense_ratio = 0.35
+defense_min_threat_power = 8.0
+support_radius = 900.0
+max_supporters_per_battle = 3
+attack_max_distance = 3500.0
+max_attackers_per_target = 2
+family_adjacency_radius = 900.0
+attack_score_town = 320.0
+attack_score_castle = 260.0
+attack_score_village = 100.0
+attack_distance_weight = 0.06
+attack_claim_penalty = 80.0
+attack_enemy_power_weight = 6.0
+min_family_defenders = 1
+family_reserve_radius = 900.0
+personality_config_paths = Array[String](["res://Data/Lords/Personalities/aggressive.tres", "res://Data/Lords/Personalities/cautious.tres", "res://Data/Lords/Personalities/loyal.tres", "res://Data/Lords/Personalities/ambitious.tres", "res://Data/Lords/Personalities/prudent.tres"])
+fallback_personality_id = "PRUDENT"

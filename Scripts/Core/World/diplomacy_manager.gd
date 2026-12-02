@@ -464,19 +464,37 @@ func on_settlement_ownership_changed(
 		new_kingdom.kingdom_id,
 		_config.war_index_settlement_lost_penalty
 	)
+	# 世界日志只展示玩家所属王国的封地得失；其他王国的易主不进入日志。
+	var player_kingdom_id: String = _player_kingdom_id()
+	if player_kingdom_id.is_empty():
+		return
 	var settlement := _settlement_manager.get_settlement(settlement_id)
-	_log(
-		WorldLogEntry.EventType.DIPLOMACY_SETTLEMENT_LOST,
-		"%s 失去 %s，战争意愿下降。" % [
-			old_kingdom.kingdom_name,
-			settlement.display_name if settlement != null else "一处领地",
-		],
-		{
-			"settlement_id": settlement_id,
-			"from_kingdom_id": old_kingdom.kingdom_id,
-			"to_kingdom_id": new_kingdom.kingdom_id,
-		}
-	)
+	var settlement_name: String = settlement.display_name \
+		if settlement != null else "一处领地"
+	if old_kingdom.kingdom_id == player_kingdom_id:
+		_log(
+			WorldLogEntry.EventType.DIPLOMACY_SETTLEMENT_LOST,
+			"你的王国失去了%s。" % settlement_name,
+			{
+				"settlement_id": settlement_id,
+				"from_kingdom_id": old_kingdom.kingdom_id,
+				"to_kingdom_id": new_kingdom.kingdom_id,
+			},
+			int(WorldLogEntry.Category.KINGDOM),
+			int(WorldLogEntry.Tone.NEGATIVE)
+		)
+	elif new_kingdom.kingdom_id == player_kingdom_id:
+		_log(
+			WorldLogEntry.EventType.KINGDOM_SETTLEMENT_CAPTURED,
+			"你的王国攻占了%s。" % settlement_name,
+			{
+				"settlement_id": settlement_id,
+				"from_kingdom_id": old_kingdom.kingdom_id,
+				"to_kingdom_id": new_kingdom.kingdom_id,
+			},
+			int(WorldLogEntry.Category.KINGDOM),
+			int(WorldLogEntry.Tone.POSITIVE)
+		)
 
 
 func _deduct_war_index(
@@ -1020,8 +1038,21 @@ func _connect_events() -> void:
 	_connected = true
 
 
+func _player_kingdom_id() -> String:
+	if _house_manager == null:
+		return ""
+	var house := _house_manager.get_player_house()
+	if house == null or house.kingdom_id.is_empty():
+		return ""
+	return house.kingdom_id
+
+
 func _log(
-	event_type: WorldLogEntry.EventType, text: String, metadata: Dictionary
+	event_type: WorldLogEntry.EventType,
+	text: String,
+	metadata: Dictionary,
+	category: int = -1,
+	tone: int = -1
 ) -> void:
 	if _world_log_manager != null:
-		_world_log_manager.add_event(event_type, text, metadata)
+		_world_log_manager.add_event(event_type, text, metadata, category, tone)

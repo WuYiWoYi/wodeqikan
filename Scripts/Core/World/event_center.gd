@@ -11,7 +11,6 @@ const TYPE_QUEST: String = "QUEST"
 const TYPE_FIEF: String = "FIEF"
 const TYPE_SUPPLY: String = "SUPPLY"
 const TYPE_WOUNDED: String = "WOUNDED"
-const TYPE_ADVENTURER: String = "ADVENTURER"
 ## 可由玩家直接处理的赎回请求；由 LordRansomManager 的当前状态推导。
 const TYPE_RANSOM: String = "RANSOM"
 
@@ -20,7 +19,6 @@ const TYPE_TEXT: Dictionary = {
 	TYPE_FIEF: "封地",
 	TYPE_SUPPLY: "补给",
 	TYPE_WOUNDED: "伤兵",
-	TYPE_ADVENTURER: "冒险者",
 	TYPE_RANSOM: "赎回",
 }
 
@@ -41,7 +39,6 @@ func get_events() -> Array[Dictionary]:
 	events.append_array(_collect_fief_events())
 	events.append_array(_collect_supply_events())
 	events.append_array(_collect_wounded_events())
-	events.append_array(_collect_adventurer_events())
 	events.append_array(_collect_ransom_events())
 	return events
 
@@ -193,33 +190,5 @@ func _collect_ransom_events() -> Array[Dictionary]:
 	return events
 
 
-## 每个仍有可用候选人的村庄产生一条事件，避免为同一候选人重复生成条目。
-func _collect_adventurer_events() -> Array[Dictionary]:
-	var events: Array[Dictionary] = []
-	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
-		if settlement == null \
-				or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
-			continue
-		var candidates: Array[AdventurerCandidateData] = (
-			settlement.get_available_candidates()
-		)
-		if candidates.is_empty():
-			continue
-		var names: Array[String] = []
-		for candidate: AdventurerCandidateData in candidates:
-			if candidate != null and not candidate.display_name.is_empty():
-				names.append(candidate.display_name)
-		var name_text: String = "、".join(PackedStringArray(names)) if not names.is_empty() \
-			else "未知候选人"
-		events.append({
-			"event_id": "adventurer:%s" % settlement.settlement_id,
-			"type": TYPE_ADVENTURER,
-			"type_text": get_type_text(TYPE_ADVENTURER),
-			"title": "可招募冒险者：%s（%d）" % [
-				settlement.display_name, candidates.size()
-			],
-			"detail": (
-				"村庄：%s\n候选人：%s\n可进入村庄与冒险者交谈并支付金币招募。"
-			) % [settlement.display_name, name_text],
-		})
-	return events
+## 村庄普通招募兵源不再进入事件中心：其数量会随玩家与 NPC 招募实时变化，
+## 逐村展示会造成噪声；实际候选数据仍由 SettlementData / AdventurerRecruitmentManager 管理。

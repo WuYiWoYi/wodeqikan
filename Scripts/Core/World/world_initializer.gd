@@ -393,6 +393,10 @@ static func create_new_world(
 				return false
 			# 每名 AI 贵族拥有独立个人声望；初始值统一来自声望配置资源。
 			noble.prestige = context.get_default_npc_prestige()
+			# 性格只影响战略权重；未显式配置时按爵位/顺序给出稳定的默认值。
+			noble.personality_id = _resolve_noble_personality(
+				noble_spec, index, rank_value
+			)
 			party.leader_noble_id = noble.lord_id
 			if is_house_leader:
 				family_leader_nobles[family_id] = noble
@@ -681,6 +685,23 @@ static func _kingdom_specs() -> Array[Dictionary]:
 ## 17 个 NPC 家族的完整初始配置：家族 ID、名称、驻地、全部指定贵族与领地。
 ## 贵族名单、爵位与领地归属是本次需求文档的最终依据；顺序稳定，便于测试与读档。
 ## 每个家族恰有一名 leader=true 的领袖（玩家接管领袖时该成员降为普通成员）。
+## 领主性格：优先使用贵族配置中的显式 personality，否则按爵位/顺序给出稳定默认。
+## 性格只是战略权重，不改变基本规则；玩家贵族不参与 NPC 战略 AI。
+static func _resolve_noble_personality(
+	noble_spec: Dictionary, index: int, rank_value: int
+) -> String:
+	var explicit: String = str(noble_spec.get("personality", "")).strip_edges()
+	if not explicit.is_empty():
+		return explicit
+	if bool(noble_spec.get("leader", false)):
+		return "AMBITIOUS"
+	if rank_value == int(NobleData.Rank.DUKE):
+		return "AGGRESSIVE"
+	if rank_value == int(NobleData.Rank.BARON):
+		return "PRUDENT"
+	return "LOYAL" if index % 2 == 0 else "CAUTIOUS"
+
+
 static func _family_specs() -> Array[Dictionary]:
 	return [
 		{

@@ -46,8 +46,27 @@ func _run() -> void:
 	)
 	_battle.player_party_id = player.party_id
 
+	# 与玩家无关的 NPC 战斗属于世界模拟细节，不写入玩家日志。
+	var npc_bandit := _make_party(
+		FactionManager.BANDIT_FACTION_ID, militia, 2, "测试劫匪"
+	)
+	var npc_session := _battle.start_battle(
+		[merchant.party_id], [npc_bandit.party_id], Vector2(1000.0, 1000.0), true
+	)
+	_check(npc_session != null, "创建 NPC 测试战斗")
+	if npc_session == null:
+		return
+	for unit_id: String in npc_session.get_side_unit_ids(1):
+		var state := npc_session.get_unit_state(unit_id)
+		state.battle_hp = 0
+		state.alive = false
+	_battle.finish_battle(
+		npc_session.battle_id, BattleSession.BattleResult.ATTACKER_VICTORY
+	)
+	_check(_log.get_entry_count() == 0, "NPC 之间的战斗不写入玩家日志")
+
 	var session := _battle.start_battle(
-		[merchant.party_id], [bandit.party_id], Vector2(1000.0, 1000.0), true
+		[player.party_id], [bandit.party_id], Vector2(1000.0, 1000.0), true
 	)
 	_check(session != null, "创建测试战斗")
 	if session == null:
@@ -61,10 +80,14 @@ func _run() -> void:
 			"日志记录战斗开始事件类型"
 		)
 		_check(
-			entries[0].text.contains("测试商队")
+			entries[0].text.contains("玩家部队")
 			and entries[0].text.contains("测试强盗")
 			and entries[0].text.contains("发生了战斗"),
 			"战斗开始日志包含双方名称"
+		)
+		_check(
+			entries[0].category == WorldLogEntry.Category.PLAYER,
+			"玩家参战日志归类为玩家事件"
 		)
 		_check(not entries[0].time_text.is_empty(), "日志记录世界时间文本")
 
@@ -79,9 +102,20 @@ func _run() -> void:
 		"结算测试战斗"
 	)
 	var text := _all_text()
-	_check(text.contains("测试商队 击败了 测试强盗"), "生成战斗胜负日志")
+	_check(text.contains("玩家部队 击败了 测试强盗"), "生成战斗胜负日志")
 	_check(text.contains("测试强盗 已被消灭"), "生成部队被消灭日志")
 	_check(_log.get_entry_count() >= 3, "战斗结束追加胜负与被消灭日志")
+	var finished_entry := _find_entry(WorldLogEntry.EventType.BATTLE_FINISHED)
+	_check(
+		finished_entry != null and finished_entry.tone == WorldLogEntry.Tone.POSITIVE,
+		"玩家获胜的胜负日志为有利（绿色）"
+	)
+	var eliminated_entry := _find_entry(WorldLogEntry.EventType.PARTY_ELIMINATED)
+	_check(
+		eliminated_entry != null
+		and eliminated_entry.tone == WorldLogEntry.Tone.POSITIVE,
+		"敌方部队被消灭的日志为有利（绿色）"
+	)
 
 	EventBus.player_encounter_requested.emit(
 		"TEST_ENCOUNTER", bandit.party_id, player.party_id
@@ -102,6 +136,17 @@ func _run() -> void:
 	)
 	_check(custom != null and custom.text == "预留世界事件", "支持其他重要事件扩展接口")
 	_check(custom.metadata.get("test", false), "扩展事件可携带元数据")
+
+	# 旧存档没有 category/tone：按事件类型补齐默认分类与性质。
+	var legacy := WorldLogEntry.from_dict({
+		"event_type": int(WorldLogEntry.EventType.PLAYER_CAPTURED),
+		"text": "旧档事件",
+	})
+	_check(
+		legacy.category == WorldLogEntry.Category.PLAYER
+		and legacy.tone == WorldLogEntry.Tone.NEGATIVE,
+		"旧存档条目按事件类型补齐分类与性质"
+	)
 
 	var serialized := _log.to_dict()
 	var restored := WorldLogManager.new()
@@ -197,6 +242,13 @@ func _all_text() -> String:
 	for entry: WorldLogEntry in _log.get_entries():
 		lines.append(entry.text)
 	return "\n".join(lines)
+
+
+func _find_entry(event_type: WorldLogEntry.EventType) -> WorldLogEntry:
+	for entry: WorldLogEntry in _log.get_entries():
+		if entry.event_type == event_type:
+			return entry
+	return null
 
 
 func _check(condition: bool, message: String) -> void:

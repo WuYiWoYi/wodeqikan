@@ -15,6 +15,11 @@ signal game_session_ended()
 signal party_position_changed(party_id: String)
 ## 部队真正到达大地图移动/跟随目标的事实；旧目标被替换后不会补发。
 signal party_arrived(party_id: String)
+## 跟随方因目标进入建筑（村庄/城镇/城堡）而失去目标的事实。
+## 只广播状态变化；跟随指令与目标引用已由 WorldMapManager 清除。
+signal party_follow_target_entered_settlement(
+	follower_party_id: String, target_party_id: String, settlement_id: String
+)
 signal party_battle_state_changed(party_id: String, battle_state: int)
 ## 玩家阵营关系发生变化（主动宣战、王国战争、家族归属等）。
 ## 只表示事实；大地图据此刷新部队外环与建筑名称底板颜色，不携带关系数据。
@@ -93,3 +98,9 @@ signal mercenary_recruited(
 signal party_supply_changed(party_id: String, is_food_low: bool, is_fodder_low: bool)
 ## NPC 部队在市场中完成一次补给采购；只包含实际购买数量。
 signal npc_supply_purchased(party_id: String, bread_count: int, fodder_count: int)
+
+## 玩家角色实际被某部队俘获的事实；只用于世界日志与提示，不携带部队对象。
+signal player_captured(captor_party_id: String)
+## 玩家角色脱离俘虏状态的事实。escaped_by_chance 为 true 表示主动逃脱成功，
+## false 表示押送者消失/被释放等非主动获释。
+signal player_escaped(escaped_by_chance: bool)

@@ -87,12 +87,15 @@
 
 NPC 领主招募普通冒险者：
 
-`recruit_normal_candidates_for_party(settlement_id, party_id, recruiter_lord_id)` 返回 `{success, total, counts}`：
+`recruit_normal_candidates_for_party(settlement_id, party_id, recruiter_lord_id, max_count = -1, require_owner = true)` 返回 `{success, total, counts}`：
 
 - 复用同一所有权授权与 `_recruit_candidate_into_party()` 单位/扣金币/入队流程，payer 为目标 `PartyData`。
 - 只招募 `is_noble == false` 的 `AVAILABLE` 候选人；金币不足时停止，不留部分失败状态。
+- `max_count > 0` 时最多招募该数量，达到后立即停止；`max_count == 0` 直接返回空结果；`max_count <= 0` 不额外限制。AI 领主传入“目标兵力 − 当前人数”作为剩余容量。
+- `require_owner = true` 时要求调用者是村庄拥有者；AI 在自己王国/家族附近的安全村庄招募时传 `false`，由 `AIManager` 先按实际控制者与外交关系筛选地点。
+- 无论 `require_owner` 如何，都只处理普通候选人，不会获得家族采邑兵、贵族骑士或特殊单位。
 - 每招募一人立即从 `settlement.adventurer_candidates` 移除，避免重复招募。
-- 成功后发出同一条 `EventBus.adventurers_recruited(..., false)`；大地图据此显示与采邑征召一致的浮动提示。
+- 成功后发出同一条 `EventBus.adventurers_recruited(..., false)`；大地图据此显示与采邑征召一致的浮动提示，但不写入玩家世界日志。
 - 贵族冒险者不在此接口内；NPC 不会招募贵族。
 
 失败处理：
@@ -100,7 +103,7 @@ NPC 领主招募普通冒险者：
 - 加入部队失败或扣金币失败时，移除并删除刚创建的单位，不扣金币、不改变候选人状态；
 - 重复招募同一候选人返回 false，不产生第二个单位；
 - 金币不足不扣款；
-- 非村庄拥有者招募贵族或通过 NPC 接口招募普通冒险者都会被拒绝，并写入 `last_error`。
+- `require_owner = true` 而非村庄拥有者时拒绝招募并写入 `last_error`。
 
 ## 5. 离开村庄与清理
 

@@ -1,6 +1,6 @@
 extends Node
 ## 主地图信息栏与建筑信息面板交互测试。
-## 覆盖：金币/移速实时显示、普通与 ALT 悬浮明细、每日收支复用现有缓存、
+## 覆盖：左上角生命值/荣誉/金币/移速/食物/草料实时显示与 ALT 明细、
 ##        村庄/城堡/城镇建筑面板打开时仍可使用百科/部队/背包/事件，
 ##        但世界时间控制保持禁用；关闭覆盖层不破坏建筑面板与暂停状态。
 ## 运行：
@@ -62,6 +62,7 @@ func _run() -> void:
 	await _test_money_display_and_tooltip()
 	await _test_speed_display_and_tooltip()
 	await _test_troop_display_and_tooltip()
+	await _test_food_and_fodder_display_and_tooltip()
 	_test_building_panel_ui_permissions()
 
 
@@ -107,7 +108,7 @@ func _test_time_centered() -> void:
 	)
 	_check(
 		left.get_global_rect().end.x <= time_label.get_global_rect().position.x,
-		"左侧金币/移速不与世界时间重叠"
+		"顶栏左侧部队人数不与世界时间重叠"
 	)
 	_check(
 		time_label.get_global_rect().end.x <= clock_rect.position.x,
@@ -156,6 +157,7 @@ func _test_time_centered() -> void:
 
 func _test_top_info_icon_scale() -> void:
 	var top_bar := _map.find_child("TopBar", true, false) as Control
+	var info_panel := _map.find_child("PlayerInfoPanel", true, false) as Control
 	for icon_name: String in [
 		"MoneyLabelIcon", "PartySpeedLabelIcon", "PartySizeLabelIcon"
 	]:
@@ -179,10 +181,13 @@ func _test_top_info_icon_scale() -> void:
 			icon.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST,
 			"%s 保持最近邻采样" % icon_name
 		)
-		if top_bar != null:
+		# 金币/移速已并入左上角横向信息栏；部队人数仍留在顶栏。
+		var parent_control: Control = info_panel \
+			if icon_name != "PartySizeLabelIcon" else top_bar
+		if parent_control != null:
 			_check(
-				top_bar.get_global_rect().encloses(icon.get_global_rect()),
-				"%s 完整位于顶栏内，不被裁切" % icon_name
+				parent_control.get_global_rect().encloses(icon.get_global_rect()),
+				"%s 完整位于所属信息栏内，不被裁切" % icon_name
 			)
 
 
@@ -233,8 +238,8 @@ func _test_player_info_panel() -> void:
 	_check(hp_label != null and unit != null, "玩家生命值节点与真实单位存在")
 	if hp_label != null and unit != null:
 		_check(
-			hp_label.text == "生命 %d/%d" % [unit.current_hp, unit.max_hp],
-			"生命值仍读取当前玩家角色数据"
+			hp_label.text == "%d/%d" % [unit.current_hp, unit.max_hp],
+			"生命值只显示图标+数值，不再带“生命”文字"
 		)
 
 	var prestige_label := _map.find_child(
@@ -367,49 +372,21 @@ func _test_money_display_and_tooltip() -> void:
 	_context.player_profile.gold = gold
 	await get_tree().process_frame
 
-	# 普通悬浮：只显示净收入。
+	# 金币保留悬浮交互入口，但本期提示内容留空。
 	_map.call("set_top_info_hover_for_test", "MoneyLabel", true)
-	_check(bool(_map.call("is_top_info_tooltip_visible")), "金币悬浮显示提示")
-	var preview: Dictionary = _context.get_daily_balance_preview()
-	var net: int = int(preview.get("net", 0))
-	var normal_text := str(_map.call("get_top_info_tooltip_text"))
-	_check(normal_text.contains("预计每日收入："), "普通悬浮显示预计每日收入")
 	_check(
-		normal_text.contains(_format_signed(net)),
-		"普通悬浮净收入来自实际数据"
+		str(_map.call("get_top_info_tooltip_text")).is_empty(),
+		"金币悬浮入口存在但内容留空"
 	)
-	_check(not normal_text.contains("总计"), "普通悬浮不显示明细")
-
-	# ALT：显示收支构成，值与预览数据一致。
+	_check(not bool(_map.call("is_top_info_tooltip_visible")), "空白金币提示不显示")
 	_map.call("set_alt_detail_active", true)
 	await get_tree().process_frame
-	var alt_text := str(_map.call("get_top_info_tooltip_text"))
-	_check(alt_text.contains("每日收支"), "ALT 金币悬浮显示每日收支")
-	_check(alt_text.contains("总计 %s" % _format_signed(net)), "ALT 显示总净额")
-	var wage: int = _context.party_manager.get_total_wage(_context.player_party_id)
-	if wage > 0:
-		_check(alt_text.contains("部队工资"), "ALT 显示部队工资项目")
-		_check(alt_text.contains(_format_signed(-wage)), "工资使用实际数值")
-	var owned := _context.get_player_owned_settlements()
-	var tax_total: int = 0
-	for settlement: SettlementData in owned:
-		tax_total += settlement.tax_income_per_day
-		if settlement.tax_income_per_day > 0:
-			_check(
-				alt_text.contains("%s税收" % settlement.display_name),
-				"ALT 显示 %s 税收" % settlement.display_name
-			)
-	_check(int(preview.get("income_total", -1)) == tax_total, "收入合计等于封地税收缓存")
-	_check(int(preview.get("expense_total", -1)) == wage, "支出合计等于部队工资缓存")
-
-	# 松开 ALT 恢复简述，移出隐藏。
+	_check(
+		str(_map.call("get_top_info_tooltip_text")).is_empty(),
+		"ALT 下金币提示仍为预留空内容"
+	)
 	_map.call("set_alt_detail_active", false)
 	await get_tree().process_frame
-	var restored := str(_map.call("get_top_info_tooltip_text"))
-	_check(
-		restored.contains("预计每日收入：") and not restored.contains("每日收支"),
-		"松开 ALT 恢复简述"
-	)
 	_map.call("set_top_info_hover_for_test", "MoneyLabel", false)
 	_check(not bool(_map.call("is_top_info_tooltip_visible")), "移出金币后关闭提示")
 
@@ -615,6 +592,108 @@ func _expected_party_counts() -> Dictionary:
 	}
 
 
+## 食物/草料只读取 SupplyManager：图标+数量、普通悬浮剩余天数、
+## ALT 明细与总量，并与真实背包变化同步。
+func _test_food_and_fodder_display_and_tooltip() -> void:
+	var supply := _context.supply_manager
+	var status: Dictionary = supply.get_status(_party)
+	var food_total: int = 0
+	for item: Dictionary in supply.get_food_items(_party):
+		food_total += int(item.get("count", 0))
+	var food_label := _map.find_child("FoodLabel", true, false) as Label
+	var fodder_label := _map.find_child("FodderLabel", true, false) as Label
+	_check(
+		food_label != null and fodder_label != null,
+		"左上角信息栏显示食物与草料数量"
+	)
+	if food_label == null or fodder_label == null:
+		return
+	_check(food_label.text == str(food_total), "食物数量来自真实消耗物品合计")
+	_check(
+		fodder_label.text == str(int(status.get("fodder_count", 0))),
+		"草料数量读取 SupplyManager"
+	)
+	_check(
+		_map.find_child("FoodLabelIcon", true, false) != null
+			and _map.find_child("FodderLabelIcon", true, false) != null,
+		"食物与草料使用现有物品图标"
+	)
+
+	_context.player_profile.add_item("bread", 5)
+	await get_tree().process_frame
+	_check(
+		food_label.text == str(food_total + 5),
+		"背包食物变化后数量实时刷新"
+	)
+	_context.player_profile.remove_item("bread", 5)
+
+	_context.player_profile.add_item("fodder", 5)
+	await get_tree().process_frame
+	_check(
+		fodder_label.text == str(int(status.get("fodder_count", 0)) + 5),
+		"草料数量变化后实时刷新"
+	)
+	_context.player_profile.remove_item("fodder", 5)
+	await get_tree().process_frame
+
+	var daily_food: int = int(status.get("daily_bread_consumption", 0))
+	_map.call("set_top_info_hover_for_test", "FoodLabel", true)
+	var food_normal := str(_map.call("get_top_info_tooltip_text"))
+	var expected_food := "没有食物"
+	if food_total > 0 and daily_food > 0:
+		var days: int = int(floor(float(food_total) / float(daily_food)))
+		expected_food = "还有%d天的食物" % days if days > 0 else "剩余不足1天的食物"
+	elif food_total > 0:
+		expected_food = "暂无食物消耗"
+	_check(
+		food_normal.contains(expected_food),
+		"食物普通悬浮显示剩余天数（%s）" % food_normal
+	)
+	_map.call("set_alt_detail_active", true)
+	await get_tree().process_frame
+	var food_alt := str(_map.call("get_top_info_tooltip_text"))
+	_check(food_alt.contains("总计 %d" % food_total), "ALT 食物提示显示总量")
+	_check(
+		food_alt.contains("每日消耗：%d" % daily_food),
+		"ALT 食物提示显示每日消耗"
+	)
+	if food_total > 0:
+		_check(food_alt.contains("面包"), "ALT 食物提示按物品名称展示")
+	_map.call("set_alt_detail_active", false)
+	_map.call("set_top_info_hover_for_test", "FoodLabel", false)
+	await get_tree().process_frame
+
+	var breakdown: Dictionary = supply.get_fodder_breakdown(_party)
+	var daily_fodder: int = int(breakdown.get("total_daily_consumption", 0))
+	_map.call("set_top_info_hover_for_test", "FodderLabel", true)
+	var fodder_normal := str(_map.call("get_top_info_tooltip_text"))
+	var expected_fodder := "没有草料"
+	if int(status.get("fodder_count", 0)) > 0 and daily_fodder > 0:
+		var days: int = int(
+			floor(float(status.get("fodder_count", 0)) / float(daily_fodder))
+		)
+		expected_fodder = "还剩%d天的草料" % days if days > 0 \
+			else "剩余不足1天的草料"
+	elif int(status.get("fodder_count", 0)) > 0:
+		expected_fodder = "暂无草料消耗"
+	_check(
+		fodder_normal.contains(expected_fodder),
+		"草料普通悬浮显示剩余天数（%s）" % fodder_normal
+	)
+	_map.call("set_alt_detail_active", true)
+	await get_tree().process_frame
+	var fodder_alt := str(_map.call("get_top_info_tooltip_text"))
+	_check(fodder_alt.contains("草料："), "ALT 草料提示显示总量")
+	_check(
+		fodder_alt.contains("每日消耗 %d" % daily_fodder),
+		"ALT 草料提示显示每日总消耗"
+	)
+	_map.call("set_alt_detail_active", false)
+	_map.call("set_top_info_hover_for_test", "FodderLabel", false)
+	await get_tree().process_frame
+	_check(not bool(_map.call("is_top_info_tooltip_visible")), "移出后关闭食物/草料提示")
+
+
 func _test_building_panel_ui_permissions() -> void:
 	var targets: Array[SettlementData] = [
 		_find_settlement(WorldInitializer.BARI_VILLAGE_NAME),
@@ -699,10 +778,6 @@ func _time_buttons_disabled() -> bool:
 		if button == null or not button.disabled:
 			return false
 	return true
-
-
-func _format_signed(amount: int) -> String:
-	return "+%d" % amount if amount >= 0 else "-%d" % absi(amount)
 
 
 func _find_settlement(display_name: String) -> SettlementData:

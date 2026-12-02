@@ -145,6 +145,81 @@ func _run() -> void:
 	var target := _player.world_position + Vector2(120.0, 0.0)
 	_check(_map.call("request_player_move", target), "日志面板不阻挡地图点击/移动")
 
+	# 字体颜色只读取条目自带的 tone，不在 UI 中匹配关键词。
+	_context.world_log_manager.add_event(
+		WorldLogEntry.EventType.PLAYER_CAPTURED, "不利颜色测试", {},
+		int(WorldLogEntry.Category.PLAYER), int(WorldLogEntry.Tone.NEGATIVE)
+	)
+	_context.world_log_manager.add_event(
+		WorldLogEntry.EventType.PLAYER_ESCAPED, "有利颜色测试", {},
+		int(WorldLogEntry.Category.PLAYER), int(WorldLogEntry.Tone.POSITIVE)
+	)
+	await get_tree().process_frame
+	_check(
+		_entry_font_color("不利颜色测试") == WorldLogPanel.TONE_NEGATIVE_COLOR,
+		"不利事件使用红色字体"
+	)
+	_check(
+		_entry_font_color("有利颜色测试") == WorldLogPanel.TONE_POSITIVE_COLOR,
+		"有利事件使用绿色字体"
+	)
+	_check(
+		_entry_font_color("上限事件 24") == WorldLogPanel.TONE_NEUTRAL_COLOR,
+		"中性事件使用默认米白字体"
+	)
+	_check(
+		_collapsed_font_color("有利颜色测试") == WorldLogPanel.TONE_POSITIVE_COLOR,
+		"折叠态字体颜色同样按事件性质显示"
+	)
+
+	# 家族/王国事件按事件发生时的玩家身份过滤。
+	# 先清空已满 20 条的日志，避免上限裁剪掩盖“未写入”的差异。
+	_context.world_log_manager.clear()
+	var player_house := _context.get_player_house()
+	var unrelated_house: String = ""
+	for house: HouseData in _context.house_manager.get_all_houses():
+		if house != null and (player_house == null
+				or house.house_id != player_house.house_id):
+			unrelated_house = house.house_id
+			break
+	if player_house != null and not unrelated_house.is_empty():
+		var family_before: int = _context.world_log_manager.get_entry_count()
+		_context.world_log_manager.add_event(
+			WorldLogEntry.EventType.NOBLE_DIED, "无关家族事件",
+			{"house_id": unrelated_house}
+		)
+		_check(
+			_context.world_log_manager.get_entry_count() == family_before,
+			"无关家族事件不写入玩家日志"
+		)
+		_context.world_log_manager.add_event(
+			WorldLogEntry.EventType.NOBLE_DIED, "玩家家族事件",
+			{"house_id": player_house.house_id}
+		)
+		_check(
+			_context.world_log_manager.get_entry_count() == family_before + 1,
+			"玩家家族事件写入日志"
+		)
+		var player_kingdom_id: String = player_house.kingdom_id
+		if not player_kingdom_id.is_empty():
+			var kingdom_before: int = _context.world_log_manager.get_entry_count()
+			_context.world_log_manager.add_event(
+				WorldLogEntry.EventType.KINGDOM_PENDING, "无关王国事件",
+				{"kingdom_id": "TEST_OTHER_KINGDOM"}
+			)
+			_check(
+				_context.world_log_manager.get_entry_count() == kingdom_before,
+				"无关王国事件不写入玩家日志"
+			)
+			_context.world_log_manager.add_event(
+				WorldLogEntry.EventType.KINGDOM_PENDING, "玩家王国事件",
+				{"kingdom_id": player_kingdom_id}
+			)
+			_check(
+				_context.world_log_manager.get_entry_count() == kingdom_before + 1,
+				"玩家王国事件写入日志"
+			)
+
 	# 日志数量继续受管理器上限约束，UI 只读取数据。
 	_context.world_log_manager.clear()
 	_check(_map.call("get_world_log_entry_count") == 0, "管理器清空后日志数据为空")
@@ -218,6 +293,22 @@ func _count_entry_labels() -> int:
 	if _map == null:
 		return 0
 	return _map.find_children("WorldLogEntry_*", "Label", true, false).size()
+
+
+func _entry_font_color(needle: String) -> Color:
+	for node: Node in _map.find_children("WorldLogEntry_*", "Label", true, false):
+		var label := node as Label
+		if label != null and label.text.contains(needle):
+			return label.get_theme_color("font_color")
+	return Color(0.0, 0.0, 0.0, 0.0)
+
+
+func _collapsed_font_color(needle: String) -> Color:
+	for node: Node in _map.find_children("WorldLogCollapsed*", "Label", true, false):
+		var label := node as Label
+		if label != null and label.visible and label.text.contains(needle):
+			return label.get_theme_color("font_color")
+	return Color(0.0, 0.0, 0.0, 0.0)
 
 
 func _first_village() -> SettlementData:

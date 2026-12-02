@@ -345,9 +345,10 @@ Continue / Load Game
 | `game_session_ended` | 无 | `GameManager` | 清理方 |
 | `party_position_changed` | `party_id` | `WorldMapManager` | 大地图图标 |
 | `party_arrived` | `party_id` | `WorldMapManager` | 大地图（只对玩家部队触发到达暂停） |
+| `party_follow_target_entered_settlement` | `follower_party_id`, `target_party_id`, `settlement_id` | `WorldMapManager` | 大地图（清理玩家追逐焦点并暂停时间） |
 | `party_battle_state_changed` | `party_id`, `battle_state` | `BattleManager` | 大地图图标、UI |
 | `faction_relations_changed` | 无 | `FactionManager`（玩家宣战）、`KingdomManager`（战争/结盟/附庸变化） | 大地图部队外环与建筑名称底板、王国系统入口 |
-| `kingdom_policy_changed` | `kingdom_id`, `policy_id`, `enabled` | `KingdomManager.set_policy_enabled()` | 预留统一政策效果系统；当前无订阅者 |
+| `kingdom_policy_changed` | `kingdom_id`, `policy_id`, `enabled` | `KingdomManager.set_policy_enabled()` | 世界日志；预留统一政策效果系统 |
 | `settlement_interaction_requested` | `settlement_id` | 大地图输入/交互 | 地点面板 |
 | `settlement_entered` | `settlement_id`, `party_id` | `WorldMap` | 世界日志 |
 | `settlement_exited` | `settlement_id`, `party_id` | `VillageScene` | 世界日志 |
@@ -368,7 +369,9 @@ Continue / Load Game
 | `unit_attack_started` | `unit_id`, `party_id` | `UnitController`（出手瞬间，含空挥） | 命中音效、武器轨迹等表现 |
 | `unit_hit` | `unit_id`, `party_id`, `attacker_unit_id`, `damage`, `killed` | `UnitController`（真实扣血后） | 战斗 UI、统计、音效 |
 | `unit_staggered` | `unit_id`, `party_id`, `duration` | `UnitController`（受击僵直刷新时） | 表现层、调试 |
-| `party_supply_changed` | `party_id`, `is_food_low`, `is_fodder_low` | `SupplyManager` | 大地图 UI、提示 |
+| `party_supply_changed` | `party_id`, `is_food_low`, `is_fodder_low` | `SupplyManager` | 大地图 UI、世界日志 |
+| `player_captured` | `captor_party_id` | `CaptivityManager` | 世界日志 |
+| `player_escaped` | `escaped_by_chance` | `CaptivityManager` | 世界日志 |
 | `npc_supply_purchased` | `party_id`, `bread_count`, `fodder_count` | `AIManager`（经 `MarketManager` 成功后） | 大地图部队图标浮字 |
 | `mercenary_recruited` | `settlement_id`, `party_id`, `mercenary_id`, `unit_id`, `unit_name`, `is_player_recruiter` | `MercenaryManager` | 预留事实通知；当前无订阅者（酒馆直接刷新列表） |
 

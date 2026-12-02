@@ -448,7 +448,9 @@ func mark_ruling_house_leaderless(house_id: String) -> void:
 		_log(
 			WorldLogEntry.EventType.KINGDOM_PENDING,
 			"%s 失去有效国王，王国进入待处理状态。" % kingdom.kingdom_name,
-			{"kingdom_id": kingdom.kingdom_id, "house_id": house_id}
+			{"kingdom_id": kingdom.kingdom_id, "house_id": house_id},
+			int(WorldLogEntry.Category.KINGDOM),
+			int(WorldLogEntry.Tone.NEGATIVE)
 		)
 
 
@@ -537,6 +539,12 @@ func load_from_dict(payload: Dictionary) -> void:
 		_kingdoms[kingdom.kingdom_id] = kingdom
 
 
-func _log(event_type: WorldLogEntry.EventType, text: String, metadata: Dictionary) -> void:
+func _log(
+	event_type: WorldLogEntry.EventType,
+	text: String,
+	metadata: Dictionary,
+	category: int = -1,
+	tone: int = -1
+) -> void:
 	if _world_log_manager != null:
-		_world_log_manager.add_event(event_type, text, metadata)
+		_world_log_manager.add_event(event_type, text, metadata, category, tone)

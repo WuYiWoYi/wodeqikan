@@ -1,7 +1,7 @@
 # AI 系统
 
 **核心调度：** `Scripts/Systems/AI/ai_manager.gd`
-**状态：** 商队/巡逻、强盗动态目标评分、治安队拦截、统一大地图遭遇、遭遇原因与选项规则、底部 NPC 遭遇对话、离屏多方战斗、领主前往自有封地征召、领主低补给采购已实现；复杂领主战略与战术未实现
+**状态：** 商队/巡逻、强盗动态目标评分、治安队拦截、统一大地图遭遇、遭遇原因与选项规则、底部 NPC 遭遇对话、离屏多方战斗、领主征召（封地与普通冒险者，受剩余容量限制并按安全关系选择地点）、领主低补给采购、领主战略优先级（撤退/防御/支援/进攻/征召/补给/巡逻）、目标保持与占用分散、性格权重已实现；真正围城、封地占领、军团集结与领主间统一指挥未实现
 
 ---
 
@@ -280,9 +280,9 @@ Idle
 
 ### 3.9 仍未实现
 
-- 威胁值、撤退、士气、外交与长期情报记忆。
+- 威胁值、士气、外交与长期情报记忆。
 - 寻路、地形避障、道路加成。
-- 领主战略 AI 与招募/驻军决策。
+- 真正围城、封地占领、军团集结与统一指挥。
 - 离屏战斗的伤兵、士气与更复杂战术；当前为阵亡 + 随机波动。
 
 ## 4. 领主 AI
@@ -291,21 +291,26 @@ Idle
 - 决策读部队与地点数据，产出命令。
 - 决策节奏远低于部队 AI，避免大量领主同时计算。
 
-### 4.1 领主征召决策（阶段 7 实现）
+### 4.1 领主征召决策（阶段 7 实现；2026-12-02 扩展普通招募地点与容量上限）
 
 `AIManager._tick_lord_strategic()` 对每个非玩家、存活的领主：
 
 1. 取领主 `party_id` 对应的部队；无效或不可用则跳过。
-2. 部队人数低于 `SettlementEconomyConfig.ai_lord_recruit_threshold`（默认 12）时，优先查找最近的、`owner_house_id` 等于该领主所属家族、采邑储备 > 0 的村庄。
-3. 设置 `LordData.current_state = "RECRUITING"`、`current_goal = "FIEF_RECRUIT"` 与 `current_target_settlement_id`，让部队移动到该村。
-4. 抵达后调用 `FiefRecruitmentManager.recruit_group()`；无论成功失败都清除征召状态和目标。
-5. 若没有可用采邑，则按 `is_authorized_owner()` 查找自有村庄中仍有普通冒险者候选人、且部队能支付至少 1 名招募费用的最近村庄；设置 `current_goal = "ADVENTURER_RECRUIT"` 并前往。
-6. 抵达后调用 `AdventurerRecruitmentManager.recruit_normal_candidates_for_party()`，只招募普通候选人，不招募贵族冒险者；随后清除征召状态。
-7. `RECRUITING` 期间 `_tick_party_tactical()` 跳过该部队，避免巡逻/追击覆盖征召目标。
+2. 计算剩余容量 `ai_lord_recruit_threshold`（默认 12）− 当前成员数；剩余容量 ≤ 0 时清除征召状态并跳过。
+3. 每个战略周期先校验当前目标：目标村庄仍存在、仍为村庄、未被敌对/战争方控制、类别/储备/候选人仍满足、剩余容量仍足够；失效则清空并重新选择。战争、所有权变化或候选耗尽后不会继续前往无效村庄。
+4. 剩余容量 ≥ `fief_group_size`（默认 6）时，优先查找最近的、`owner_house_id` 等于该领主所属家族、采邑储备 > 0 的村庄；设置 `current_goal = "FIEF_RECRUIT"` 并前往，抵达后调用 `FiefRecruitmentManager.recruit_group()`。
+5. 否则选择普通冒险者招募地点，按优先级：
+   - 家族自有村庄（`owner_house_id` 等于领主家族）；
+   - 同王国/友好家族控制、且非敌对的村庄（`FactionManager.get_house_relation` 为 `FRIENDLY`）；
+   - 家族领地 `NPC_RECRUIT_FAMILY_RADIUS`（1200）范围内、非敌对的村庄。
+   同一优先级内按部队当前位置距离取最近；敌对/交战、无实际控制者、目标地形不可通行、没有普通候选人或金币不足的村庄一律排除。
+6. 设置 `current_goal = "ADVENTURER_RECRUIT"` 并前往；抵达后调用 `AdventurerRecruitmentManager.recruit_normal_candidates_for_party(settlement_id, party_id, lord_id, remaining, false)`，只招募普通候选人，最多招募至剩余容量，不招募贵族冒险者、不获得采邑兵或特殊单位。
+7. 招募结束后清除征召状态和目标，恢复普通 AI；`RECRUITING` 期间 `_tick_party_tactical()` 跳过该部队，避免巡逻/追击覆盖征召目标。
 
-- 征召使用与玩家完全相同的管理器接口和资源扣除。
-- 成功事实通过 `EventBus.fief_recruited` / `EventBus.adventurers_recruited` 进入日志与大地图提示；AIManager 不直接写日志或 UI。
+- 征召使用与玩家完全相同的管理器接口、村庄候选池和资源扣除；NPC 与玩家竞争同一村庄候选人。
+- 成功事实通过 `EventBus.fief_recruited` / `EventBus.adventurers_recruited` 广播；NPC 招募不写入玩家世界日志（见 [World_Log_System.md](World_Log_System.md)）。
 - 找不到可征召目标、储备/候选人为 0、金币不足或部队不可用时不做任何修改，下一次分频重新判断。
+- 不修改玩家招募规则、家族封地征召规则、村庄人口/繁荣度/税收/补充公式，也不改变战争、外交与领地规则。
 - 雇佣兵补充由 `MercenaryManager` 自己按世界时间检查（默认每 6 小时、25% 概率），不经过 `AIManager` 的领主战略链路；条件为存活非玩家贵族、部队人数低于阈值、位于城镇范围内、金币满足“价格 + 预留”，并跳过玩家正在查看的酒馆。详见 [Mercenary_System.md](Mercenary_System.md)。
 
 详见 [Lord_System.md](Lord_System.md) 与 [Fief_Recruitment_System.md](Fief_Recruitment_System.md)。
@@ -329,6 +334,86 @@ Idle
 
 详见 [Supply_System.md](Supply_System.md) 与 [Inventory_Economy_System.md](Inventory_Economy_System.md)。
 
+### 4.3 战略状态与决策优先级（2026-12-02 实现）
+
+继续使用 `LordData.current_goal` / `current_state` / `current_target_settlement_id`，
+不建立第二套战略状态存量。字符串常量集中在 `AIManager`：
+
+- 状态：`IDLE`、`RECRUITING`、`RESUPPLYING`、`DEFENDING`、`SUPPORTING`、
+  `ATTACKING`、`RETREATING`、`PATROLLING`、`RESPONDING`。
+- 目标：`FIEF_RECRUIT`、`ADVENTURER_RECRUIT`、`DEFEND_SETTLEMENT`、
+  `SUPPORT_ALLY`、`ATTACK_SETTLEMENT`、`RESPOND_TO_THREAT`、`RETREAT`、
+  `RESUPPLY`、`PATROL`。
+
+`AIManager._tick_lord_strategic()` 对每个存活、非玩家、部队可用的领主按下列顺序决策；
+高优先级任务可以中断低优先级任务：
+
+1. **战斗/战后冷却**：部队已参战或处于 `engagement_cooldown_until` 时不做普通战略决策；
+   冷却结束后的下一个战略周期重新评估，旧任务已被清除。
+2. **紧急脱离（RETREATING）**：被可见强敌追击，或进攻中遭遇明显更强兵力时，
+   清除追击/战场响应并撤向最近友好封地；威胁离开 `retreat_safe_radius` 后结束撤退。
+3. **防御（DEFENDING）**：自己家族封地优先，其次同王国/友好家族封地；
+   按“城堡城镇 → 村庄 → 同王国城堡城镇 → 同王国村庄”分层，再按距离选择。
+4. **支援（SUPPORTING）**：附近离屏战斗中若有同家族或同王国友军，
+   通过既有 `battle_response_id` 前往；实际加入仍由 `EncounterManager` / `BattleManager` 完成。
+5. **进攻（ATTACKING）**：所属家族处于战争状态且满足兵力、补给与家族留守条件时，
+   选择敌方城镇/城堡/村庄并前往附近等待，不直接攻城或改所有权。
+6. **征召（RECRUITING）**：保留原有“封地采邑 → 普通冒险者”规则与剩余容量限制。
+7. **补给（RESUPPLYING）**：低补给时只维护状态，实际采购仍由部队战术层
+   `_try_handle_supply_purchase()` 执行。
+8. **和平（PATROLLING/RESPONDING）**：继续使用家族专属 `ai_patrol_points`；
+   有战场响应目标时标记为 `RESPONDING`。
+
+### 4.4 目标保持、失效与占用分散
+
+- 当前目标仍有效时直接沿用，不因评分变化改道；只有目标失效或更高优先级事件才重选。
+- 失效条件包括：地点不存在/已毁、所有权或外交关系变化、地形不可达、
+  兵力低于任务要求、家族留守不足、部队进入战斗/不可用、领主死亡或被俘。
+- 目标占用不写回存档，也不维护永久锁：每个战略周期从领主当前
+  `current_state` + 目标派生占用计数；参战/不可用领主不计入。
+- 同一战略周期内新选中的目标会立即登记占用，后续领主能看到并避开。
+- 上限来自 `LordStrategyConfig`：`max_defenders_per_settlement`、
+  `max_attackers_per_target`、`max_supporters_per_battle`。
+- 战略任务期间 `_tick_party_tactical()` 跳过普通巡逻/路线与补给移动：
+  - `DEFENDING` / `ATTACKING`：只处理目标附近可见敌军遭遇，不因远处战场放弃任务；
+  - `SUPPORTING` / `RESPONDING`：沿用既有战场响应保持逻辑；
+  - `RETREATING`：不主动加入新战斗。
+
+### 4.5 战争进攻与防御判定
+
+- 敌我关系只来自 `FactionManager` / `KingdomManager`，不维护 AI 敌对王国列表；
+  目标必须 `SettlementData.owner_house_id` 与领主家族关系为 `HOSTILE`。
+- 进攻评分由 `LordStrategyConfig` 集中配置：目标类型基础分（城镇 > 城堡 > 村庄）、
+  与家族领地相邻加分、距离惩罚、目标附近敌军兵力惩罚、其他领主占用惩罚；
+  野心性格提高城堡/城镇权重。
+- 进攻前比较“自身 + 附近友军”与“目标守军 + 目标附近敌军”；
+  低于性格调整后的优势比例、低于最低可战斗人数或家族领地无留守友军时不进攻。
+- 防御威胁只统计真实敌对、可用、有兵的部队；低于
+  `defense_min_threat_power` 的零星骚扰不打断征召/巡逻，`is_under_siege`
+  始终视为威胁。
+- 到达目标地点后只驻留/等待，并对附近敌军按既有视野与遭遇规则响应；
+  **不修改 `owner_house_id`、不生成围城战斗、不绕过 `BattleManager`**。
+
+### 4.6 性格权重与配置资源
+
+- 新增 `LordStrategyConfig`（`Data/Lords/lord_strategy_config.tres`，只读，不进入存档），
+  集中保存决策阈值、评分权重、占用上限、性格资源路径与回退性格。
+- 新增 `LordPersonalityConfig`（`Data/Lords/Personalities/*.tres`）：
+  `AGGRESSIVE`、`CAUTIOUS`、`LOYAL`、`AMBITIOUS`、`PRUDENT`，
+  权重为 0..1；实际数值由 `AIManager` 读取，不在行为代码中按 ID 分支。
+- 性格影响：
+  - 好战降低进攻优势要求、提高撤退阈值；
+  - 谨慎提高进攻/防御所需兵力优势、更早撤退；
+  - 忠诚扩大友军支援半径；
+  - 野心提高城堡/城镇目标评分；
+  - 稳健在低补给时避免主动进攻。
+- 任何性格都不会攻击友军、进入敌对封地招募、忽略战斗状态、修改封地所有权
+  或绕过金币/兵源限制。
+- `WorldInitializer` 为新世界 NPC 贵族写入稳定默认性格：
+  领袖 `AMBITIOUS`、公爵 `AGGRESSIVE`、男爵 `PRUDENT`、
+  骑士按顺序 `LOYAL` / `CAUTIOUS`；贵族配置可用 `personality` 显式覆盖。
+  旧存档缺失性格时使用配置回退值，不重复初始化已有值。
+
 ## 5. 调度与性能
 
 `AIManager` 使用时间累加器分频：
@@ -351,13 +436,14 @@ Idle
 
 AI 参数应可配置：
 
-- 决策间隔。
-- 视野与感知范围。
-- 攻击/撤退兵力比。
-- 招募阈值。
-- 性格权重。
+- 决策间隔（`AIManager` 常量）。
+- 视野与感知范围（`PartyData`/配置）。
+- 攻击/防御/撤退兵力比、目标评分、占用上限
+  （`Data/Lords/lord_strategy_config.tres`）。
+- 招募阈值（`SettlementEconomyConfig`）。
+- 性格权重（`Data/Lords/Personalities/*.tres`）。
 
-初期可以放在常量或配置资源中，但不得散落在多个脚本。
+领主战略参数不得散落在行为代码中；`AIManager` 只读取配置。
 
 ## 7. 随机性
 
@@ -387,7 +473,9 @@ AI 参数应可配置：
 | 中立/无关部队不自动打断 | 已实现（普通对话只对主动点击目标；自动遭遇需实际追击关系） |
 | `UnitAI` | AI/玩家双模式、360°定向矩形、单次单目标、搜索/接近/攻击状态、外围进攻点、降速、实体碰撞、队形槽位与局部避让已实现；复杂战术/寻路 TODO |
 | 远程单位 AI | 已实现：射程内站定射击、射程外接近、过近后撤、换目标、独立 3 秒冷却；无预判/齐射/弹药 |
-| `LordAI` | 部分实现：自有封地征召（低于人数阈值 → 前往村庄 → 招募一组）；战略攻击/撤退/性格权重 TODO |
+| `LordAI` | 已实现战略优先级：战斗/战后冷却 → 强敌撤退 → 封地防御 → 友军支援 → 战争进攻 → 征召 → 补给 → 巡逻；目标保持/失效重选、派生占用分散、性格权重；围城/占领/军团 TODO |
+| 领主战略配置 | `LordStrategyConfig` + `LordPersonalityConfig`；阈值、评分、占用上限与五种性格全部数据驱动 |
+| 战略目标占用 | 由当前任务状态派生，不存档、无永久锁；参战/失效领主自动释放 |
 | NPC 补给采购 | 已实现：低补给 → 最近有库存村庄/城镇 → 自有金币补至 7 天 → 浮字提示 |
 | 空间查询 | TODO(阶段2) |
 | 统一随机源 | TODO(阶段3) |

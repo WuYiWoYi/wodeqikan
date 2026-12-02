@@ -212,6 +212,7 @@ func _begin_capture(owner_id: String) -> void:
 	captor_party_id = owner_id
 	escape_check_last_hour = get_current_hour()
 	_disable_player_party()
+	EventBus.player_captured.emit(owner_id)
 
 
 func _disable_player_party() -> void:
@@ -315,6 +316,7 @@ func _restore_player_party(unit: UnitData, full_heal: bool) -> bool:
 	player_captive = false
 	captor_party_id = ""
 	_disable_other_members(party, unit.unit_id)
+	EventBus.player_escaped.emit(full_heal)
 	return true
 
 

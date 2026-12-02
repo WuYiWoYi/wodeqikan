@@ -64,9 +64,6 @@ const NPC_DIALOGUE_BOTTOM_MARGIN: float = 48.0
 const NPC_DIALOGUE_PORTRAIT_SIZE := Vector2(180.0, 220.0)
 ## 固定屏幕地点名称与圆形标记顶部之间的屏幕间距（像素）。
 const SETTLEMENT_NAME_GAP_ABOVE_MARKER: float = 10.0
-## 部队与建筑的实际距离小于该值时视为“停留在地点上”。
-## 只比较当前位置，不读取移动目标；移动中的部队不算停留。
-const STATIONED_PARTY_RADIUS: float = 26.0
 ## 停留部队旗帜条与建筑美术之间的屏幕间距。
 const STATIONED_BAR_GAP: float = 8.0
 
@@ -207,6 +204,9 @@ var _captive_captor_label: Label = null
 var _captive_hp_label: Label = null
 var _player_hp_label: Label = null
 var _player_prestige_label: Label = null
+## 左上角横向信息栏：食物与草料数量只读取 SupplyManager。
+var _food_label: Label = null
+var _fodder_label: Label = null
 
 var _encounter_panel: PanelContainer = null
 var _encounter_portrait: EncounterPortrait = null
@@ -344,6 +344,12 @@ func _ready() -> void:
 		EventBus.faction_relations_changed.connect(_on_faction_relations_changed)
 	if not EventBus.party_arrived.is_connected(_on_party_arrived):
 		EventBus.party_arrived.connect(_on_party_arrived)
+	if not EventBus.party_follow_target_entered_settlement.is_connected(
+		_on_follow_target_entered_settlement
+	):
+		EventBus.party_follow_target_entered_settlement.connect(
+			_on_follow_target_entered_settlement
+		)
 
 	camera.position = _player_party.world_position
 	_set_camera_zoom(CAMERA_DEFAULT_ZOOM)
@@ -1020,13 +1026,15 @@ func _update_stationed_parties() -> void:
 	for party: PartyData in parties:
 		if not _is_party_stationed(party):
 			continue
-		var settlement := _find_stationed_settlement(party.world_position)
-		if settlement == null:
+		var settlement_id: String = _context.world_map_manager.get_party_settlement_id(
+			party
+		)
+		if settlement_id.is_empty():
 			continue
-		_stationed_party_ids[party.party_id] = settlement.settlement_id
-		if not groups.has(settlement.settlement_id):
-			groups[settlement.settlement_id] = []
-		(groups[settlement.settlement_id] as Array).append(
+		_stationed_party_ids[party.party_id] = settlement_id
+		if not groups.has(settlement_id):
+			groups[settlement_id] = []
+		(groups[settlement_id] as Array).append(
 			_build_stationed_banner_entry(party)
 		)
 
@@ -1068,22 +1076,10 @@ func _is_party_stationed(party: PartyData) -> bool:
 		return false
 	if _context.battle_manager.get_battle_for_party(party.party_id) != null:
 		return false
-	return _find_stationed_settlement(party.world_position) != null
-
-
-func _find_stationed_settlement(world_position: Vector2) -> SettlementData:
-	if _context == null:
-		return null
-	var nearest: SettlementData = null
-	var nearest_distance: float = STATIONED_PARTY_RADIUS
-	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
-		if settlement == null:
-			continue
-		var distance := settlement.world_position.distance_to(world_position)
-		if distance <= nearest_distance:
-			nearest_distance = distance
-			nearest = settlement
-	return nearest
+	var settlement_id: String = _context.world_map_manager.get_party_settlement_id(
+		party
+	)
+	return not settlement_id.is_empty()
 
 
 ## 停留部队旗帜只读取部队/家族数据，不生成圆形底盘。
@@ -1228,8 +1224,9 @@ func _build_pause_tip() -> void:
 	_pause_tip_label.anchor_right = 0.5
 	_pause_tip_label.offset_left = -140.0
 	_pause_tip_label.offset_right = 140.0
-	_pause_tip_label.offset_top = 52.0
-	_pause_tip_label.offset_bottom = 82.0
+	# 左上角横向信息栏位于 54–106；暂停提示下移避免在窄屏下与其重叠。
+	_pause_tip_label.offset_top = 114.0
+	_pause_tip_label.offset_bottom = 144.0
 	_pause_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pause_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# 琥珀色 #D97706，加描边保证浅色地图上仍清晰可读。
@@ -1269,19 +1266,13 @@ func _build_top_bar() -> void:
 	var left := HBoxContainer.new()
 	left.name = "TopBarLeft"
 	left.anchor_bottom = 1.0
-	# 图标放大后为三个条目与生命值文本预留更宽的区域，避免挤压。
-	left.offset_right = 360.0
+	# 金币/移速已移入左上角横向信息栏，这里只保留部队人数。
+	left.offset_right = 120.0
 	left.alignment = BoxContainer.ALIGNMENT_BEGIN
 	left.add_theme_constant_override("separation", 12)
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content.add_child(left)
 
-	_money_label = _add_top_info_entry(
-		left, TOP_INFO_ICON_GOLD_PATH, "MoneyLabel", "0"
-	)
-	_party_speed_label = _add_top_info_entry(
-		left, TOP_INFO_ICON_SPEED_PATH, "PartySpeedLabel", "0.0"
-	)
 	_top_party_troop_label = _add_top_info_entry(
 		left, TOP_INFO_ICON_TROOP_PATH, "PartySizeLabel", "0"
 	)
@@ -1388,8 +1379,9 @@ func _build_top_bar() -> void:
 	right.add_child(menu_button)
 
 
-## 左上角玩家信息面板：生命值与声望共用图标+数值布局。
-## 面板只展示现有 UnitData / PlayerProfile 数据，鼠标事件全部忽略，不遮挡地图点击。
+## 左上角横向信息栏：生命值、荣誉、金币、移速、食物、草料在同一行。
+## 面板只展示现有 UnitData / PlayerProfile / SupplyManager 数据；
+## 背景不拦截地图点击，各信息条目保留自己的悬浮交互入口。
 func _build_player_info_panel() -> void:
 	var panel := PanelContainer.new()
 	panel.name = "PlayerInfoPanel"
@@ -1397,8 +1389,8 @@ func _build_player_info_panel() -> void:
 	panel.anchor_top = 0.0
 	panel.offset_left = 12.0
 	panel.offset_top = 54.0
-	panel.offset_right = 212.0
-	panel.offset_bottom = 154.0
+	panel.offset_right = 760.0
+	panel.offset_bottom = 106.0
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui_root.add_child(panel)
 
@@ -1410,48 +1402,40 @@ func _build_player_info_panel() -> void:
 	margin.add_theme_constant_override("margin_bottom", 6)
 	panel.add_child(margin)
 
-	var rows := VBoxContainer.new()
-	rows.name = "PlayerInfoRows"
-	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rows.add_theme_constant_override("separation", 4)
-	margin.add_child(rows)
-
-	_player_hp_label = _add_player_status_row(
-		rows, TOP_INFO_ICON_HP_PATH, "PlayerHpLabel", "生命 —"
-	)
-	_player_prestige_label = _add_player_status_row(
-		rows, TOP_INFO_ICON_PRESTIGE_PATH, "PlayerPrestigeLabel", "0"
-	)
-
-
-## 玩家信息行：图标只做展示，数值沿用现有字号与颜色。
-func _add_player_status_row(
-	parent: Control, icon_path: String, node_name: String, initial_text: String
-) -> Label:
 	var row := HBoxContainer.new()
-	row.name = "%sRow" % node_name
+	row.name = "PlayerInfoRow"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", TOP_INFO_ICON_TEXT_GAP)
-	parent.add_child(row)
+	row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	row.add_theme_constant_override("separation", 12)
+	margin.add_child(row)
 
-	var icon := TextureRect.new()
-	icon.name = "%sIcon" % node_name
-	icon.custom_minimum_size = TOP_INFO_ICON_SIZE
-	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if ResourceLoader.exists(icon_path):
-		icon.texture = load(icon_path) as Texture2D
-	row.add_child(icon)
+	# 顺序与需求一致：生命值、荣誉、金币、移速、食物、草料。
+	_player_hp_label = _add_top_info_entry(
+		row, TOP_INFO_ICON_HP_PATH, "PlayerHpLabel", "—"
+	)
+	_player_prestige_label = _add_top_info_entry(
+		row, TOP_INFO_ICON_PRESTIGE_PATH, "PlayerPrestigeLabel", "0"
+	)
+	_money_label = _add_top_info_entry(
+		row, TOP_INFO_ICON_GOLD_PATH, "MoneyLabel", "0"
+	)
+	_party_speed_label = _add_top_info_entry(
+		row, TOP_INFO_ICON_SPEED_PATH, "PartySpeedLabel", "0.0"
+	)
+	_food_label = _add_top_info_entry(
+		row, _get_item_icon_path(SupplyManager.BREAD_ID), "FoodLabel", "0"
+	)
+	_fodder_label = _add_top_info_entry(
+		row, _get_item_icon_path(SupplyManager.FODDER_ID), "FodderLabel", "0"
+	)
 
-	var label := _make_label(initial_text, 15)
-	label.name = node_name
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(label)
-	return label
+
+## 物品图标路径来自 Data/Items 的 ItemConfig；缺失时返回空字符串使用占位。
+func _get_item_icon_path(item_id: String) -> String:
+	if _context == null or _context.item_manager == null:
+		return ""
+	var config := _context.item_manager.get_item_config(item_id)
+	return config.get_icon_path() if config != null else ""
 
 
 # ---------------------------------------------------------------------------
@@ -4953,6 +4937,23 @@ func _on_party_arrived(party_id: String) -> void:
 	_set_world_speed(TimeManager.SPEED_PAUSED)
 
 
+## 被跟随目标进入建筑：WorldMapManager 已清除跟随指令与目标引用，
+## 这里只清理玩家追逐焦点并暂停大地图时间。
+func _on_follow_target_entered_settlement(
+	follower_party_id: String,
+	target_party_id: String,
+	_settlement_id: String
+) -> void:
+	if _context == null or _player_party == null \
+			or follower_party_id != _context.player_party_id:
+		return
+	if _player_party.focus_party_id == target_party_id:
+		_player_party.focus_party_id = ""
+	if _battle_transition_started:
+		return
+	_set_world_speed(TimeManager.SPEED_PAUSED)
+
+
 func _update_time_ui() -> void:
 	if _world_time_label == null:
 		return
@@ -5128,9 +5129,14 @@ func _hide_top_info_tooltip() -> void:
 	_top_info_signature = ""
 	if _top_info_tooltip != null:
 		_top_info_tooltip.visible = false
+	# 同步清空内容，避免隐藏后仍能读到上一次的旧提示文本。
+	if _top_info_content != null:
+		for child: Node in _top_info_content.get_children():
+			_top_info_content.remove_child(child)
+			child.queue_free()
 
 
-## 每帧同步金币/移速/部队人数；数据变化时顶部悬浮提示也随之更新。
+## 每帧同步左上角信息栏与顶部部队人数；数据变化时悬浮提示也随之更新。
 func _update_top_info() -> void:
 	if _context == null or _player_party == null:
 		return
@@ -5142,14 +5148,22 @@ func _update_top_info() -> void:
 		_top_party_troop_label.text = str(_get_party_troop_counts()["total"])
 	if _player_hp_label != null:
 		# 玩家信息面板的生命值始终读取“当前玩家角色”的真实 UnitData；
-		# 被俘治疗与逃脱后都会在下一帧自动反映。
+		# 被俘治疗与逃脱后都会在下一帧自动反映。图标已表达含义，不再显示“生命”文字。
 		var unit := _context.get_player_unit()
-		_player_hp_label.text = "生命 %d/%d" % [
+		_player_hp_label.text = "%d/%d" % [
 			unit.current_hp, unit.max_hp
-		] if unit != null else "生命 —"
+		] if unit != null else "—"
 	if _player_prestige_label != null:
 		# 声望是玩家个人资源，变化后下一帧立即刷新，无需重开面板。
 		_player_prestige_label.text = str(_context.get_player_prestige())
+	var supply_status: Dictionary = _context.supply_manager.get_status(_player_party)
+	if _food_label != null:
+		var food_total: int = 0
+		for item: Dictionary in _context.supply_manager.get_food_items(_player_party):
+			food_total += int(item.get("count", 0))
+		_food_label.text = str(food_total)
+	if _fodder_label != null:
+		_fodder_label.text = str(int(supply_status.get("fodder_count", 0)))
 	if _top_info_hover_kind.is_empty():
 		return
 	_refresh_top_info_tooltip()
@@ -5166,15 +5180,23 @@ func _refresh_top_info_tooltip() -> void:
 
 	var lines: Array[String] = []
 	match _top_info_hover_kind:
-		"MoneyLabel":
-			lines = _top_info_money_lines()
+		"MoneyLabel", "PlayerHpLabel":
+			# 需求要求保留悬浮交互入口，但本期提示内容留空，供后续扩展。
+			lines.clear()
 		"PartySpeedLabel":
 			lines = _top_info_speed_lines()
 		"PartySizeLabel":
 			lines = _top_info_troop_lines()
+		"FoodLabel":
+			lines = _top_info_food_lines()
+		"FodderLabel":
+			lines = _top_info_fodder_lines()
 		_:
 			_hide_top_info_tooltip()
 			return
+	if lines.is_empty():
+		_hide_top_info_tooltip()
+		return
 
 	var signature: String = "%s|%s|%s" % [
 		"ALT" if _alt_detail_active else "NORMAL",
@@ -5202,30 +5224,89 @@ func _refresh_top_info_tooltip() -> void:
 	_top_info_tooltip.visible = true
 
 
-func _top_info_money_lines() -> Array[String]:
+## 食物提示只读取 SupplyManager 的消耗规则与玩家真实库存。
+func _top_info_food_lines() -> Array[String]:
+	var status: Dictionary = _context.supply_manager.get_status(_player_party)
+	var daily: int = int(status.get("daily_bread_consumption", 0))
+	var items: Array[Dictionary] = _context.supply_manager.get_food_items(
+		_player_party
+	)
+	var total: int = 0
+	for item: Dictionary in items:
+		total += int(item.get("count", 0))
+
 	var lines: Array[String] = []
-	var preview: Dictionary = _context.get_daily_balance_preview()
-	var net: int = int(preview.get("net", 0))
 	if not _alt_detail_active:
-		lines.append("预计每日收入：%s" % _format_signed_amount(net))
+		lines.append(_food_remaining_text(total, daily))
 		return lines
 
-	lines.append("每日收支")
-	lines.append("总计 %s" % _format_signed_amount(net))
-	lines.append("────────────────")
-	var items: Array = preview.get("items", [])
-	if items.is_empty():
-		lines.append("暂无预计收支项目。")
-		return lines
-	for item_value: Variant in items:
-		if not item_value is Dictionary:
-			continue
-		var item: Dictionary = item_value
-		lines.append("%s    %s" % [
-			str(item.get("label", "未知项目")),
-			_format_signed_amount(int(item.get("amount", 0))),
+	for item: Dictionary in items:
+		lines.append("%s %d" % [
+			_context.item_manager.get_display_name(str(item.get("item_id", ""))),
+			int(item.get("count", 0)),
 		])
+	if lines.is_empty():
+		lines.append("暂无食物")
+	lines.append("────────────────")
+	lines.append("总计 %d" % total)
+	lines.append("每日消耗：%d" % daily)
+	lines.append(_food_remaining_text(total, daily))
 	return lines
+
+
+func _top_info_fodder_lines() -> Array[String]:
+	var status: Dictionary = _context.supply_manager.get_status(_player_party)
+	var breakdown: Dictionary = _context.supply_manager.get_fodder_breakdown(
+		_player_party
+	)
+	var count: int = int(status.get("fodder_count", 0))
+	var daily: int = int(breakdown.get("total_daily_consumption", 0))
+
+	var lines: Array[String] = []
+	if not _alt_detail_active:
+		lines.append(_fodder_remaining_text(count, daily))
+		return lines
+
+	lines.append("草料：%d" % count)
+	lines.append("────────────────")
+	var equipped_daily: int = int(
+		breakdown.get("equipped_daily_consumption", 0)
+	)
+	var backpack_daily: int = int(
+		breakdown.get("backpack_daily_consumption", 0)
+	)
+	if equipped_daily > 0:
+		lines.append("骑乘的马每日消耗 %d" % equipped_daily)
+	if backpack_daily > 0:
+		lines.append("背包中的马每日消耗 %d" % backpack_daily)
+	if equipped_daily <= 0 and backpack_daily <= 0:
+		lines.append("当前没有需要消耗草料的马匹")
+	lines.append("────────────────")
+	lines.append("每日消耗 %d" % daily)
+	lines.append(_fodder_remaining_text(count, daily))
+	return lines
+
+
+func _food_remaining_text(total: int, daily: int) -> String:
+	if total <= 0:
+		return "没有食物"
+	if daily <= 0:
+		return "暂无食物消耗"
+	var days: int = int(floor(float(total) / float(daily)))
+	if days <= 0:
+		return "剩余不足1天的食物"
+	return "还有%d天的食物" % days
+
+
+func _fodder_remaining_text(total: int, daily: int) -> String:
+	if total <= 0:
+		return "没有草料"
+	if daily <= 0:
+		return "暂无草料消耗"
+	var days: int = int(floor(float(total) / float(daily)))
+	if days <= 0:
+		return "剩余不足1天的草料"
+	return "还剩%d天的草料" % days
 
 
 func _top_info_speed_lines() -> Array[String]:
@@ -5289,10 +5370,6 @@ func _top_info_troop_lines() -> Array[String]:
 	lines.append("")
 	lines.append("俘虏 %d" % int(counts.get("prisoners", 0)))
 	return lines
-
-
-func _format_signed_amount(amount: int) -> String:
-	return "+%d" % amount if amount >= 0 else "-%d" % absi(amount)
 
 
 func _position_top_info_tooltip(screen_position: Vector2) -> void:

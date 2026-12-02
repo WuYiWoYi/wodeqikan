@@ -339,7 +339,7 @@ func _test_ai_normal_adventurer_recruitment() -> void:
 		if settlement != null \
 				and settlement.settlement_type == SettlementData.SettlementType.VILLAGE:
 			settlement.fief_recruitment_stock = 0
-	# 普通 Tier1 招募统一为 5 金币/人；准备足够金币让 AI 招满全部候选人。
+	# 普通 Tier1 招募统一为 5 金币/人；准备足够金币让 AI 招满剩余容量。
 	party.gold = 200
 	var candidates_before: int = bari.get_available_candidates().size()
 	if candidates_before == 0:
@@ -347,6 +347,11 @@ func _test_ai_normal_adventurer_recruitment() -> void:
 		candidates_before = bari.get_available_candidates().size()
 	_check(candidates_before > 0, "NPC 自有村庄存在普通冒险者候选人")
 	var members_before: int = party.member_unit_ids.size()
+	var remaining_capacity: int = (
+		_context.ai_manager._economy_config.ai_lord_recruit_threshold
+		- members_before
+	)
+	var expected_recruits: int = mini(remaining_capacity, candidates_before)
 	var events: Array[Dictionary] = []
 	var on_recruited := func(
 		event_party_id: String,
@@ -376,12 +381,12 @@ func _test_ai_normal_adventurer_recruitment() -> void:
 	_context.ai_manager._tick_lord_strategic()
 
 	_check(
-		party.member_unit_ids.size() == members_before + candidates_before,
-		"NPC 到达后招募全部可用普通冒险者"
+		party.member_unit_ids.size() == members_before + expected_recruits,
+		"NPC 到达后招募普通冒险者且不超过剩余容量"
 	)
 	_check(
-		_count_normal_candidates(bari) == 0,
-		"NPC 招募后移除普通候选人记录"
+		_count_normal_candidates(bari) == candidates_before - expected_recruits,
+		"NPC 招募后移除已招募的普通候选人记录"
 	)
 	_check(lord.current_state == "IDLE", "NPC 招募结束后恢复普通 AI 状态")
 	_check(not events.is_empty(), "NPC 招募成功发出统一事件")
@@ -389,7 +394,7 @@ func _test_ai_normal_adventurer_recruitment() -> void:
 		var event := events[0]
 		_check(not bool(event.get("is_player", true)), "事件标记 NPC 招募者")
 		_check(
-			int(event.get("total", 0)) == candidates_before,
+			int(event.get("total", 0)) == expected_recruits,
 			"事件数量来自实际招募人数"
 		)
 		_check(

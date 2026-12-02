@@ -6,6 +6,71 @@
 
 ---
 
+## 2026-12-02 · 左上角信息栏、食物/草料提示与追踪目标入建筑
+
+### 变更
+
+- **左上角信息栏**：`PlayerInfoPanel` 改为单行横向布局，依次展示生命值、荣誉、金币、移速、食物、草料；金币/移速从顶栏移入，部队人数仍保留在顶栏。生命值改为图标+`当前/最大`数值，不再显示“生命”文字。金币与生命值保留悬浮交互入口但内容留空；食物/草料图标复用 `Data/Items` 的 `ItemConfig`。
+- **食物/草料提示**：普通悬浮显示按真实库存与每日消耗计算的剩余天数（向下取整，处理无食物/无消耗/不足 1 天）；按住左 Alt 显示食物逐项数量、总量、每日消耗与剩余天数，以及草料按骑乘马/背包马拆分的每日消耗。UI 只读 `SupplyManager`，不另建库存或消耗规则。
+- **补给查询**：`SupplyManager` 新增 `get_food_item_ids()`、`get_food_items(party)`、`get_fodder_breakdown(party)`；每日需求系数集中为 `BREAD_PER_SOLDIER` / `FODDER_PER_MOUNT`，结算行为不变。现有规则只有面包参与每日食物消耗，鱼/肉等不自动计入。
+- **追踪目标进入建筑**：`WorldMapManager` 绑定 `SettlementManager`，以“已停止移动且位于建筑范围内”的真实状态判定进入建筑；每个世界 tick 检查被跟随目标，命中后立即清除跟随与 `current_target_id`，广播 `party_follow_target_entered_settlement`。大地图据此清除玩家 `focus_party_id` 并暂停时间；不改变 NPC 自身行为与其他跟随失效逻辑。已在建筑内的目标不再建立新跟随。
+- **兼容**：不新增 Autoload、管理器或存档字段；暂停仍使用 `TimeManager.set_base_world_speed`。
+
+### 验证
+
+- 更新 `main_map_info_test`（信息栏布局、生命值文本、金币空提示、食物/草料普通与 ALT 提示）、`world_map_input_test`（目标进入建筑后停止跟随并暂停）、`supply_manager_test`（食物明细与草料来源拆分）、`captivity_escape_test`（HP 文本格式）。
+- 本次环境未找到 Godot 4.6.1 可执行文件，测试未实际运行；需在有 Godot 的环境执行上述 L1/L2 测试。
+
+## 2026-12-02 · NPC 领主战略决策与性格权重
+
+### 变更
+
+- **战略优先级**：`AIManager._tick_lord_strategic()` 改为统一战略调度，顺序为
+  战斗/战后冷却 → 强敌追击撤退 → 封地防御 → 友军支援 → 战争进攻 → 征召 →
+  补给 → 和平巡逻。高优先级任务可中断普通征召/补给；战斗与战后冷却期间不做普通决策。
+- **防御与支援**：按 `owner_house_id` 与 `FactionManager` 实际关系识别自己家族/
+  同王国封地威胁；防御按封地层级与距离选择，到达后驻留并响应附近敌军。
+  支援只响应同家族或同王国友军参与的离屏战斗，复用 `battle_response_id`、
+  `VisionManager`、`EncounterManager` 与 `BattleManager`。
+- **战争进攻**：通过统一家族/王国关系筛选敌方封地，综合目标类型、距离、
+  家族相邻、目标附近敌军与自身/附近友军兵力评分；保留家族领地最低留守力量。
+  到达后只等待并响应附近敌军，不修改 `owner_house_id`、不创建围城、不绕过战斗系统。
+- **目标保持与占用**：当前目标有效时严格保持；目标失效、所有权/外交变化、
+  不可达、兵力不足或更高优先级事件才重选。占用由当前任务状态派生，不写存档、
+  无永久锁；同一战略周期内新目标立即登记，配置上限分散领主。
+- **性格**：新增 `LordStrategyConfig`（`Data/Lords/lord_strategy_config.tres`）与
+  `LordPersonalityConfig`（`Data/Lords/Personalities/*.tres`）。好战/谨慎影响进攻与
+  撤退阈值，忠诚扩大支援半径，野心提高城堡/城镇权重，稳健在低补给时避免进攻。
+  新世界按领袖/爵位/顺序写入稳定默认 `personality_id`，显式配置可覆盖；旧档缺失时回退。
+- **兼容**：不新增 Autoload/管理器/存档字段；`LordData` 既有 `current_goal` /
+  `current_state` / `current_target_settlement_id` 继续作为唯一战略状态，
+  Schema 不升级。原有征召、补给采购、商队/强盗/治安队、遭遇与离屏战斗链路保持不变。
+
+### 验证
+
+- 新增 `ai_lord_strategy_test`（性格权重、玩家领主不受控、战争进攻选目标与保持、
+  停战清任务、封地防御与威胁解除、同家族友军支援、强敌追击撤退）。
+- 已运行并通过：`ai_lord_strategy_test`、`fief_adventurer_system_test`、
+  `ai_supply_purchase_test`、`ai_encounter_flow_test`、
+  `noble_adventurer_recruitment_test`、`party_intent_hover_test`；`--import` 无脚本错误。
+- `diplomacy_war_test` 与 `lord_ransom_test` 仍失败；已用临时 stash 对照确认这两项
+  在本次改动前同样失败，属于既有问题，本次未修改相关逻辑。
+
+## 2026-12-02 · NPC 自主招募与世界日志过滤/颜色
+
+### 变更
+
+- **NPC 自主招募**：`AIManager._tick_lord_strategic()` 改为按“目标兵力 − 当前人数”计算剩余容量；剩余容量不足一组采邑时不再前往封地，改在安全村庄招募普通冒险者。地点优先级为家族自有村庄 → 同王国/友好家族村庄 → 家族领地 1200 范围内非敌对村庄，同优先级取最近；敌对/交战、无控制者、地形不可通行、无普通候选人或金币不足的村庄排除。每次战略周期校验当前目标，战争/所有权/候选人/容量变化时立即重选。`AdventurerRecruitmentManager.recruit_normal_candidates_for_party()` 新增 `max_count` 与 `require_owner` 参数，招募严格限制在剩余容量内，仍只招募普通候选人。
+- **事件中心**：移除逐村待招募（`TYPE_ADVENTURER`）条目及采集方法；村庄候选数据仍保留在 `SettlementData` / `AdventurerRecruitmentManager`，玩家与 NPC 招募行为不变。
+- **世界日志过滤**：`WorldLogEntry` 新增 `Category`（公共/玩家/家族/王国）与 `Tone`（中性/有利/不利），`WorldLogManager.add_event()` 新增可选分类/性质并按玩家当前家族/王国过滤。战斗日志只在玩家参战且落在玩家日志时写入；NPC 征召、招募、交易、补给、无玩家参战战斗不写入。新增玩家补给不足、被俘、逃脱、王国政策、王国封地得失日志。
+- **日志颜色**：`WorldLogPanel` 按 `entry.tone` 设置字体颜色（不利红、有利绿、中性米白），完整面板与折叠态共用；不按中文关键词或文本内容推断。
+- **存档兼容**：`category` / `tone` 随日志条目序列化；旧存档缺失时按事件类型补齐默认值，Schema 不升级。
+
+### 验证
+
+- 更新 `world_log_manager_test`（玩家参战/NPC 战斗、分类与颜色、旧档默认值）、`world_log_ui_test`（三类字体颜色与折叠态颜色）、`event_center_test`（不再产生逐村招募事件）、`fief_adventurer_system_test`（剩余容量限制、封地/普通招募分流、NPC 不写日志）、`noble_adventurer_recruitment_test`（NPC 招募受剩余容量限制）。
+- 已执行：上述 L1/L2 测试，以及 `save_persistence_test`、`ai_supply_purchase_test`，全部通过。
+
 ## 2026-12-02 · 玩家政治身份接入、收益分配与个人声望（Schema v13）
 
 ### 变更

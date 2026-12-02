@@ -106,6 +106,18 @@ func _test_status_and_daily_consumption() -> void:
 	_check(is_equal_approx(status["food_days_remaining"], 5.0), "面包可支撑 5 天")
 	_check(is_equal_approx(status["fodder_days_remaining"], 2.5), "草料可支撑 2.5 天")
 
+	var food_items := _supply.get_food_items(_player_party)
+	_check(food_items.size() == 1, "食物明细只包含实际参与消耗的物品")
+	if not food_items.is_empty():
+		_check(food_items[0]["item_id"] == BREAD_ID, "当前食物规则为面包")
+		_check(int(food_items[0]["count"]) == 10, "食物明细读取真实背包数量")
+	var fodder_breakdown := _supply.get_fodder_breakdown(_player_party)
+	_check(int(fodder_breakdown["equipped_count"]) == 1, "拆分明细识别 1 匹骑乘马")
+	_check(int(fodder_breakdown["backpack_count"]) == 1, "拆分明细识别 1 匹背包马")
+	_check(int(fodder_breakdown["equipped_daily_consumption"]) == 1, "骑乘马每日消耗 1")
+	_check(int(fodder_breakdown["backpack_daily_consumption"]) == 1, "背包马每日消耗 1")
+	_check(int(fodder_breakdown["total_daily_consumption"]) == 2, "草料每日总消耗为 2")
+
 	_supply.update_daily()
 	_check(_profile.get_item_count(BREAD_ID) == 10, "同一天开始时不立即扣粮")
 	_check(_profile.get_item_count(FODDER_ID) == 5, "草料同样未扣")

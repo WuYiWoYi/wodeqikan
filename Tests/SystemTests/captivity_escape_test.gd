@@ -282,10 +282,10 @@ func _test_prisoner_healing() -> void:
 		await get_tree().process_frame
 		var hp_label := _map.find_child("PlayerHpLabel", true, false) as Label
 		_check(
-			hp_label != null and hp_label.text == "生命 %d/%d" % [
+			hp_label != null and hp_label.text == "%d/%d" % [
 				_hero.max_hp, _hero_max_hp
 			],
-			"顶栏 HP 随俘虏恢复实时更新"
+			"左上角 HP 随俘虏恢复实时更新"
 		)
 
 

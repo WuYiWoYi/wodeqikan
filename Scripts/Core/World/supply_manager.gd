@@ -11,6 +11,13 @@ extends RefCounted
 
 const BREAD_ID: String = "bread"
 const FODDER_ID: String = "fodder"
+## 现有每日消耗规则：每名存活士兵 1 面包。
+const BREAD_PER_SOLDIER: int = 1
+## 现有每日消耗规则：每匹部队马匹（骑乘 + 背包）1 草料。
+const FODDER_PER_MOUNT: int = 1
+## 参与每日食物消耗的物品。当前结算规则只消耗面包；
+## 新增食物种类时必须同时接入 settle_party，UI 不得自行扩展。
+const FOOD_ITEM_IDS: Array = [BREAD_ID]
 ## 剩余天数低于该值视为低补给。
 const LOW_SUPPLY_DAYS: float = 3.0
 ## NPC 采购时希望补充到的储备天数。
@@ -75,6 +82,42 @@ func _is_player_party(party: PartyData) -> bool:
 # ---------------------------------------------------------------------------
 
 
+## 食物物品分类的唯一来源：当前消耗规则把面包视为食物。
+## UI/提示必须调用本接口，不得自行维护另一份食物 ID 列表。
+func get_food_item_ids() -> Array[String]:
+	var result: Array[String] = []
+	for item_id: String in FOOD_ITEM_IDS:
+		result.append(item_id)
+	return result
+
+
+## 玩家/部队当前持有的可消耗食物明细（只列出数量 > 0 的条目）。
+func get_food_items(party: PartyData) -> Array[Dictionary]:
+	var holder: Variant = get_holder(party)
+	var result: Array[Dictionary] = []
+	if holder == null:
+		return result
+	for item_id: String in FOOD_ITEM_IDS:
+		var count: int = int(holder.get_item_count(item_id))
+		if count > 0:
+			result.append({"item_id": item_id, "count": count})
+	return result
+
+
+## 草料每日消耗按来源拆分：已装备（骑乘）马匹与背包中的独立马匹。
+func get_fodder_breakdown(party: PartyData) -> Dictionary:
+	var equipped: int = get_equipped_mount_count(party)
+	var total_mounts: int = get_total_mount_count(party)
+	var backpack: int = maxi(0, total_mounts - equipped)
+	return {
+		"equipped_count": equipped,
+		"backpack_count": backpack,
+		"equipped_daily_consumption": equipped * FODDER_PER_MOUNT,
+		"backpack_daily_consumption": backpack * FODDER_PER_MOUNT,
+		"total_daily_consumption": total_mounts * FODDER_PER_MOUNT,
+	}
+
+
 ## 有效成员数：仍在部队且未阵亡的士兵。
 func get_member_count(party: PartyData) -> int:
 	if party == null or _unit_manager == null:
@@ -117,8 +160,8 @@ func get_status(party: PartyData) -> Dictionary:
 	if holder != null:
 		bread_count = int(holder.get_item_count(BREAD_ID))
 		fodder_count = int(holder.get_item_count(FODDER_ID))
-	var daily_bread: int = get_member_count(party)
-	var daily_fodder: int = get_total_mount_count(party)
+	var daily_bread: int = get_member_count(party) * BREAD_PER_SOLDIER
+	var daily_fodder: int = get_total_mount_count(party) * FODDER_PER_MOUNT
 	var food_days: float = (
 		float(bread_count) / float(daily_bread)
 		if daily_bread > 0 else NO_CONSUMPTION_DAYS
@@ -208,8 +251,8 @@ func settle_party(party: PartyData) -> Dictionary:
 	if holder == null:
 		return result
 
-	var bread_need: int = get_member_count(party)
-	var fodder_need: int = get_total_mount_count(party)
+	var bread_need: int = get_member_count(party) * BREAD_PER_SOLDIER
+	var fodder_need: int = get_total_mount_count(party) * FODDER_PER_MOUNT
 	var bread_available: int = int(holder.get_item_count(BREAD_ID))
 	var fodder_available: int = int(holder.get_item_count(FODDER_ID))
 	var bread_consumed: int = mini(bread_need, bread_available)

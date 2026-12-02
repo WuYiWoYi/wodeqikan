@@ -340,23 +340,68 @@ func _test_ai_lord_recruitment() -> void:
 	var party := _context.party_manager.get_party(lord.party_id)
 	if party == null:
 		return
-	var members_before: int = party.member_unit_ids.size()
-	var stock_before: int = bari.fief_recruitment_stock
+	var threshold: int = _context.ai_manager._economy_config.ai_lord_recruit_threshold
+	var fief_group_size: int = _context.ai_manager._economy_config.fief_group_size
 	var log_before: int = _context.world_log_manager.get_entry_count()
+
+	# 剩余容量不足一组时不得征召采邑，只能招募普通冒险者且不超过剩余容量。
+	var members_before: int = party.member_unit_ids.size()
+	var remaining_before: int = threshold - members_before
+	var candidates_before: int = 0
+	for candidate: AdventurerCandidateData in bari.get_available_candidates():
+		if candidate != null and not candidate.is_noble:
+			candidates_before += 1
+	_check(remaining_before < fief_group_size, "测试前提：初始剩余容量不足一组采邑")
+	_check(candidates_before > 0, "测试前提：目标村庄存在普通候选人")
 
 	_context.ai_manager._tick_lord_strategic()
 	_check(
 		lord.current_target_settlement_id == bari.settlement_id
-		and lord.current_state == "RECRUITING",
-		"AI 领主前往自有封地征召"
+		and lord.current_state == "RECRUITING"
+		and lord.current_goal == "ADVENTURER_RECRUIT",
+		"剩余容量不足整组时前往安全村庄招募普通冒险者"
 	)
 	party.world_position = bari.world_position
 	party.target_position = bari.world_position
 	party.movement_state = PartyData.MovementState.IDLE
 	_context.ai_manager._tick_lord_strategic()
 	_check(
-		party.member_unit_ids.size() == members_before + 6,
-		"AI 领主到达后招募 1 组 6 人"
+		party.member_unit_ids.size()
+			== members_before + mini(remaining_before, candidates_before),
+		"AI 普通招募人数不超过部队剩余容量"
+	)
+	_check(lord.current_state == "IDLE", "普通招募结束后恢复普通 AI 状态")
+	_check(
+		_context.world_log_manager.get_entry_count() == log_before,
+		"NPC 自主招募不写入玩家世界日志"
+	)
+
+	# 剩余容量足够整组时，仍优先前往自有封地征召采邑。
+	while party.member_unit_ids.size() > fief_group_size - 1:
+		_context.party_manager.remove_member(
+			party.party_id, party.member_unit_ids.back()
+		)
+	var fief_members_before: int = party.member_unit_ids.size()
+	var stock_before: int = bari.fief_recruitment_stock
+	# 离开村庄后再选择目标，确保先进入“前往封地”状态而不是立即结算。
+	party.world_position = bari.world_position + Vector2(10.0, 10.0)
+	party.target_position = party.world_position
+	party.movement_state = PartyData.MovementState.IDLE
+
+	_context.ai_manager._tick_lord_strategic()
+	_check(
+		lord.current_target_settlement_id == bari.settlement_id
+		and lord.current_state == "RECRUITING"
+		and lord.current_goal == "FIEF_RECRUIT",
+		"剩余容量足够时优先前往自有封地征召"
+	)
+	party.world_position = bari.world_position
+	party.target_position = bari.world_position
+	party.movement_state = PartyData.MovementState.IDLE
+	_context.ai_manager._tick_lord_strategic()
+	_check(
+		party.member_unit_ids.size() == fief_members_before + fief_group_size,
+		"AI 领主到达后招募 1 组采邑且不超过剩余容量"
 	)
 	_check(
 		bari.fief_recruitment_stock == stock_before - 1,
@@ -364,8 +409,8 @@ func _test_ai_lord_recruitment() -> void:
 	)
 	_check(lord.current_state == "IDLE", "征召结束后恢复普通 AI 状态")
 	_check(
-		_context.world_log_manager.get_entry_count() == log_before + 1,
-		"AI 征召写入世界日志且不重复"
+		_context.world_log_manager.get_entry_count() == log_before,
+		"NPC 采邑征召不写入玩家世界日志"
 	)
 
 

@@ -72,6 +72,7 @@ func _run() -> void:
 	await _test_save_panel_blocks_input()
 	await _test_party_dialogue_blocks_input()
 	_test_follow_party()
+	_test_follow_target_enters_settlement()
 	await _test_map_click_speed()
 	_test_pause_tip_state()
 	_test_single_double_click()
@@ -337,6 +338,81 @@ func _test_follow_party() -> void:
 	_enemy.movement_state = PartyData.MovementState.IDLE
 	_enemy.movement_speed = WorldInitializer.MERCHANT_MOVE_SPEED
 	TimeManager.set_base_world_speed(TimeManager.SPEED_PAUSED)
+
+
+## 被跟随目标进入建筑（村庄/城镇/城堡）后：
+## 玩家立即失去跟随目标、清除目标引用，并暂停大地图时间。
+func _test_follow_target_enters_settlement() -> void:
+	TimeManager.clear_pauses()
+	TimeManager.set_base_world_speed(TimeManager.SPEED_PAUSED)
+	var manager := _context.world_map_manager
+	var settlements: Array[SettlementData] = \
+		_context.settlement_manager.get_all_settlements()
+	_check(not settlements.is_empty(), "世界存在可用于进入的建筑")
+	if settlements.is_empty():
+		return
+	var settlement := settlements[0]
+	for candidate: SettlementData in settlements:
+		if candidate.settlement_type == SettlementData.SettlementType.VILLAGE:
+			settlement = candidate
+			break
+
+	_player.world_position = settlement.world_position + Vector2(500.0, 500.0)
+	_player.target_position = _player.world_position
+	_player.movement_state = PartyData.MovementState.IDLE
+	_player.current_order = PartyData.OrderType.NONE
+	_player.current_target_id = ""
+	_player.focus_party_id = ""
+	# 先在建筑外建立跟随，再让 NPC 中途进入建筑，复现真实追踪流程。
+	_enemy.world_position = settlement.world_position + Vector2(120.0, 0.0)
+	_enemy.movement_state = PartyData.MovementState.IDLE
+	# 避免旁边另一座建筑恰好落在判定半径内。
+	if not manager.get_party_settlement_id(_enemy).is_empty():
+		_enemy.world_position = settlement.world_position + Vector2(0.0, 120.0)
+	_enemy.target_position = _enemy.world_position
+	_enemy.battle_state = PartyData.BattleState.AVAILABLE
+	_enemy.movement_speed = 0.0
+
+	_check(
+		bool(_map.call("request_player_follow", _enemy.party_id)),
+		"建筑外的 NPC 可以建立跟随"
+	)
+	_check(
+		_player.current_order == PartyData.OrderType.FOLLOW_PARTY,
+		"跟随指令已建立"
+	)
+	TimeManager.set_base_world_speed(TimeManager.SPEED_NORMAL)
+
+	# NPC 中途进入建筑（真实当前位置变化并停止移动）。
+	_enemy.world_position = settlement.world_position
+	_enemy.target_position = settlement.world_position
+	manager.update_party_movement(0.01)
+	_check(
+		_player.current_order != PartyData.OrderType.FOLLOW_PARTY,
+		"目标进入建筑后立即结束跟随"
+	)
+	_check(_player.current_target_id.is_empty(), "清除失效的跟随目标引用")
+	_check(_player.focus_party_id.is_empty(), "清除玩家追逐焦点")
+	_check(
+		_player.movement_state == PartyData.MovementState.IDLE,
+		"玩家停止追逐原目标"
+	)
+	_check(
+		is_equal_approx(
+			TimeManager.get_base_world_speed(), TimeManager.SPEED_PAUSED
+		),
+		"目标进入建筑后大地图时间自动暂停"
+	)
+	_check(
+		_enemy.movement_state == PartyData.MovementState.IDLE
+			and _enemy.world_position == settlement.world_position,
+		"不影响 NPC 自身进入建筑的状态"
+	)
+
+	# 清理：把目标移回开阔地，避免影响后续测试。
+	_enemy.world_position = Vector2(900.0, 1500.0)
+	_enemy.target_position = _enemy.world_position
+	_enemy.movement_speed = WorldInitializer.MERCHANT_MOVE_SPEED
 
 
 func _test_map_click_speed() -> void:

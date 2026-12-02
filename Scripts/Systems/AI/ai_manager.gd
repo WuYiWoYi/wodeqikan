@@ -19,6 +19,37 @@ extends RefCounted
 const PARTY_DECISION_INTERVAL: float = 1.0
 const LORD_DECISION_INTERVAL: float = 30.0
 
+## 领主战略状态（LordData.current_state）。沿用既有字符串字段，不新增平行状态数据。
+const LORD_STATE_IDLE: String = "IDLE"
+const LORD_STATE_RECRUITING: String = "RECRUITING"
+const LORD_STATE_RESUPPLYING: String = "RESUPPLYING"
+const LORD_STATE_DEFENDING: String = "DEFENDING"
+const LORD_STATE_SUPPORTING: String = "SUPPORTING"
+const LORD_STATE_ATTACKING: String = "ATTACKING"
+const LORD_STATE_RETREATING: String = "RETREATING"
+const LORD_STATE_PATROLLING: String = "PATROLLING"
+const LORD_STATE_RESPONDING: String = "RESPONDING"
+
+## 领主长期目标（LordData.current_goal）。
+const LORD_GOAL_FIEF_RECRUIT: String = "FIEF_RECRUIT"
+const LORD_GOAL_ADVENTURER_RECRUIT: String = "ADVENTURER_RECRUIT"
+const LORD_GOAL_DEFEND_SETTLEMENT: String = "DEFEND_SETTLEMENT"
+const LORD_GOAL_SUPPORT_ALLY: String = "SUPPORT_ALLY"
+const LORD_GOAL_ATTACK_SETTLEMENT: String = "ATTACK_SETTLEMENT"
+const LORD_GOAL_RESPOND_TO_THREAT: String = "RESPOND_TO_THREAT"
+const LORD_GOAL_RETREAT: String = "RETREAT"
+const LORD_GOAL_RESUPPLY: String = "RESUPPLY"
+const LORD_GOAL_PATROL: String = "PATROL"
+
+## 会接管移动目标、禁止普通巡逻/补给覆盖的战略任务状态。
+const LORD_MISSION_STATES: Array[String] = [
+	LORD_STATE_DEFENDING,
+	LORD_STATE_SUPPORTING,
+	LORD_STATE_ATTACKING,
+	LORD_STATE_RETREATING,
+	LORD_STATE_RESPONDING,
+]
+
 ## 到达判定容差。WorldMapManager 到达时会把位置精确设为目标点。
 const AI_ARRIVAL_RADIUS: float = 4.0
 ## 发现离屏战斗后开始接近的范围。
@@ -28,6 +59,9 @@ const BATTLE_APPROACH_RADIUS: float = 700.0
 const BATTLE_RESPONSE_HOLD_SECONDS: float = 15.0
 ## 补给采购失败或暂时没有目标后的重试间隔，避免每 tick 扫描所有地点。
 const SUPPLY_RETRY_SECONDS: float = 20.0
+## NPC 在自己王国找不到招募地点时，允许在家族领地该半径内的非敌对村庄招募。
+## 只用于限制“附近友好地区”，避免舍近求远前往无关区域。
+const NPC_RECRUIT_FAMILY_RADIUS: float = 1200.0
 
 ## 强盗目标评分：最终评分 = 基础优先级分 - 距离 × 权重。
 const BANDIT_TARGET_SCORE_MERCHANT: float = 300.0
@@ -65,6 +99,16 @@ var _economy_config: SettlementEconomyConfig = null
 ## 阶段 12：补给需求查询与市场采购都走既有统一系统，AI 只负责决策与移动。
 var _supply_manager: SupplyManager = null
 var _market_manager: MarketManager = null
+var _kingdom_manager: KingdomManager = null
+var _house_manager: HouseManager = null
+## 领主战略阈值/评分与性格权重；只读静态配置，不进入存档。
+var _strategy_config: LordStrategyConfig = null
+var _personality_configs: Dictionary = {}
+var _neutral_personality: LordPersonalityConfig = null
+## 本战略周期内由当前 mission 派生的目标占用计数，不持久化。
+var _defense_claims: Dictionary = {}
+var _attack_claims: Dictionary = {}
+var _support_claims: Dictionary = {}
 var _party_timer: float = 0.0
 var _lord_timer: float = 0.0
 
@@ -82,7 +126,10 @@ func setup(
 	economy_config: SettlementEconomyConfig = null,
 	supply_manager: SupplyManager = null,
 	market_manager: MarketManager = null,
-	adventurer_recruitment_manager: AdventurerRecruitmentManager = null
+	adventurer_recruitment_manager: AdventurerRecruitmentManager = null,
+	strategy_config: LordStrategyConfig = null,
+	kingdom_manager: KingdomManager = null,
+	house_manager: HouseManager = null
 ) -> void:
 	_unit_manager = unit_manager
 	_party_manager = party_manager
@@ -99,6 +146,12 @@ func setup(
 	_supply_manager = supply_manager
 	_market_manager = market_manager
 	_adventurer_recruitment_manager = adventurer_recruitment_manager
+	_kingdom_manager = kingdom_manager
+	_house_manager = house_manager
+	_strategy_config = strategy_config if strategy_config != null \
+		else LordStrategyConfig.new()
+	_strategy_config.sanitize()
+	_load_personality_configs()
 
 
 func set_captivity_manager(captivity_manager: CaptivityManager) -> void:
@@ -145,6 +198,11 @@ func _tick_party_tactical() -> void:
 			continue
 		# 领主正在执行封地征召时，普通巡逻/路线 AI 不得覆盖移动目标。
 		if _is_lord_recruiting(party.party_id):
+			continue
+		# 防御/支援/进攻/撤退由战略层接管移动；此处只处理遭遇与战斗响应，
+		# 防止巡逻或补给把领主从战略目标上拉走。
+		if _is_lord_on_strategic_mission(party.party_id):
+			_tick_lord_mission_party(party)
 			continue
 		# 补给采购是普通行为：战斗中/追击中不触发，也不会覆盖封地征召。
 		if _try_handle_supply_purchase(party):
@@ -450,6 +508,9 @@ func _try_handle_supply_purchase(party: PartyData) -> bool:
 		return false
 	if party.supply_purchase_retry_after > TimeManager.world_elapsed_seconds:
 		return false
+	# 防御、支援、进攻与撤退任务期间不跑普通补给，避免离开战略目标。
+	if _is_lord_on_strategic_mission(party.party_id):
+		return false
 
 	# 只有真正进入低补给（剩余天数 <= LOW_SUPPLY_DAYS）才跑一趟，
 	# 采购量再按 7 天储备计算；否则 5~6 天的部队会无谓往返。
@@ -696,69 +757,213 @@ func _update_patrol_party(party: PartyData) -> void:
 	_world_map_manager.set_party_target(party.party_id, target)
 
 
-## 领主战略层：人数低于阈值时，优先前往自己的封地征召一组采邑；
-## 封地没有储备时，退而前往自有村庄招募普通冒险者。
-## 普通巡逻/路线 AI 在 current_state == RECRUITING 期间被跳过，避免覆盖目标。
+## 领主战略层总入口（每 LORD_DECISION_INTERVAL 世界秒）。
+##
+## 决策优先级（高 → 低）：
+##   1. 战斗中/战后冷却：由 BattleManager 与战术层处理，不做普通战略决策；
+##   2. 紧急脱离：被明显更强的敌军追击，或进攻中遭遇强敌；
+##   3. 防御：自己家族/同王国封地受到威胁；
+##   4. 支援：附近同家族/同王国友军正在离屏战斗；
+##   5. 进攻：所属势力处于战争状态且自身具备进攻能力；
+##   6. 征召：人数低于阈值（保留原有封地采邑/普通冒险者规则）；
+##   7. 补给：低补给时交给部队战术层采购；
+##   8. 和平：家族巡逻。
+##
+## 目标保持：每个分支先校验 current_target，仍有效就沿用，只有失效或出现
+## 更高优先级事件时才切换，避免每隔 30 秒反复改道。
 func _tick_lord_strategic() -> void:
 	if _lord_manager == null or _party_manager == null \
 			or _world_map_manager == null or _settlement_manager == null:
 		return
-	if _fief_recruitment_manager == null \
-			and _adventurer_recruitment_manager == null:
+	if _strategy_config == null:
+		_strategy_config = LordStrategyConfig.new()
+		_strategy_config.sanitize()
+	if not _strategy_config.enabled:
+		_tick_lord_recruit_only()
 		return
 
+	_rebuild_strategic_claims()
 	for lord: LordData in _lord_manager.get_all_lords():
 		if lord == null or not lord.is_alive or lord.is_player_lord:
 			continue
 		var party := _party_manager.get_party(lord.party_id)
 		if party == null or not party.is_available_for_world():
 			continue
+		# 空部队仍要参与征召决策（初始家族部队从 0 人开始补充）；
+		# 防御/进攻/支援会因兵力不足自然被排除。
+		_tick_single_lord_strategy(lord, party)
 
-		if party.member_unit_ids.size() >= _economy_config.ai_lord_recruit_threshold:
-			_clear_lord_recruit_state(lord)
-			continue
 
-		var target: SettlementData = _find_owned_recruit_settlement(lord, party)
-		if target != null:
-			_advance_lord_recruit(lord, party, target, "FIEF_RECRUIT")
+## 兼容开关关闭时的旧行为：只做征召，不做防御/支援/进攻。
+func _tick_lord_recruit_only() -> void:
+	for lord: LordData in _lord_manager.get_all_lords():
+		if lord == null or not lord.is_alive or lord.is_player_lord:
 			continue
+		var party := _party_manager.get_party(lord.party_id)
+		if party == null or not party.is_available_for_world():
+			continue
+		_advance_lord_recruit_mission(lord, party)
 
-		var adventurer_target: SettlementData = \
-			_find_owned_adventurer_settlement(lord, party)
-		if adventurer_target == null:
-			_clear_lord_recruit_state(lord)
-			continue
-		_advance_lord_recruit(
-			lord, party, adventurer_target, "ADVENTURER_RECRUIT"
+
+func _tick_single_lord_strategy(lord: LordData, party: PartyData) -> void:
+	# 1. 战斗与战后恢复：不覆盖正在进行的战斗；冷却结束后的下一个周期重新评估。
+	if _battle_manager != null \
+			and _battle_manager.get_battle_for_party(party.party_id) != null:
+		return
+	if _is_in_post_battle_cooldown(party):
+		_clear_lord_mission(lord)
+		return
+
+	# 2. 紧急脱离：强敌追击或进攻受挫时先保命，撤退完成后再重新决策。
+	if lord.current_state == LORD_STATE_RETREATING:
+		if _advance_lord_retreat(lord, party):
+			return
+		_clear_lord_mission(lord)
+	if _should_lord_retreat(lord, party):
+		_start_lord_retreat(lord, party)
+		return
+
+	# 3~5. 防御 → 支援 → 进攻，高优先级任务可以中断较低优先级任务。
+	if _advance_lord_defense(lord, party):
+		return
+	if _advance_lord_support(lord, party):
+		return
+	if _advance_lord_attack(lord, party):
+		return
+
+	# 6. 征召（保留既有规则）。
+	if _advance_lord_recruit_mission(lord, party):
+		return
+
+	# 7. 补给由战术层实际执行；战略层只维护状态，不覆盖更高优先级任务。
+	if _mark_lord_resupply_state(lord, party):
+		return
+
+	# 8. 和平时期：保留家族巡逻与战场响应。
+	_set_lord_peace_state(lord, party)
+
+
+## 统一的征召推进入口；返回 true 表示本周期由征召任务接管。
+## 原有目标保持、采邑/冒险者选择与容量限制全部复用下方既有实现。
+func _advance_lord_recruit_mission(lord: LordData, party: PartyData) -> bool:
+	if _fief_recruitment_manager == null \
+			and _adventurer_recruitment_manager == null:
+		return false
+	var remaining: int = (
+		_economy_config.ai_lord_recruit_threshold
+		- party.member_unit_ids.size()
+	)
+	if remaining <= 0:
+		_clear_lord_recruit_state(lord)
+		return false
+	var order: Dictionary = _resolve_lord_recruit_target(lord, party, remaining)
+	var target := order.get("settlement") as SettlementData
+	if target == null:
+		_clear_lord_recruit_state(lord)
+		return false
+	_advance_lord_recruit(
+		lord, party, target, str(order.get("goal", "")), remaining
+	)
+	return true
+
+
+## 选择/保留本次征召目标。
+## 当前目标仍有效时直接沿用，避免每次战略决策都改道；
+## 目标失效（战争、所有权变化、候选人或储备耗尽、容量不足）则清空重选。
+## 返回 { settlement: SettlementData, goal: String }；无合适目标时为空字典。
+func _resolve_lord_recruit_target(
+	lord: LordData, party: PartyData, remaining: int
+) -> Dictionary:
+	if lord.current_state == LORD_STATE_RECRUITING \
+			and not lord.current_target_settlement_id.is_empty():
+		var current: SettlementData = _settlement_manager.get_settlement(
+			lord.current_target_settlement_id
 		)
+		if current != null and _is_recruit_target_valid(
+			current, lord, party, remaining, lord.current_goal
+		):
+			return {"settlement": current, "goal": lord.current_goal}
+		_clear_lord_recruit_state(lord)
+
+	# 采邑征召是既有机制；只有剩余容量足够整组时才前往，避免超过目标兵力。
+	if _fief_recruitment_manager != null \
+			and remaining >= _economy_config.fief_group_size:
+		var fief := _find_owned_recruit_settlement(lord, party)
+		if fief != null:
+			return {"settlement": fief, "goal": LORD_GOAL_FIEF_RECRUIT}
+
+	var adventurer_target := _find_adventurer_recruit_settlement(lord, party)
+	if adventurer_target != null:
+		return {"settlement": adventurer_target, "goal": LORD_GOAL_ADVENTURER_RECRUIT}
+	return {}
 
 
-## 推进一次领主征召目标：先记录状态并移动；到达后只尝试一次，
-## 成功/失败都退出征召状态，恢复普通 AI。
+## 推进一次领主征召目标：先记录状态并移动；到达后再次校验目标，
+## 在剩余容量与村庄可用候选范围内招募，然后退出征召状态恢复普通 AI。
 func _advance_lord_recruit(
 	lord: LordData,
 	party: PartyData,
 	target: SettlementData,
-	goal: String
+	goal: String,
+	remaining: int
 ) -> void:
-	lord.current_state = "RECRUITING"
+	lord.current_state = LORD_STATE_RECRUITING
 	lord.current_goal = goal
 	lord.current_target_settlement_id = target.settlement_id
 
 	if party.world_position.distance_to(target.world_position) > AI_ARRIVAL_RADIUS:
-		_world_map_manager.set_party_target(party.party_id, target.world_position)
+		# 无法下达移动目标时退出征召，下个战略周期重新选择。
+		if not _world_map_manager.set_party_target(
+			party.party_id, target.world_position
+		):
+			_clear_lord_recruit_state(lord)
 		return
 
-	if goal == "FIEF_RECRUIT":
+	# 行军途中战争/所有权/候选人可能已变化；到达后不满足条件就放弃。
+	if not _is_recruit_target_valid(target, lord, party, remaining, goal):
+		_clear_lord_recruit_state(lord)
+		return
+
+	if goal == LORD_GOAL_FIEF_RECRUIT:
 		if _fief_recruitment_manager != null:
 			_fief_recruitment_manager.recruit_group(
 				target.settlement_id, lord.lord_id
 			)
 	elif _adventurer_recruitment_manager != null:
 		_adventurer_recruitment_manager.recruit_normal_candidates_for_party(
-			target.settlement_id, party.party_id, lord.lord_id
+			target.settlement_id, party.party_id, lord.lord_id, remaining, false
 		)
 	_clear_lord_recruit_state(lord)
+
+
+func _is_recruit_target_valid(
+	settlement: SettlementData,
+	lord: LordData,
+	party: PartyData,
+	remaining: int,
+	goal: String
+) -> bool:
+	if settlement == null \
+			or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+		return false
+	if goal == LORD_GOAL_FIEF_RECRUIT:
+		return remaining >= _economy_config.fief_group_size \
+			and _is_settlement_reachable(settlement) \
+			and _is_lord_authorized_owner(settlement, lord) \
+			and settlement.fief_recruitment_stock > 0
+	if goal != LORD_GOAL_ADVENTURER_RECRUIT:
+		return false
+	if remaining <= 0 or _adventurer_recruitment_manager == null:
+		return false
+	if not _is_settlement_reachable(settlement):
+		return false
+	if not _is_safe_adventurer_settlement(settlement, lord, party):
+		return false
+	if not _has_available_normal_candidate(settlement):
+		return false
+	return party.can_afford(
+		_adventurer_recruitment_manager.get_normal_recruit_cost()
+	)
 
 
 func _find_owned_recruit_settlement(
@@ -772,6 +977,8 @@ func _find_owned_recruit_settlement(
 		if settlement == null \
 				or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
 			continue
+		if not _is_settlement_reachable(settlement):
+			continue
 		if not _is_lord_authorized_owner(settlement, lord):
 			continue
 		if settlement.fief_recruitment_stock <= 0:
@@ -783,9 +990,10 @@ func _find_owned_recruit_settlement(
 	return nearest
 
 
-## 自有村庄中仍有普通冒险者候选人、且部队至少付得起一名招募费用的最近村庄。
-## 所有权复用封地系统的统一授权规则，不按场景进入状态或名字推断。
-func _find_owned_adventurer_settlement(
+## 普通冒险者招募地点：优先家族自有村庄，其次同王国/友好村庄，
+## 最后是家族领地附近的非敌对村庄；敌对/交战地区一律排除。
+## 同一优先级内选择距离部队最近的村庄，避免舍近求远。
+func _find_adventurer_recruit_settlement(
 	lord: LordData, party: PartyData
 ) -> SettlementData:
 	if _settlement_manager == null or _adventurer_recruitment_manager == null:
@@ -794,21 +1002,92 @@ func _find_owned_adventurer_settlement(
 		_adventurer_recruitment_manager.get_normal_recruit_cost()
 	):
 		return null
-	var nearest: SettlementData = null
-	var nearest_distance: float = INF
+	var lord_house: String = _lord_house_id(lord, party)
+	var family_positions: Array[Vector2] = _family_settlement_positions(lord_house)
+	var best: SettlementData = null
+	var best_tier: int = 3
+	var best_distance: float = INF
 	for settlement: SettlementData in _settlement_manager.get_all_settlements():
 		if settlement == null \
 				or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
 			continue
-		if not _is_lord_authorized_owner(settlement, lord):
-			continue
 		if not _has_available_normal_candidate(settlement):
 			continue
+		if not _is_settlement_reachable(settlement):
+			continue
+		var tier: int = _adventurer_target_tier(
+			settlement, lord_house, family_positions
+		)
+		if tier < 0:
+			continue
 		var distance := party.world_position.distance_to(settlement.world_position)
-		if distance < nearest_distance:
-			nearest_distance = distance
-			nearest = settlement
-	return nearest
+		if tier < best_tier or (tier == best_tier and distance < best_distance):
+			best = settlement
+			best_tier = tier
+			best_distance = distance
+	return best
+
+
+## 0=家族自有村庄；1=同王国/友好家族村庄；2=家族领地附近的非敌对村庄；
+## -1=敌对、交战或无实际控制者，禁止前往。
+func _adventurer_target_tier(
+	settlement: SettlementData,
+	lord_house: String,
+	family_positions: Array[Vector2]
+) -> int:
+	if settlement == null or settlement.owner_house_id.is_empty():
+		return -1
+	if settlement.owner_house_id == lord_house:
+		return 0
+	if _faction_manager == null:
+		# 无政治关系数据时保持旧行为：只允许自有村庄。
+		return -1
+	var relation: int = _faction_manager.get_house_relation(
+		lord_house, settlement.owner_house_id
+	)
+	if relation == FactionManager.Relation.HOSTILE:
+		return -1
+	if relation == FactionManager.Relation.FRIENDLY:
+		return 1
+	for position: Vector2 in family_positions:
+		if settlement.world_position.distance_to(position) \
+				<= NPC_RECRUIT_FAMILY_RADIUS:
+			return 2
+	return -1
+
+
+## 地点目标落在可通行区域才视为可前往；未绑定地形的测试世界保持原有行为。
+func _is_settlement_reachable(settlement: SettlementData) -> bool:
+	if settlement == null or _world_map_manager == null:
+		return settlement != null
+	return _world_map_manager.is_passable_position(settlement.world_position)
+
+
+func _is_safe_adventurer_settlement(
+	settlement: SettlementData, lord: LordData, party: PartyData
+) -> bool:
+	var lord_house: String = _lord_house_id(lord, party)
+	var family_positions: Array[Vector2] = _family_settlement_positions(lord_house)
+	return _adventurer_target_tier(settlement, lord_house, family_positions) >= 0
+
+
+## 领主家族：有 FactionManager 时复用统一部队家族查询，否则回退到贵族数据。
+func _lord_house_id(lord: LordData, party: PartyData) -> String:
+	if _faction_manager != null:
+		return _faction_manager.get_party_house_id(party.party_id)
+	var noble := lord as NobleData
+	return noble.house_id if noble != null else ""
+
+
+## 家族自有地点位置（村庄/城镇/城堡均可），用于判断“家族领地附近”。
+func _family_settlement_positions(lord_house: String) -> Array[Vector2]:
+	var positions: Array[Vector2] = []
+	if lord_house.is_empty() or _settlement_manager == null:
+		return positions
+	for settlement: SettlementData in _settlement_manager.get_all_settlements():
+		if settlement != null and settlement.owner_house_id == lord_house:
+			positions.append(settlement.world_position)
+	return positions
 
 
 func _is_lord_authorized_owner(settlement: SettlementData, lord: LordData) -> bool:
@@ -831,10 +1110,10 @@ func _has_available_normal_candidate(settlement: SettlementData) -> bool:
 func _clear_lord_recruit_state(lord: LordData) -> void:
 	if lord == null:
 		return
-	if lord.current_state == "RECRUITING" \
-			or lord.current_goal == "FIEF_RECRUIT" \
-			or lord.current_goal == "ADVENTURER_RECRUIT":
-		lord.current_state = "IDLE"
+	if lord.current_state == LORD_STATE_RECRUITING \
+			or lord.current_goal == LORD_GOAL_FIEF_RECRUIT \
+			or lord.current_goal == LORD_GOAL_ADVENTURER_RECRUIT:
+		lord.current_state = LORD_STATE_IDLE
 		lord.current_goal = ""
 		lord.current_target_settlement_id = ""
 
@@ -843,7 +1122,885 @@ func _is_lord_recruiting(party_id: String) -> bool:
 	if _lord_manager == null or party_id.is_empty():
 		return false
 	var lord: LordData = _lord_manager.get_lord_by_party_id(party_id)
-	return lord != null and lord.current_state == "RECRUITING"
+	return lord != null and lord.current_state == LORD_STATE_RECRUITING
+
+
+# ---------------------------------------------------------------------------
+# 领主战略：状态、目标保持与占用
+# ---------------------------------------------------------------------------
+
+
+func _load_personality_configs() -> void:
+	_personality_configs.clear()
+	if _strategy_config == null:
+		return
+	for path: String in _strategy_config.personality_config_paths:
+		if path.strip_edges().is_empty():
+			continue
+		var config := load(path) as LordPersonalityConfig
+		if config == null:
+			push_warning("无法加载领主性格配置: %s" % path)
+			continue
+		config.sanitize()
+		if not config.personality_id.is_empty():
+			_personality_configs[config.personality_id] = config
+
+
+func _personality_for(lord: LordData) -> LordPersonalityConfig:
+	if lord != null and not lord.personality_id.is_empty():
+		var configured := _personality_configs.get(lord.personality_id) \
+			as LordPersonalityConfig
+		if configured != null:
+			return configured
+	if _strategy_config != null and not _strategy_config.fallback_personality_id.is_empty():
+		var fallback := _personality_configs.get(
+			_strategy_config.fallback_personality_id
+		) as LordPersonalityConfig
+		if fallback != null:
+			return fallback
+	if _neutral_personality == null:
+		_neutral_personality = LordPersonalityConfig.new()
+		_neutral_personality.sanitize()
+	return _neutral_personality
+
+
+func _effective_attack_ratio(lord: LordData) -> float:
+	var personality := _personality_for(lord)
+	var ratio: float = _strategy_config.attack_advantage_ratio \
+		- personality.aggression * 0.25 \
+		+ personality.caution * 0.30 \
+		+ personality.prudence * 0.10
+	return clampf(ratio, 0.80, 3.0)
+
+
+func _effective_retreat_ratio(lord: LordData) -> float:
+	var personality := _personality_for(lord)
+	var ratio: float = _strategy_config.retreat_power_ratio \
+		- personality.aggression * 0.20 \
+		+ personality.caution * 0.30
+	return clampf(ratio, 1.0, 4.0)
+
+
+func _effective_defense_ratio(lord: LordData) -> float:
+	var personality := _personality_for(lord)
+	var ratio: float = _strategy_config.min_defense_ratio \
+		- personality.aggression * 0.20 \
+		+ personality.caution * 0.25
+	return clampf(ratio, 0.10, 2.0)
+
+
+## 忠诚领主更愿意为友军赶更远的路；实际半径限制在配置值附近。
+func _effective_support_radius(lord: LordData) -> float:
+	var personality := _personality_for(lord)
+	return maxf(
+		200.0,
+		_strategy_config.support_radius + (personality.loyalty - 0.5) * 400.0
+	)
+
+
+func _rebuild_strategic_claims() -> void:
+	_defense_claims.clear()
+	_attack_claims.clear()
+	_support_claims.clear()
+	if _lord_manager == null or _party_manager == null:
+		return
+	for lord: LordData in _lord_manager.get_all_lords():
+		if lord == null or not lord.is_alive or lord.is_player_lord:
+			continue
+		var party := _party_manager.get_party(lord.party_id)
+		# 参战/不可用部队不再占用目标，避免目标被永久锁定。
+		if party == null or not party.is_available_for_world():
+			continue
+		if lord.current_state == LORD_STATE_DEFENDING \
+				and not lord.current_target_settlement_id.is_empty():
+			_increment_claim(_defense_claims, lord.current_target_settlement_id)
+		elif lord.current_state == LORD_STATE_ATTACKING \
+				and not lord.current_target_settlement_id.is_empty():
+			_increment_claim(_attack_claims, lord.current_target_settlement_id)
+		elif lord.current_state == LORD_STATE_SUPPORTING \
+				and not party.battle_response_id.is_empty():
+			_increment_claim(_support_claims, party.battle_response_id)
+
+
+func _increment_claim(claims: Dictionary, key: String) -> void:
+	if key.is_empty():
+		return
+	claims[key] = int(claims.get(key, 0)) + 1
+
+
+## 当前领主自己已占用的目标不重复计数，其余领主数量用于目标分散。
+func _other_claim_count(
+	claims: Dictionary,
+	key: String,
+	lord: LordData,
+	state: String
+) -> int:
+	if key.is_empty():
+		return 0
+	var count: int = int(claims.get(key, 0))
+	if lord != null and lord.current_state == state \
+			and lord.current_target_settlement_id == key:
+		count -= 1
+	return maxi(0, count)
+
+
+func _clear_lord_mission(lord: LordData) -> void:
+	if lord == null:
+		return
+	lord.current_state = LORD_STATE_IDLE
+	lord.current_goal = ""
+	lord.current_target_settlement_id = ""
+
+
+func _is_lord_on_strategic_mission(party_id: String) -> bool:
+	if _lord_manager == null or party_id.is_empty():
+		return false
+	var lord: LordData = _lord_manager.get_lord_by_party_id(party_id)
+	if lord == null:
+		return false
+	return LORD_MISSION_STATES.has(lord.current_state)
+
+
+## 战略任务期间的部队级处理：只负责附近遭遇与战斗响应，不改写战略目标。
+func _tick_lord_mission_party(party: PartyData) -> void:
+	if _lord_manager == null or party == null:
+		return
+	var lord: LordData = _lord_manager.get_lord_by_party_id(party.party_id)
+	if lord == null:
+		return
+	if lord.current_state == LORD_STATE_RETREATING:
+		return
+	if lord.current_state == LORD_STATE_SUPPORTING \
+			or lord.current_state == LORD_STATE_RESPONDING:
+		if _try_respond_to_battle(party):
+			_clear_chase_intent(party)
+		return
+	if lord.current_state == LORD_STATE_DEFENDING \
+			or lord.current_state == LORD_STATE_ATTACKING:
+		if _is_in_post_battle_cooldown(party):
+			_clear_chase_intent(party)
+			_clear_battle_response(party)
+			return
+		_try_handle_lord_mission_engagement(lord, party)
+
+
+func _try_handle_lord_mission_engagement(
+	lord: LordData, party: PartyData
+) -> bool:
+	var anchor := party.world_position
+	var has_anchor: bool = false
+	if not lord.current_target_settlement_id.is_empty() \
+			and _settlement_manager != null:
+		var settlement := _settlement_manager.get_settlement(
+			lord.current_target_settlement_id
+		)
+		if settlement != null:
+			anchor = settlement.world_position
+			has_anchor = true
+	var chase := _resolve_chase_target(party)
+	if chase != null:
+		if has_anchor and chase.world_position.distance_to(anchor) \
+				> _strategy_config.defense_engage_radius * 1.5:
+			_clear_chase_intent(party)
+		else:
+			_chase_target(party, chase)
+			return true
+	var target := _find_visible_hostile_near(
+		party, anchor, _strategy_config.defense_engage_radius
+	)
+	if target != null:
+		_chase_target(party, target)
+		return true
+	# 没有可交战目标时继续回到战略地点，避免在野外停留。
+	if has_anchor and party.world_position.distance_to(anchor) > AI_ARRIVAL_RADIUS:
+		_world_map_manager.set_party_target(party.party_id, anchor)
+	return false
+
+
+func _find_visible_hostile_near(
+	party: PartyData, center: Vector2, radius: float
+) -> PartyData:
+	if _vision_manager == null:
+		return null
+	var best: PartyData = null
+	var best_distance: float = INF
+	for candidate: PartyData in _vision_manager.get_visible_hostile_parties(
+		party.party_id
+	):
+		if candidate == null or _is_protected_player(candidate):
+			continue
+		var distance: float = candidate.world_position.distance_to(center)
+		if distance > radius:
+			continue
+		if distance < best_distance:
+			best_distance = distance
+			best = candidate
+	return best
+
+
+# ---------------------------------------------------------------------------
+# 领主战略：撤退
+# ---------------------------------------------------------------------------
+
+
+func _should_lord_retreat(lord: LordData, party: PartyData) -> bool:
+	# 防御中的领主不因附近出现强敌就放弃封地；战斗由战术层与增援处理。
+	if lord.current_state == LORD_STATE_DEFENDING:
+		return false
+	var enemy_power: float = 0.0
+	var pursued: bool = false
+	if _vision_manager != null:
+		for enemy: PartyData in _vision_manager.get_visible_hostile_parties(
+			party.party_id
+		):
+			if enemy == null or _is_protected_player(enemy):
+				continue
+			enemy_power += _party_power(enemy)
+			if enemy.attack_intent \
+					and enemy.current_target_id == party.party_id:
+				pursued = true
+	if enemy_power <= 0.0:
+		return false
+	# 只有被追击或正在主动进攻时才因兵力劣势撤退；
+	# 普通巡逻不会因为远处出现较强部队而无条件逃跑。
+	if not pursued and lord.current_state != LORD_STATE_ATTACKING:
+		return false
+	return enemy_power >= _party_power(party) * _effective_retreat_ratio(lord)
+
+
+func _start_lord_retreat(lord: LordData, party: PartyData) -> void:
+	var house_id: String = _lord_house_id(lord, party)
+	var safe := _find_safe_settlement(house_id, party.world_position)
+	_clear_battle_response(party)
+	party.attack_intent = false
+	party.current_target_id = ""
+	if safe == null:
+		_clear_lord_mission(lord)
+		return
+	lord.current_state = LORD_STATE_RETREATING
+	lord.current_goal = LORD_GOAL_RETREAT
+	lord.current_target_settlement_id = safe.settlement_id
+	_world_map_manager.set_party_target(party.party_id, safe.world_position)
+
+
+## 返回 true 表示仍在撤退；返回 false 表示已脱离威胁，允许重新决策。
+func _advance_lord_retreat(lord: LordData, party: PartyData) -> bool:
+	var threat_power: float = _visible_hostile_power_near(
+		party, party.world_position, _strategy_config.retreat_safe_radius
+	)
+	if threat_power <= 0.0:
+		return false
+	var house_id: String = _lord_house_id(lord, party)
+	var safe: SettlementData = null
+	if not lord.current_target_settlement_id.is_empty():
+		safe = _settlement_manager.get_settlement(
+			lord.current_target_settlement_id
+		)
+		if safe != null and not _is_settlement_friendly(safe, house_id):
+			safe = null
+	if safe == null:
+		safe = _find_safe_settlement(house_id, party.world_position)
+	if safe == null:
+		return false
+	lord.current_state = LORD_STATE_RETREATING
+	lord.current_goal = LORD_GOAL_RETREAT
+	lord.current_target_settlement_id = safe.settlement_id
+	if party.world_position.distance_to(safe.world_position) > AI_ARRIVAL_RADIUS:
+		_world_map_manager.set_party_target(party.party_id, safe.world_position)
+	# 已到达安全地点但威胁仍在：原地驻留，不发布新移动指令。
+	return true
+
+
+func _find_safe_settlement(
+	house_id: String, from_position: Vector2
+) -> SettlementData:
+	if house_id.is_empty() or _settlement_manager == null:
+		return null
+	var best: SettlementData = null
+	var best_distance: float = INF
+	for settlement: SettlementData in _settlement_manager.get_all_settlements():
+		if settlement == null or settlement.is_destroyed():
+			continue
+		if not _is_settlement_friendly(settlement, house_id):
+			continue
+		if not _is_settlement_reachable(settlement):
+			continue
+		var distance: float = from_position.distance_to(settlement.world_position)
+		if distance < best_distance:
+			best_distance = distance
+			best = settlement
+	return best
+
+
+# ---------------------------------------------------------------------------
+# 领主战略：封地防御
+# ---------------------------------------------------------------------------
+
+
+func _advance_lord_defense(lord: LordData, party: PartyData) -> bool:
+	if _party_power(party) <= 0.0:
+		return false
+	var house_id: String = _lord_house_id(lord, party)
+	if house_id.is_empty():
+		return false
+	if lord.current_state == LORD_STATE_DEFENDING \
+			and not lord.current_target_settlement_id.is_empty():
+		var current := _settlement_manager.get_settlement(
+			lord.current_target_settlement_id
+		)
+		if current != null and _is_defense_target_valid(
+			lord, party, current, house_id
+		):
+			lord.current_goal = LORD_GOAL_DEFEND_SETTLEMENT
+			if party.world_position.distance_to(current.world_position) \
+					> AI_ARRIVAL_RADIUS:
+				_world_map_manager.set_party_target(
+					party.party_id, current.world_position
+				)
+			return true
+		_clear_lord_mission(lord)
+	var target := _select_defense_target(lord, party, house_id)
+	if target == null:
+		return false
+	lord.current_state = LORD_STATE_DEFENDING
+	lord.current_goal = LORD_GOAL_DEFEND_SETTLEMENT
+	lord.current_target_settlement_id = target.settlement_id
+	# 立即登记占用，使同一战略周期内后续领主能看到并避开该目标。
+	_increment_claim(_defense_claims, target.settlement_id)
+	if party.world_position.distance_to(target.world_position) \
+			> AI_ARRIVAL_RADIUS:
+		_world_map_manager.set_party_target(party.party_id, target.world_position)
+	return true
+
+
+func _is_defense_target_valid(
+	lord: LordData,
+	party: PartyData,
+	settlement: SettlementData,
+	house_id: String
+) -> bool:
+	if settlement == null or settlement.is_destroyed():
+		return false
+	if _defense_priority_tier(settlement, house_id) < 0:
+		return false
+	if not _is_settlement_reachable(settlement):
+		return false
+	var threat_power: float = _settlement_threat_power(
+		party, settlement
+	)
+	if threat_power <= 0.0:
+		return false
+	return _party_power(party) \
+		>= threat_power * _effective_defense_ratio(lord)
+
+
+func _select_defense_target(
+	lord: LordData, party: PartyData, house_id: String
+) -> SettlementData:
+	var best: SettlementData = null
+	var best_tier: int = 4
+	var best_distance: float = INF
+	for settlement: SettlementData in _settlement_manager.get_all_settlements():
+		if settlement == null or settlement.is_destroyed():
+			continue
+		var tier: int = _defense_priority_tier(settlement, house_id)
+		if tier < 0:
+			continue
+		if not _is_settlement_reachable(settlement):
+			continue
+		if _other_claim_count(
+			_defense_claims, settlement.settlement_id, lord, LORD_STATE_DEFENDING
+		) >= _strategy_config.max_defenders_per_settlement:
+			continue
+		var distance: float = party.world_position.distance_to(
+			settlement.world_position
+		)
+		if distance > _strategy_config.defense_max_distance:
+			continue
+		var threat_power: float = _settlement_threat_power(party, settlement)
+		if threat_power <= 0.0:
+			continue
+		if _party_power(party) \
+				< threat_power * _effective_defense_ratio(lord):
+			continue
+		if tier < best_tier or (tier == best_tier and distance < best_distance):
+			best_tier = tier
+			best_distance = distance
+			best = settlement
+	return best
+
+
+## 0/1：自己家族的城堡城镇/村庄；2/3：同王国或其他友好家族的城堡城镇/村庄。
+func _defense_priority_tier(
+	settlement: SettlementData, house_id: String
+) -> int:
+	if settlement == null or settlement.owner_house_id.is_empty():
+		return -1
+	if settlement.owner_house_id == house_id:
+		return 0 if _is_major_settlement(settlement) else 1
+	if _faction_manager == null:
+		return -1
+	if _faction_manager.get_house_relation(
+		house_id, settlement.owner_house_id
+	) != FactionManager.Relation.FRIENDLY:
+		return -1
+	return 2 if _is_major_settlement(settlement) else 3
+
+
+func _is_major_settlement(settlement: SettlementData) -> bool:
+	return settlement != null \
+		and (settlement.settlement_type == SettlementData.SettlementType.TOWN \
+		or settlement.settlement_type == SettlementData.SettlementType.CASTLE)
+
+
+## 封地威胁：附近可用敌对部队兵力；围城标记至少视为 1 点威胁。
+func _settlement_threat_power(
+	party: PartyData, settlement: SettlementData
+) -> float:
+	if settlement == null:
+		return 0.0
+	var power: float = 0.0
+	if _faction_manager != null:
+		for other: PartyData in _party_manager.get_all_parties():
+			if other == null or other.party_id == party.party_id:
+				continue
+			if not other.is_available_for_world() \
+					or other.member_unit_ids.is_empty():
+				continue
+			if _is_protected_player(other):
+				continue
+			if other.world_position.distance_to(settlement.world_position) \
+					> _strategy_config.defense_threat_radius:
+				continue
+			if _faction_manager.is_party_hostile(party.party_id, other.party_id):
+				power += _party_power(other)
+	if power < _strategy_config.defense_min_threat_power:
+		# 围城始终视为威胁；普通零星骚扰不打断征召/巡逻。
+		return 1.0 if settlement.is_under_siege else 0.0
+	return power
+
+
+func _is_settlement_friendly(
+	settlement: SettlementData, house_id: String
+) -> bool:
+	if settlement == null or house_id.is_empty() \
+			or settlement.owner_house_id.is_empty():
+		return false
+	if settlement.owner_house_id == house_id:
+		return true
+	if _faction_manager == null:
+		return false
+	return _faction_manager.get_house_relation(
+		house_id, settlement.owner_house_id
+	) == FactionManager.Relation.FRIENDLY
+
+
+# ---------------------------------------------------------------------------
+# 领主战略：友军支援
+# ---------------------------------------------------------------------------
+
+
+func _advance_lord_support(lord: LordData, party: PartyData) -> bool:
+	if _party_power(party) <= 0.0:
+		return false
+	var house_id: String = _lord_house_id(lord, party)
+	if house_id.is_empty() or _battle_manager == null \
+			or _vision_manager == null:
+		return false
+	if lord.current_state == LORD_STATE_SUPPORTING:
+		var held := _battle_manager.get_battle(party.battle_response_id)
+		if held != null and held.offscreen \
+				and _battle_manager.get_join_side(
+					party.party_id, held.battle_id
+				) >= 0 \
+				and _battle_ally_tier(held, house_id) >= 0:
+			party.battle_response_until = TimeManager.world_elapsed_seconds \
+				+ BATTLE_RESPONSE_HOLD_SECONDS
+			lord.current_goal = LORD_GOAL_SUPPORT_ALLY
+			_world_map_manager.set_party_target(
+				party.party_id, held.world_position
+			)
+			return true
+		_clear_lord_mission(lord)
+		_clear_battle_response(party)
+	var target := _select_support_battle(lord, party, house_id)
+	if target == null:
+		return false
+	lord.current_state = LORD_STATE_SUPPORTING
+	lord.current_goal = LORD_GOAL_SUPPORT_ALLY
+	lord.current_target_settlement_id = ""
+	_increment_claim(_support_claims, target.battle_id)
+	party.battle_response_id = target.battle_id
+	party.battle_response_until = TimeManager.world_elapsed_seconds \
+		+ BATTLE_RESPONSE_HOLD_SECONDS
+	_world_map_manager.set_party_target(party.party_id, target.world_position)
+	return true
+
+
+func _select_support_battle(
+	lord: LordData, party: PartyData, house_id: String
+) -> BattleSession:
+	var visible_ids: Dictionary = _visible_party_ids_including_battles(party)
+	var best: BattleSession = null
+	var best_tier: int = 2
+	var best_distance: float = INF
+	for battle: BattleSession in _battle_manager.get_active_battles():
+		if battle == null or not battle.offscreen:
+			continue
+		if _battle_manager.get_join_side(party.party_id, battle.battle_id) < 0:
+			continue
+		if _other_claim_count(
+			_support_claims, battle.battle_id, lord, LORD_STATE_SUPPORTING
+		) >= _strategy_config.max_supporters_per_battle:
+			continue
+		var distance: float = party.world_position.distance_to(
+			battle.world_position
+		)
+		if distance > _effective_support_radius(lord):
+			continue
+		if not _battle_has_visible_participant(battle, visible_ids):
+			continue
+		var tier: int = _battle_ally_tier(battle, house_id)
+		if tier < 0:
+			continue
+		if tier < best_tier or (tier == best_tier and distance < best_distance):
+			best_tier = tier
+			best_distance = distance
+			best = battle
+	return best
+
+
+## 0=同家族参战；1=同王国/友好家族参战；-1=没有可支援的友军。
+func _battle_ally_tier(battle: BattleSession, house_id: String) -> int:
+	if battle == null or _party_manager == null or _faction_manager == null \
+			or house_id.is_empty():
+		return -1
+	var friendly_house: bool = false
+	for party_id: String in battle.get_all_party_ids():
+		var other := _party_manager.get_party(party_id)
+		if other == null:
+			continue
+		var other_house: String = _faction_manager.get_party_house_id(party_id)
+		if other_house.is_empty():
+			continue
+		if other_house == house_id:
+			return 0
+		if _faction_manager.get_house_relation(
+			house_id, other_house
+		) == FactionManager.Relation.FRIENDLY:
+			friendly_house = true
+	return 1 if friendly_house else -1
+
+
+# ---------------------------------------------------------------------------
+# 领主战略：战争进攻
+# ---------------------------------------------------------------------------
+
+
+func _advance_lord_attack(lord: LordData, party: PartyData) -> bool:
+	var house_id: String = _lord_house_id(lord, party)
+	if house_id.is_empty():
+		return false
+	var previous_state: String = lord.current_state
+	var previous_target: String = lord.current_target_settlement_id
+	var current: SettlementData = null
+	if lord.current_state == LORD_STATE_ATTACKING \
+			and not lord.current_target_settlement_id.is_empty():
+		current = _settlement_manager.get_settlement(
+			lord.current_target_settlement_id
+		)
+		if current == null or not _is_attack_target_still_valid(
+			party, current, house_id
+		):
+			_clear_lord_mission(lord)
+			current = null
+	# 当前目标仍有效时严格执行目标保持，不因其他目标评分变化而改道。
+	var chosen: SettlementData = current
+	if chosen == null:
+		chosen = _select_attack_target(lord, party, house_id)
+	if chosen == null:
+		return false
+	lord.current_state = LORD_STATE_ATTACKING
+	lord.current_goal = LORD_GOAL_ATTACK_SETTLEMENT
+	lord.current_target_settlement_id = chosen.settlement_id
+	if previous_state != LORD_STATE_ATTACKING \
+			or previous_target != chosen.settlement_id:
+		_increment_claim(_attack_claims, chosen.settlement_id)
+	if party.world_position.distance_to(chosen.world_position) > AI_ARRIVAL_RADIUS:
+		_world_map_manager.set_party_target(party.party_id, chosen.world_position)
+	return true
+
+
+func _is_attack_target_still_valid(
+	party: PartyData,
+	settlement: SettlementData,
+	house_id: String
+) -> bool:
+	if settlement == null or settlement.is_destroyed():
+		return false
+	if _faction_manager == null or settlement.owner_house_id.is_empty():
+		return false
+	if _faction_manager.get_house_relation(
+		house_id, settlement.owner_house_id
+	) != FactionManager.Relation.HOSTILE:
+		return false
+	if not _is_settlement_reachable(settlement):
+		return false
+	if _party_power(party) < float(
+		_strategy_config.attack_min_combat_strength
+	):
+		return false
+	if not _has_family_defense_reserve(party, house_id):
+		return false
+	return true
+
+
+func _select_attack_target(
+	lord: LordData, party: PartyData, house_id: String
+) -> SettlementData:
+	if _party_power(party) < float(
+		_strategy_config.attack_min_combat_strength
+	):
+		return null
+	if not _has_family_defense_reserve(party, house_id):
+		return null
+	# 稳健领主在低补给时先补给，不主动发起远征。
+	var personality := _personality_for(lord)
+	if _supply_manager != null and _supply_manager.has_low_supply(party) \
+			and personality.prudence >= 0.7:
+		return null
+	var best: SettlementData = null
+	var best_score: float = -INF
+	for settlement: SettlementData in _settlement_manager.get_all_settlements():
+		if settlement == null or settlement.is_destroyed():
+			continue
+		if settlement.owner_house_id.is_empty():
+			continue
+		if _faction_manager == null or _faction_manager.get_house_relation(
+			house_id, settlement.owner_house_id
+		) != FactionManager.Relation.HOSTILE:
+			continue
+		if not _is_settlement_reachable(settlement):
+			continue
+		if party.world_position.distance_to(settlement.world_position) \
+				> _strategy_config.attack_max_distance:
+			continue
+		if _other_claim_count(
+			_attack_claims, settlement.settlement_id, lord, LORD_STATE_ATTACKING
+		) >= _strategy_config.max_attackers_per_target:
+			continue
+		var score: float = _score_attack_target(
+			lord, party, settlement, house_id
+		)
+		if score <= -INF / 2.0:
+			continue
+		if score > best_score:
+			best_score = score
+			best = settlement
+	return best
+
+
+func _score_attack_target(
+	lord: LordData,
+	party: PartyData,
+	settlement: SettlementData,
+	house_id: String
+) -> float:
+	if settlement == null or settlement.is_destroyed():
+		return -INF
+	if settlement.owner_house_id.is_empty() or _faction_manager == null:
+		return -INF
+	if _faction_manager.get_house_relation(
+		house_id, settlement.owner_house_id
+	) != FactionManager.Relation.HOSTILE:
+		return -INF
+	var other_claims: int = _other_claim_count(
+		_attack_claims, settlement.settlement_id, lord, LORD_STATE_ATTACKING
+	)
+	if other_claims >= _strategy_config.max_attackers_per_target:
+		return -INF
+	var own_power: float = _party_power(party) + _nearby_friendly_power(
+		party,
+		party.world_position,
+		_strategy_config.attack_support_radius
+	)
+	var defense_power: float = _settlement_defense_power(party, settlement)
+	if own_power < defense_power * _effective_attack_ratio(lord):
+		return -INF
+	var base_score: float = _attack_base_score(lord, settlement)
+	# 与家族领地相邻的敌方目标更容易成为目标。
+	if _is_near_family_settlement(settlement, house_id):
+		base_score += 120.0
+	var distance: float = party.world_position.distance_to(
+		settlement.world_position
+	)
+	var score: float = base_score \
+		- distance * _strategy_config.attack_distance_weight \
+		- defense_power * _strategy_config.attack_enemy_power_weight \
+		- float(other_claims) * _strategy_config.attack_claim_penalty
+	return score
+
+
+func _attack_base_score(lord: LordData, settlement: SettlementData) -> float:
+	var score: float = _strategy_config.attack_score_village
+	if settlement.settlement_type == SettlementData.SettlementType.TOWN:
+		score = _strategy_config.attack_score_town
+	elif settlement.settlement_type == SettlementData.SettlementType.CASTLE:
+		score = _strategy_config.attack_score_castle
+	# 野心提高城堡/城镇等高价值目标权重，但不改变基础规则。
+	if _is_major_settlement(settlement):
+		var personality := _personality_for(lord)
+		score += (personality.ambition - 0.5) * 160.0
+	return score
+
+
+func _settlement_defense_power(
+	party: PartyData, settlement: SettlementData
+) -> float:
+	var power: float = float(settlement.garrison_unit_ids.size())
+	if _faction_manager == null:
+		return power
+	for other: PartyData in _party_manager.get_all_parties():
+		if other == null or other.party_id == party.party_id:
+			continue
+		if not other.is_available_for_world() or other.member_unit_ids.is_empty():
+			continue
+		if _is_protected_player(other):
+			continue
+		if other.world_position.distance_to(settlement.world_position) \
+				> _strategy_config.attack_enemy_radius:
+			continue
+		if _faction_manager.is_party_hostile(party.party_id, other.party_id):
+			power += _party_power(other)
+	return power
+
+
+func _nearby_friendly_power(
+	party: PartyData, center: Vector2, radius: float
+) -> float:
+	if _faction_manager == null:
+		return 0.0
+	var power: float = 0.0
+	for other: PartyData in _party_manager.get_all_parties():
+		if other == null or other.party_id == party.party_id:
+			continue
+		if not other.is_available_for_world() or other.member_unit_ids.is_empty():
+			continue
+		if other.world_position.distance_to(center) > radius:
+			continue
+		if _faction_manager.is_party_friendly(
+			party.party_id, other.party_id
+		):
+			power += _party_power(other)
+	return power
+
+
+func _is_near_family_settlement(
+	settlement: SettlementData, house_id: String
+) -> bool:
+	for family_settlement: SettlementData in _settlement_manager.get_all_settlements():
+		if family_settlement == null \
+				or family_settlement.owner_house_id != house_id:
+			continue
+		if family_settlement.world_position.distance_to(
+			settlement.world_position
+		) <= _strategy_config.family_adjacency_radius:
+			return true
+	return false
+
+
+## 家族领地周围至少保留指定数量的、仍有兵力的友军；否则不主动远征。
+func _has_family_defense_reserve(
+	party: PartyData, house_id: String
+) -> bool:
+	if _strategy_config.min_family_defenders <= 0:
+		return true
+	var family_positions: Array[Vector2] = _family_settlement_positions(house_id)
+	if family_positions.is_empty():
+		return true
+	var defenders: int = 0
+	for other: PartyData in _party_manager.get_all_parties():
+		if other == null or other.party_id == party.party_id:
+			continue
+		if not other.is_available_for_world() or other.member_unit_ids.is_empty():
+			continue
+		if _faction_manager == null \
+				or not _faction_manager.is_party_friendly(
+					party.party_id, other.party_id
+				):
+			continue
+		# 已经离开家族领地执行进攻/支援的友军不算留守力量。
+		var other_lord: LordData = _lord_manager.get_lord_by_party_id(
+			other.party_id
+		) if _lord_manager != null else null
+		if other_lord != null and (
+			other_lord.current_state == LORD_STATE_ATTACKING \
+			or other_lord.current_state == LORD_STATE_SUPPORTING
+		):
+			continue
+		for position: Vector2 in family_positions:
+			if other.world_position.distance_to(position) \
+					<= _strategy_config.family_reserve_radius:
+				defenders += 1
+				break
+		if defenders >= _strategy_config.min_family_defenders:
+			return true
+	return false
+
+
+# ---------------------------------------------------------------------------
+# 领主战略：补给与和平
+# ---------------------------------------------------------------------------
+
+
+func _mark_lord_resupply_state(lord: LordData, party: PartyData) -> bool:
+	if _supply_manager == null:
+		if lord.current_state == LORD_STATE_RESUPPLYING:
+			_clear_lord_mission(lord)
+		return false
+	if _supply_manager.has_low_supply(party):
+		lord.current_state = LORD_STATE_RESUPPLYING
+		lord.current_goal = LORD_GOAL_RESUPPLY
+		lord.current_target_settlement_id = \
+			party.supply_purchase_settlement_id
+		return true
+	if lord.current_state == LORD_STATE_RESUPPLYING:
+		_clear_lord_mission(lord)
+	return false
+
+
+func _set_lord_peace_state(lord: LordData, party: PartyData) -> void:
+	if not party.battle_response_id.is_empty():
+		lord.current_state = LORD_STATE_RESPONDING
+		lord.current_goal = LORD_GOAL_RESPOND_TO_THREAT
+		lord.current_target_settlement_id = ""
+		return
+	lord.current_state = LORD_STATE_PATROLLING
+	lord.current_goal = LORD_GOAL_PATROL
+	lord.current_target_settlement_id = ""
+
+
+func _party_power(party: PartyData) -> float:
+	if party == null:
+		return 0.0
+	return float(party.member_unit_ids.size())
+
+
+func _visible_hostile_power_near(
+	party: PartyData, center: Vector2, radius: float
+) -> float:
+	if party == null or _vision_manager == null:
+		return 0.0
+	var power: float = 0.0
+	for enemy: PartyData in _vision_manager.get_visible_hostile_parties(
+		party.party_id
+	):
+		if enemy == null or _is_protected_player(enemy):
+			continue
+		if enemy.world_position.distance_to(center) > radius:
+			continue
+		power += _party_power(enemy)
+	return power
 
 
 func _wrapped_index(index: int, size: int) -> int:

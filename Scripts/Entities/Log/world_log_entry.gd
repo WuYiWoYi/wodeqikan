@@ -30,18 +30,81 @@ enum EventType {
 	DIPLOMACY_TRIBUTE_SHORTAGE,
 	DIPLOMACY_LORD_CAPTURED,
 	DIPLOMACY_SETTLEMENT_LOST,
+	## 玩家部队补给不足；只在状态切换到不足时记录。
+	PLAYER_SUPPLY_LOW,
+	## 玩家本人被俘/逃脱（或被释放）。
+	PLAYER_CAPTURED,
+	PLAYER_ESCAPED,
+	## 玩家所属王国启用的政策发生变化。
+	KINGDOM_POLICY_CHANGED,
+	## 玩家所属王国攻占敌方封地。
+	KINGDOM_SETTLEMENT_CAPTURED,
 }
 
+## 日志分类决定“是否与玩家相关”，由产生事实的系统按玩家身份判定；
+## UI 只读取分类，不按文本关键词推断。
+enum Category {
+	PUBLIC,
+	PLAYER,
+	FAMILY,
+	KINGDOM,
+}
+
+## 事件性质决定字体颜色：普通（白）、有利（绿）、不利（红）。
+enum Tone {
+	NEUTRAL,
+	POSITIVE,
+	NEGATIVE,
+}
+
+const MAX_EVENT_TYPE: int = EventType.KINGDOM_SETTLEMENT_CAPTURED
+
 var event_type: EventType = EventType.OTHER
+var category: Category = Category.PUBLIC
+var tone: Tone = Tone.NEUTRAL
 var world_time_seconds: float = 0.0
 var time_text: String = ""
 var text: String = ""
 var metadata: Dictionary = {}
 
 
+## 旧存档缺少 category/tone 时按事件类型恢复默认分类与颜色。
+static func default_category_for(type_value: EventType) -> Category:
+	match type_value:
+		EventType.BATTLE_STARTED, EventType.BATTLE_FINISHED, \
+		EventType.PARTY_ELIMINATED, EventType.PLAYER_ENCOUNTER, \
+		EventType.SETTLEMENT_ENTERED, EventType.SETTLEMENT_EXITED, \
+		EventType.FIEF_RECRUITED, EventType.ADVENTURER_RECRUITED, \
+		EventType.PLAYER_TRADE, EventType.PLAYER_SUPPLY_LOW, \
+		EventType.PLAYER_CAPTURED, EventType.PLAYER_ESCAPED:
+			return Category.PLAYER
+		EventType.NOBLE_DIED, EventType.HOUSE_LEADER_CHANGED, \
+		EventType.DIPLOMACY_LORD_CAPTURED:
+			return Category.FAMILY
+		EventType.KINGDOM_PENDING, EventType.DIPLOMACY_SETTLEMENT_LOST, \
+		EventType.KINGDOM_POLICY_CHANGED, EventType.KINGDOM_SETTLEMENT_CAPTURED:
+			return Category.KINGDOM
+		_:
+			return Category.PUBLIC
+
+
+static func default_tone_for(type_value: EventType) -> Tone:
+	match type_value:
+		EventType.NOBLE_DIED, EventType.DIPLOMACY_LORD_CAPTURED, \
+		EventType.DIPLOMACY_SETTLEMENT_LOST, EventType.PLAYER_SUPPLY_LOW, \
+		EventType.PLAYER_CAPTURED:
+			return Tone.NEGATIVE
+		EventType.PLAYER_ESCAPED, EventType.KINGDOM_SETTLEMENT_CAPTURED:
+			return Tone.POSITIVE
+		_:
+			return Tone.NEUTRAL
+
+
 func to_dict() -> Dictionary:
 	return {
 		"event_type": int(event_type),
+		"category": int(category),
+		"tone": int(tone),
 		"world_time_seconds": world_time_seconds,
 		"time_text": time_text,
 		"text": text,
@@ -52,10 +115,21 @@ func to_dict() -> Dictionary:
 static func from_dict(data: Dictionary) -> WorldLogEntry:
 	var entry := WorldLogEntry.new()
 	var type_value: int = int(data.get("event_type", EventType.OTHER))
-	if type_value < int(EventType.OTHER) \
-			or type_value > int(EventType.DIPLOMACY_SETTLEMENT_LOST):
+	if type_value < int(EventType.OTHER) or type_value > MAX_EVENT_TYPE:
 		type_value = int(EventType.OTHER)
 	entry.event_type = type_value as EventType
+	var category_value: int = int(data.get(
+		"category", int(default_category_for(entry.event_type))
+	))
+	if category_value < int(Category.PUBLIC) or category_value > int(Category.KINGDOM):
+		category_value = int(default_category_for(entry.event_type))
+	entry.category = category_value as Category
+	var tone_value: int = int(data.get(
+		"tone", int(default_tone_for(entry.event_type))
+	))
+	if tone_value < int(Tone.NEUTRAL) or tone_value > int(Tone.NEGATIVE):
+		tone_value = int(default_tone_for(entry.event_type))
+	entry.tone = tone_value as Tone
 	entry.world_time_seconds = float(data.get("world_time_seconds", 0.0))
 	entry.time_text = str(data.get("time_text", ""))
 	entry.text = str(data.get("text", ""))

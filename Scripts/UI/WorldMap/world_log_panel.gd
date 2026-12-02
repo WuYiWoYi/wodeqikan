@@ -14,6 +14,10 @@ const COLLAPSED_ENTRY_LIMIT: int = 10
 const COLLAPSED_MIN_HEIGHT: float = 42.0
 const COLLAPSED_MARGIN_HEIGHT: float = 16.0
 const COLLAPSED_FONT_SIZE: int = 13
+## 事件性质只读取条目自带的 tone，不在 UI 中按文本关键词推断。
+const TONE_NEUTRAL_COLOR: Color = Color("#f3ead6")
+const TONE_POSITIVE_COLOR: Color = Color("#6fd08a")
+const TONE_NEGATIVE_COLOR: Color = Color("#e05a5a")
 
 var _log_manager: WorldLogManager = null
 var _scroll: ScrollContainer = null
@@ -83,6 +87,7 @@ func rebuild() -> void:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.custom_minimum_size = Vector2(PANEL_WIDTH - 56.0, 0.0)
+		label.add_theme_color_override("font_color", _tone_color(entry.tone))
 		_content.add_child(label)
 
 	_refresh_collapsed_text()
@@ -282,9 +287,13 @@ func _refresh_collapsed_text() -> void:
 			continue
 		if entries.is_empty():
 			label.text = "暂无世界事件"
+			label.add_theme_color_override("font_color", TONE_NEUTRAL_COLOR)
 			continue
 		var entry_index: int = entries.size() - (COLLAPSED_ENTRY_LIMIT - slot)
 		label.text = entries[entry_index].text
+		label.add_theme_color_override(
+			"font_color", _tone_color(entries[entry_index].tone)
+		)
 	_update_collapsed_height()
 	_apply_visibility_state()
 
@@ -340,3 +349,14 @@ func _make_label(text: String, font_size: int) -> Label:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_font_size_override("font_size", font_size)
 	return label
+
+
+## 事件性质 → 字体颜色：不利红色、有利绿色、中性米白。
+func _tone_color(tone: int) -> Color:
+	match tone:
+		WorldLogEntry.Tone.POSITIVE:
+			return TONE_POSITIVE_COLOR
+		WorldLogEntry.Tone.NEGATIVE:
+			return TONE_NEGATIVE_COLOR
+		_:
+			return TONE_NEUTRAL_COLOR

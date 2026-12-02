@@ -380,13 +380,17 @@ func recruit_candidate(
 	return true
 
 
-## NPC 领主在自己拥有的村庄一次性招募全部可用的普通冒险者。
-## 贵族冒险者不在此接口内；士兵与金币都走与玩家完全相同的真实数据路径。
+## NPC 部队招募村庄普通冒险者。默认仍要求调用者是该村拥有者；
+## AI 在自己王国/家族附近的安全村庄招募时传 require_owner = false，
+## 但仍只处理普通候选人，不会获得采邑兵、贵族冒险者或特殊兵种。
+## max_count <= 0 表示不额外限制；否则最多招募该数量，避免超过部队容量。
 ## 返回 { success, total, counts: { config_id: 数量 } }。
 func recruit_normal_candidates_for_party(
 	settlement_id: String,
 	party_id: String,
-	recruiter_lord_id: String
+	recruiter_lord_id: String,
+	max_count: int = -1,
+	require_owner: bool = true
 ) -> Dictionary:
 	var result := {"success": false, "total": 0, "counts": {}}
 	var settlement := _get_settlement(settlement_id)
@@ -403,8 +407,12 @@ func recruit_normal_candidates_for_party(
 	if not party.is_available_for_world():
 		last_error = "部队当前无法接受新成员。"
 		return result
-	if not is_noble_recruit_authorized(settlement, recruiter_lord_id):
+	if require_owner and not is_noble_recruit_authorized(
+		settlement, recruiter_lord_id
+	):
 		last_error = "只有村庄拥有者可以招募冒险者。"
+		return result
+	if max_count == 0:
 		return result
 
 	var counts: Dictionary = {}
@@ -412,6 +420,8 @@ func recruit_normal_candidates_for_party(
 	for candidate: AdventurerCandidateData in candidates:
 		if candidate == null or candidate.is_noble:
 			continue
+		if max_count > 0 and int(result["total"]) >= max_count:
+			break
 		if not party.can_afford(get_candidate_recruit_cost(candidate)):
 			break
 		var unit := _recruit_candidate_into_party(

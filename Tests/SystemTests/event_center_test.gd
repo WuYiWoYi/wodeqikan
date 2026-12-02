@@ -67,7 +67,7 @@ func _test_data_layer() -> void:
 			adventurer_count += 1
 
 	_check(fief_count >= 1, "玩家封地产生可征召事件")
-	_check(adventurer_count >= 1, "村庄候选人产生冒险者事件")
+	_check(adventurer_count == 0, "村庄待招募信息不再进入事件中心")
 	_check(
 		_context.event_center.get_events_of_type("QUEST").is_empty(),
 		"无任务系统时任务事件为空"

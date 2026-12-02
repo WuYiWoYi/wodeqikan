@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="LordPersonalityConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Config/lord_personality_config.gd" id="1_personality"]
+
+[resource]
+script = ExtResource("1_personality")
+personality_id = "AMBITIOUS"
+display_name = "野心"
+aggression = 0.7
+caution = 0.3
+loyalty = 0.5
+ambition = 0.9
+prudence = 0.45

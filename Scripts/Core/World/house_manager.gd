@@ -238,7 +238,8 @@ func _elect_leader(house: HouseData) -> NobleData:
 	_log(
 		WorldLogEntry.EventType.HOUSE_LEADER_CHANGED,
 		"%s 推举 %s 为新的家族领袖。" % [house.house_name, elected.display_name],
-		{"house_id": house.house_id, "noble_id": elected.lord_id}
+		{"house_id": house.house_id, "noble_id": elected.lord_id},
+		int(WorldLogEntry.Category.FAMILY)
 	)
 	return elected
 
@@ -258,7 +259,9 @@ func _mark_house_leaderless(house: HouseData) -> void:
 	_log(
 		WorldLogEntry.EventType.KINGDOM_PENDING,
 		"%s 没有可用的存活贵族，已标记为待处理家族。" % house.house_name,
-		{"house_id": house.house_id}
+		{"house_id": house.house_id},
+		int(WorldLogEntry.Category.FAMILY),
+		int(WorldLogEntry.Tone.NEGATIVE)
 	)
 
 
@@ -330,6 +333,12 @@ func load_from_dict(payload: Dictionary) -> void:
 		_houses[house.house_id] = house
 
 
-func _log(event_type: WorldLogEntry.EventType, text: String, metadata: Dictionary) -> void:
+func _log(
+	event_type: WorldLogEntry.EventType,
+	text: String,
+	metadata: Dictionary,
+	category: int = -1,
+	tone: int = -1
+) -> void:
 	if _world_log_manager != null:
-		_world_log_manager.add_event(event_type, text, metadata)
+		_world_log_manager.add_event(event_type, text, metadata, category, tone)

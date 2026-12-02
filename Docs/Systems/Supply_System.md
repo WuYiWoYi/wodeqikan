@@ -62,6 +62,9 @@
 | 接口 | 说明 |
 |---|---|
 | `get_status(party)` | 面包/草料数量、每日需求、剩余天数、低补给标记、上次缺口 |
+| `get_food_items(party)` | 当前参与每日消耗且持有的食物明细（目前只有面包） |
+| `get_food_item_ids()` | 食物消耗分类的唯一来源；UI 不得另建食物列表 |
+| `get_fodder_breakdown(party)` | 骑乘马/背包马数量与各自每日草料消耗、总消耗 |
 | `has_low_supply(party)` | 剩余天数 ≤ 3 天（或需求为 0 时不算低） |
 | `get_purchase_needs(party)` | 补到 7 天储备所需数量 |
 | `settle_party(party)` | 单支部队结算一次（测试/特殊流程） |

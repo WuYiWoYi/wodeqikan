@@ -108,7 +108,9 @@ func on_lord_sold(unit: UnitData, settlement_id: String) -> String:
 	_log(
 		"%s 被出售给 %s，家族将在稍后决定是否赎人。"
 		% [noble.display_name, _settlement_name(settlement_id)],
-		{"ransom_id": str(record.get("ransom_id", "")), "noble_id": noble.lord_id}
+		{"ransom_id": str(record.get("ransom_id", "")), "noble_id": noble.lord_id},
+		int(WorldLogEntry.Category.FAMILY),
+		int(WorldLogEntry.Tone.NEGATIVE)
 	)
 	return str(record.get("ransom_id", ""))
 
@@ -228,7 +230,9 @@ func accept_ransom(ransom_id: String) -> Dictionary:
 		push_error("[LordRansomManager] 赎回后重建领主部队失败: %s" % noble.lord_id)
 	_log(
 		"%s 的家族支付 %d 金币赎回了他。" % [noble.display_name, gold],
-		{"ransom_id": ransom_id, "noble_id": noble.lord_id, "gold": gold}
+		{"ransom_id": ransom_id, "noble_id": noble.lord_id, "gold": gold},
+		int(WorldLogEntry.Category.FAMILY),
+		int(WorldLogEntry.Tone.POSITIVE)
 	)
 
 	result["success"] = true
@@ -258,7 +262,9 @@ func reject_captive_ransom(ransom_id: String) -> bool:
 	_log(
 		"你拒绝了 %s 的家族赎买请求，他继续留在你的俘虏队伍中。"
 		% str(record.get("lord_name", "")),
-		{"ransom_id": ransom_id, "noble_id": str(record.get("noble_id", ""))}
+		{"ransom_id": ransom_id, "noble_id": str(record.get("noble_id", ""))},
+		int(WorldLogEntry.Category.PLAYER),
+		int(WorldLogEntry.Tone.NEUTRAL)
 	)
 	return true
 
@@ -648,7 +654,8 @@ func _generate_captive_request(record: Dictionary) -> void:
 	_log(
 		"%s 的家族请求赎买被关押的领主，赎金 %d 金币。"
 		% [str(record.get("lord_name", "")), int(record["ransom_gold"])],
-		{"ransom_id": str(record.get("ransom_id", "")), "noble_id": noble.lord_id}
+		{"ransom_id": str(record.get("ransom_id", "")), "noble_id": noble.lord_id},
+		int(WorldLogEntry.Category.FAMILY)
 	)
 
 
@@ -692,7 +699,9 @@ func _accept_captive_ransom(record: Dictionary) -> Dictionary:
 	_log(
 		"%s 的家族支付 %d 金币赎买了他，他离开了你的俘虏队伍。"
 		% [noble.display_name, gold],
-		{"ransom_id": ransom_id, "noble_id": noble.lord_id, "gold": gold}
+		{"ransom_id": ransom_id, "noble_id": noble.lord_id, "gold": gold},
+		int(WorldLogEntry.Category.FAMILY),
+		int(WorldLogEntry.Tone.POSITIVE)
 	)
 	# 关押期已结束：移除记录，后续再次被俘会开启新的独立周期。
 	_records.erase(ransom_id)
@@ -712,7 +721,8 @@ func _finalize_captive(record: Dictionary, reason: String) -> void:
 	if was_requested:
 		_log(
 			"关押期赎买请求已失效：%s。" % str(record.get("lord_name", "")),
-			{"ransom_id": ransom_id, "noble_id": str(record.get("noble_id", "")), "reason": reason}
+			{"ransom_id": ransom_id, "noble_id": str(record.get("noble_id", "")), "reason": reason},
+			int(WorldLogEntry.Category.FAMILY)
 		)
 
 
@@ -731,7 +741,8 @@ func _invalidate(record: Dictionary, reason: String, recover: bool) -> void:
 			_restore_lord_to_world(unit, noble, record, true)
 	_log(
 		"家族赎回请求失效（%s）：%s。" % [reason, str(record.get("lord_name", ""))],
-		{"ransom_id": str(record.get("ransom_id", "")), "noble_id": str(record.get("noble_id", ""))}
+		{"ransom_id": str(record.get("ransom_id", "")), "noble_id": str(record.get("noble_id", ""))},
+		int(WorldLogEntry.Category.FAMILY)
 	)
 
 
@@ -749,7 +760,8 @@ func _generate_request(record: Dictionary) -> void:
 	_log(
 		"%s 的家族发来赎回请求，赎金 %d 金币。"
 		% [str(record.get("lord_name", "")), int(record["ransom_gold"])],
-		{"ransom_id": str(record.get("ransom_id", "")), "noble_id": str(record.get("noble_id", ""))}
+		{"ransom_id": str(record.get("ransom_id", "")), "noble_id": str(record.get("noble_id", ""))},
+		int(WorldLogEntry.Category.FAMILY)
 	)
 
 
@@ -1041,6 +1053,13 @@ func _load_config() -> LordRansomConfig:
 	return LordRansomConfig.create_default()
 
 
-func _log(text: String, metadata: Dictionary) -> void:
+func _log(
+	text: String,
+	metadata: Dictionary,
+	category: int = -1,
+	tone: int = -1
+) -> void:
 	if _world_log_manager != null:
-		_world_log_manager.add_event(WorldLogEntry.EventType.OTHER, text, metadata)
+		_world_log_manager.add_event(
+			WorldLogEntry.EventType.OTHER, text, metadata, category, tone
+		)
