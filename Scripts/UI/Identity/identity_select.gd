@@ -33,6 +33,7 @@ const VISUAL_MAX_WIDTH: float = 198.0
 const VISUAL_MAX_HEIGHT: float = 252.0
 const VISUAL_MIN_HEIGHT: float = 156.0
 const VISUAL_GAP: float = 12.0
+const PLAYER_NAME_MAX_LENGTH: int = 16
 
 
 class DetailView:
@@ -64,6 +65,8 @@ var _culture_page: HBoxContainer = null
 var _identity_page: HBoxContainer = null
 var _preview_page: PanelContainer = null
 var _preview_route_label: Label = null
+var _name_edit: LineEdit = null
+var _preview_name_label: Label = null
 
 var _culture_detail: DetailView = null
 var _identity_detail: DetailView = null
@@ -386,6 +389,34 @@ func _build_preview_page(parent: VBoxContainer) -> void:
 	caption.add_theme_color_override("font_color", TEXT_MUTED)
 	center.add_child(caption)
 
+	var name_box := VBoxContainer.new()
+	name_box.name = "PlayerNameBox"
+	name_box.add_theme_constant_override("separation", 6)
+	name_box.custom_minimum_size = Vector2(360.0, 0.0)
+	center.add_child(name_box)
+
+	var name_caption := _make_label("你的姓名（1–16 个字符）", 13)
+	name_caption.name = "PlayerNameCaption"
+	name_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_caption.add_theme_color_override("font_color", TEXT_MUTED)
+	name_box.add_child(name_caption)
+
+	_name_edit = LineEdit.new()
+	_name_edit.name = "PlayerNameEdit"
+	_name_edit.placeholder_text = "输入你的姓名"
+	_name_edit.max_length = PLAYER_NAME_MAX_LENGTH
+	_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name_edit.custom_minimum_size = Vector2(360.0, 42.0)
+	_name_edit.text_changed.connect(_on_player_name_changed)
+	_name_edit.text_submitted.connect(_on_player_name_submitted)
+	name_box.add_child(_name_edit)
+
+	_preview_name_label = _make_label("姓名：尚未输入", 15)
+	_preview_name_label.name = "PreviewPlayerNameLabel"
+	_preview_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_preview_name_label.add_theme_color_override("font_color", TEXT_PRIMARY)
+	name_box.add_child(_preview_name_label)
+
 	# 路线按行左对齐，再用 CenterContainer 居中整块，保留树形缩进。
 	var route_center := CenterContainer.new()
 	route_center.name = "PreviewRouteCenter"
@@ -553,6 +584,9 @@ func _enter_preview_page() -> void:
 	_hovered_identity_id = ""
 	_show_page(Page.PREVIEW)
 	_refresh_route()
+	_on_player_name_changed("")
+	if _name_edit != null:
+		_name_edit.grab_focus()
 
 
 func _show_page(page: Page) -> void:
@@ -595,7 +629,9 @@ func _update_footer() -> void:
 		Page.PREVIEW:
 			_back_button.text = "退回"
 			_confirm_button.text = "开始游戏"
-			_confirm_button.disabled = not _has_valid_selection()
+			_confirm_button.disabled = (
+				not _has_valid_selection() or not _has_valid_player_name()
+			)
 
 
 func _rebuild_culture_buttons() -> void:
@@ -847,13 +883,51 @@ func _on_confirm_pressed() -> void:
 func _final_confirm() -> void:
 	if not _has_valid_selection():
 		return
+	var player_name: String = _validated_player_name()
+	if player_name.is_empty():
+		_header_subtitle.text = "请输入 1–16 个字符的姓名。"
+		return
 	var identity := _catalog.get_identity(_selected_identity_id)
 	if identity == null:
 		return
 	if not GameManager.start_new_game(
-		identity.identity_id, identity.category_id, identity.culture_id
+		identity.identity_id,
+		identity.category_id,
+		identity.culture_id,
+		player_name
 	):
 		_header_subtitle.text = "新游戏创建失败，请查看日志。"
+
+
+func _on_player_name_changed(_new_text: String) -> void:
+	if _preview_name_label != null:
+		var trimmed: String = _validated_player_name()
+		_preview_name_label.text = "姓名：%s" % trimmed \
+			if not trimmed.is_empty() else "姓名：尚未输入"
+	_update_footer()
+
+
+func _on_player_name_submitted(_text: String) -> void:
+	if _current_page != Page.PREVIEW:
+		return
+	if not _has_valid_selection() or not _has_valid_player_name():
+		return
+	_final_confirm()
+
+
+## 姓名必须为 1–16 个字符，且不能只包含空白字符。
+## String.length() 按字符计数，中文不会被按字节重复计算。
+func _validated_player_name() -> String:
+	if _name_edit == null:
+		return ""
+	var trimmed: String = _name_edit.text.strip_edges()
+	if trimmed.is_empty() or trimmed.length() > PLAYER_NAME_MAX_LENGTH:
+		return ""
+	return trimmed
+
+
+func _has_valid_player_name() -> bool:
+	return not _validated_player_name().is_empty()
 
 
 func _has_valid_selection() -> bool:

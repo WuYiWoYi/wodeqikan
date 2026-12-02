@@ -218,7 +218,14 @@ func _refresh_load_list() -> void:
 		var saved_at := str(info.get("saved_at", "")).replace("T", " ")
 		if saved_at.is_empty():
 			saved_at = "未知时间"
-		var index: int = _load_list.add_item("%s    %s" % [slot_name, saved_at])
+		var index: int = _load_list.add_item(
+			"%s  |  姓名：%s  |  第%d天  |  %s" % [
+				slot_name,
+				str(info.get("player_name", "未知人物")),
+				int(info.get("play_days", 1)),
+				saved_at,
+			]
+		)
 		_load_list.set_item_metadata(index, slot_name)
 
 	# 必须先选择一个存档才能读取。

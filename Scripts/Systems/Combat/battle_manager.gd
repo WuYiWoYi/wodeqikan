@@ -462,6 +462,8 @@ func finish_battle(battle_id: String, result: int) -> bool:
 	if session.paused_world:
 		TimeManager.pop_pause(GameManager.PAUSE_REASON_BATTLE)
 		session.paused_world = false
+	# 外交系统只在本事件中读取最终结果；结果对象不进入长期缓存。
+	EventBus.battle_result_finalized.emit(battle_id, result_data)
 	EventBus.battle_finished.emit(battle_id, int(session.result))
 	return true
 

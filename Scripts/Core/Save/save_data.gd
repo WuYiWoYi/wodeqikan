@@ -13,9 +13,11 @@ extends RefCounted
 ## v9 增加全地图雇佣兵池、酒馆驻留/流动状态与雇佣兵身份字段。
 ## v10 增加玩家被俘状态、押送部队、俘虏恢复/逃脱计时与逃脱保护期。
 ## v11 增加村庄特产/户数/地图 key/破坏状态、非堆叠商品实例与小数金币。
-## 读取时保留 v1 → v11 的浅迁移入口，缺失字段按安全默认值恢复。
+## v12 增加王国双边外交（双向指数、议和、贡金）与家族/王国财政兜底。
+## v13 增加玩家与 AI 贵族的个人声望（prestige）。
+## 读取时保留 v1 → v13 的浅迁移入口，缺失字段按安全默认值恢复。
 
-const CURRENT_SCHEMA_VERSION: int = 11
+const CURRENT_SCHEMA_VERSION: int = 13
 ## 战斗经验等级上限；与 CombatExperience.MAX_LEVEL 保持一致。
 const MAX_COMBAT_LEVEL: int = 5
 
@@ -53,6 +55,9 @@ var nobles: Dictionary = {}
 var lords: Dictionary = {}
 var houses: Dictionary = {}
 var kingdoms: Dictionary = {}
+## 王国双边外交：{ last_settled_day, tax_last_settled_day, relations: { key: {...} } }。
+## 旧存档缺失时为空，由 DiplomacyManager 以存档时刻为起点初始化。
+var diplomacy: Dictionary = {}
 var settlements: Dictionary = {}
 ## 村庄/城镇市场库存：{ settlement_id: { stock, mount_instances, item_instances,
 ## initialized_items, daily_production_day } }。
@@ -100,6 +105,7 @@ func to_dict() -> Dictionary:
 		"lords": lords.duplicate(true),
 		"houses": houses.duplicate(true),
 		"kingdoms": kingdoms.duplicate(true),
+		"diplomacy": diplomacy.duplicate(true),
 		"settlements": settlements.duplicate(true),
 		"markets": markets.duplicate(true),
 		"ransoms": ransoms.duplicate(true),
@@ -152,6 +158,7 @@ static func from_dict(payload: Dictionary) -> SaveData:
 	save.lords = _as_dict(payload.get("lords", {}))
 	save.houses = _as_dict(payload.get("houses", {}))
 	save.kingdoms = _as_dict(payload.get("kingdoms", {}))
+	save.diplomacy = _as_dict(payload.get("diplomacy", {}))
 	save.settlements = _as_dict(payload.get("settlements", {}))
 	save.markets = _as_dict(payload.get("markets", {}))
 	save.ransoms = _as_dict(payload.get("ransoms", {}))
@@ -185,6 +192,14 @@ static func from_dict(payload: Dictionary) -> SaveData:
 	# VillageSpecialtyConfig / SettlementData / MarketData 的默认值补齐。
 	if save.schema_version < 11:
 		save.schema_version = 11
+	# v11 -> v12：旧存档没有 diplomacy 容器；以存档时刻作为每日结算起点，
+	# 已有战争/和平关系由 KingdomManager 继承，不在此伪造指数或贡金。
+	if save.schema_version < 12:
+		save.schema_version = 12
+	# v12 -> v13：旧存档没有玩家/AI 贵族 prestige 字段；实体解析时保留 -1，
+	# 由 WorldContext 按声望配置初始化一次，已有队伍/金币/关系不受影响。
+	if save.schema_version < 13:
+		save.schema_version = 13
 	# v4 -> v5：旧存档只有 lords，没有独立 nobles/houses/kingdoms；
 	# 具体政治数据由 WorldContext 在加载后迁移，不在这里伪造实体。
 	return save

@@ -18,6 +18,12 @@ const MARKET_GOODS_CONFIG_DIR: String = "res://Data/Market"
 const FAMILY_CONFIG_DIR: String = "res://Data/Families"
 ## 王国政策静态配置；启用状态保存在 KingdomData.policy_states。
 const KINGDOM_POLICY_CONFIG_DIR: String = "res://Data/Kingdoms/Policies"
+## 王国外交/贡金/家族税收静态参数；只读，不进入存档。
+const DIPLOMACY_CONFIG_PATH: String = \
+	"res://Data/Kingdoms/diplomacy_config.tres"
+## 玩家/AI 贵族初始声望；只读，不进入存档（存档保存各自当前值）。
+const PRESTIGE_CONFIG_PATH: String = \
+	"res://Data/Prestige/prestige_config.tres"
 const APPEARANCE_CONFIG_PATH: String = "res://Data/Appearance/appearance_config.tres"
 const SETTLEMENT_ECONOMY_CONFIG_PATH: String = \
 	"res://Data/Settlements/settlement_economy_config.tres"
@@ -46,6 +52,7 @@ var slaughter_manager: SlaughterManager = SlaughterManager.new()
 var lord_ransom_manager: LordRansomManager = LordRansomManager.new()
 ## 事件中心脚本用 preload 引用，避免新增 class_name 尚未进入编辑器缓存时无法解析。
 const EventCenterScript = preload("res://Scripts/Core/World/event_center.gd")
+const RelationshipManagerScript = preload("res://Scripts/Core/World/relationship_manager.gd")
 var party_manager: PartyManager = PartyManager.new()
 var settlement_manager: SettlementManager = SettlementManager.new()
 var faction_manager: FactionManager = FactionManager.new()
@@ -59,11 +66,19 @@ var economy_config: SettlementEconomyConfig = null
 var village_specialty_config: VillageSpecialtyConfig = null
 ## 统一招募价格与雇佣兵世界刷新参数；只读静态资源，不进入存档。
 var recruitment_config: RecruitmentConfig = null
+## 玩家与 AI 贵族的初始声望配置；只读，不进入存档。
+var prestige_config: PrestigeConfig = null
 ## 贵族/家族/王国是本阶段的政治实体层级；lord_manager 指向同一个 NobleManager，
 ## 用于兼容封地所有权与既有 AI 接口。
 var noble_manager: NobleManager = NobleManager.new()
+## 玩家与 NPC 领主的个人关系度；存储复用 NobleData.relationships。
+var relationship_manager = RelationshipManagerScript.new()
 var house_manager: HouseManager = HouseManager.new()
 var kingdom_manager: KingdomManager = KingdomManager.new()
+## 家族税收与贡金分摊的每日经济结算。
+var family_economy_manager: FamilyEconomyManager = FamilyEconomyManager.new()
+## 王国外交指数、议和与贡金协议的唯一业务入口。
+var diplomacy_manager: DiplomacyManager = DiplomacyManager.new()
 var lord_manager: LordManager = null
 var fief_recruitment_manager: FiefRecruitmentManager = FiefRecruitmentManager.new()
 var adventurer_recruitment_manager: AdventurerRecruitmentManager = \
@@ -102,6 +117,9 @@ var player_identity_category_id: String = ""
 var player_culture_id: String = ""
 ## 身份显示名只用于 UI；从身份配置解析，不参与规则判断。
 var player_identity_name: String = ""
+## 玩家在新游戏最后一步输入的姓名；空字符串表示旧存档/测试入口未提供。
+## 显示时统一通过 get_player_name() 解析，不在各 UI 中重复回退。
+var player_name: String = ""
 var player_unit_id: String = ""
 var player_profile: PlayerProfile = PlayerProfile.new()
 
@@ -112,6 +130,7 @@ func _ready() -> void:
 	_wire_managers()
 	register_static_configs()
 	_load_world_map_definition()
+	diplomacy_manager.set_world_map_definition(world_map_definition)
 	_register_king_appearance_override()
 	_register_noble_appearance_override()
 	if not TimeManager.world_tick.is_connected(world_simulation.on_world_tick):
@@ -123,6 +142,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	UnitAppearance.clear_king_helmet_override(self)
 	UnitAppearance.clear_noble_helmet_override(self)
+	diplomacy_manager.dispose()
 	world_log_manager.dispose()
 	if TimeManager.world_tick.is_connected(world_simulation.on_world_tick):
 		TimeManager.world_tick.disconnect(world_simulation.on_world_tick)
@@ -286,6 +306,36 @@ func get_player_identity_name() -> String:
 	return player_identity_name
 
 
+## 玩家姓名的唯一显示入口。
+## 新游戏使用玩家输入；旧存档/测试入口回退到玩家角色单位名与玩家贵族名。
+func get_player_name() -> String:
+	var trimmed: String = player_name.strip_edges()
+	if not trimmed.is_empty():
+		return trimmed
+	var unit := get_player_unit()
+	if unit != null and not unit.display_name.strip_edges().is_empty():
+		return unit.display_name.strip_edges()
+	var noble := get_player_noble()
+	if noble != null and not noble.display_name.strip_edges().is_empty():
+		return noble.display_name.strip_edges()
+	return "未知人物"
+
+
+## 玩家个人声望的唯一读取入口；本次没有消耗，因此只读展示。
+func get_player_prestige() -> int:
+	return maxi(0, player_profile.prestige)
+
+
+func get_default_player_prestige() -> int:
+	return maxi(0, prestige_config.player_starting_prestige) \
+		if prestige_config != null else 0
+
+
+func get_default_npc_prestige() -> int:
+	return maxi(0, prestige_config.npc_lord_starting_prestige) \
+		if prestige_config != null else 0
+
+
 func get_player_unit() -> UnitData:
 	var unit := unit_manager.get_unit(player_unit_id)
 	if unit != null:
@@ -415,6 +465,8 @@ func to_save_data() -> SaveData:
 		"identity_category_id": player_identity_category_id,
 		"culture_id": player_culture_id,
 		"identity_name": player_identity_name,
+		# 新游戏姓名；旧存档缺失时由读档逻辑从玩家角色单位/贵族名回退。
+		"player_name": get_player_name(),
 	}
 	# 金币、堆叠物品与独立马匹实例都由 PlayerProfile 统一序列化。
 	var profile_payload: Dictionary = player_profile.to_dict()
@@ -437,6 +489,8 @@ func to_save_data() -> SaveData:
 	save.lords = save.nobles.duplicate(true)
 	save.houses = house_manager.to_dict()
 	save.kingdoms = kingdom_manager.to_dict()
+	# 双向外交指数、议和状态、贡金协议与统一每日结算日。
+	save.diplomacy = diplomacy_manager.to_dict()
 	# 玩家主动宣战产生的个人敌对关系；静态阵营关系仍由 FactionManager 重建。
 	save.factions = faction_manager.to_dict()
 	save.quests = {}
@@ -574,14 +628,20 @@ func load_from_save_data(save: SaveData) -> bool:
 	player_identity_category_id = str(save.player.get("identity_category_id", ""))
 	player_culture_id = str(save.player.get("culture_id", ""))
 	player_identity_name = str(save.player.get("identity_name", ""))
+	player_name = str(save.player.get("player_name", "")).strip_edges()
 	player_unit_id = str(save.player.get("player_unit_id", ""))
 	# 原地更新，保持 BattleManager 持有的 profile 引用一致。
 	var loaded_profile: PlayerProfile = PlayerProfile.from_dict(save.player)
 	player_profile.restore_from(loaded_profile)
+	# 旧存档没有声望字段时按配置初始化一次；已有值（包括 0）原样保留。
+	if player_profile.prestige < 0:
+		player_profile.prestige = get_default_player_prestige()
 	ai_manager.player_party_id = player_party_id
 	supply_manager.set_player_party_id(player_party_id)
 	battle_manager.player_party_id = player_party_id
 	captivity_manager.set_player_party_id(player_party_id)
+	diplomacy_manager.set_player_party_id(player_party_id)
+	family_economy_manager.set_player_party_id(player_party_id)
 
 	id_generator.restore_from(save.id_counters)
 	unit_manager.load_from_dict(save.units)
@@ -601,6 +661,10 @@ func load_from_save_data(save: SaveData) -> bool:
 	var noble_payload: Dictionary = save.nobles if not save.nobles.is_empty() \
 		else save.lords
 	noble_manager.load_from_dict(noble_payload)
+	# 旧存档没有 AI 贵族声望字段时按配置补齐一次；读档不会重复累计。
+	for noble: NobleData in noble_manager.get_all_nobles():
+		if noble.prestige < 0:
+			noble.prestige = get_default_npc_prestige()
 	settlement_manager.load_from_dict(save.settlements)
 	# 旧存档没有 map_key / 特产 / 户数：按稳定 key 或名称补齐，不覆盖已有值。
 	if village_specialty_config != null:
@@ -627,6 +691,11 @@ func load_from_save_data(save: SaveData) -> bool:
 		_migrate_party_supplies()
 	house_manager.load_from_dict(save.houses)
 	kingdom_manager.load_from_dict(save.kingdoms)
+	# 旧存档没有外交容器：以存档时刻作为每日结算起点，已有战争状态由
+	# KingdomManager 的对称关系继承，不自动改为和平或宣战。
+	diplomacy_manager.load_from_dict(
+		save.diplomacy, save.world_elapsed_seconds
+	)
 	# v10 之前没有该字段：视为玩家没有个人宣战记录，保持空表。
 	faction_manager.load_from_dict(save.factions)
 	world_log_manager.load_from_dict(save.world_log)
@@ -669,6 +738,13 @@ func load_from_save_data(save: SaveData) -> bool:
 	if player_unit_id.is_empty():
 		var player_unit: UnitData = get_player_unit()
 		player_unit_id = player_unit.unit_id if player_unit != null else ""
+	# 旧存档没有 player_name：只读回退，不写回存档数据。
+	if player_name.strip_edges().is_empty():
+		var loaded_player_unit: UnitData = get_player_unit()
+		if loaded_player_unit != null:
+			player_name = loaded_player_unit.display_name.strip_edges()
+		if player_name.is_empty() and player_noble != null:
+			player_name = player_noble.display_name.strip_edges()
 	adventurer_recruitment_manager.player_party_id = player_party_id
 	mercenary_manager.set_player_party_id(player_party_id)
 	house_manager.refresh_settlement_links()
@@ -893,6 +969,27 @@ func register_static_configs() -> bool:
 		policy_configs.append(policy_config)
 	kingdom_manager.setup_policy_configs(policy_configs)
 
+	# 外交/贡金/家族税收参数是只读静态资源；缺失时使用脚本默认值。
+	var diplomacy_config := load(
+		DIPLOMACY_CONFIG_PATH
+	) as DiplomacyConfig
+	if diplomacy_config == null:
+		push_warning(
+			"无法加载外交配置，使用脚本默认值: %s" % DIPLOMACY_CONFIG_PATH
+		)
+		diplomacy_config = DiplomacyConfig.new()
+	diplomacy_config.sanitize()
+	diplomacy_manager.set_config(diplomacy_config)
+
+	# 声望初始值是纯静态参数；缺失时使用脚本默认值，避免写死在各初始化分支。
+	prestige_config = load(PRESTIGE_CONFIG_PATH) as PrestigeConfig
+	if prestige_config == null:
+		push_warning(
+			"无法加载声望配置，使用脚本默认值: %s" % PRESTIGE_CONFIG_PATH
+		)
+		prestige_config = PrestigeConfig.new()
+	prestige_config.sanitize()
+
 	village_specialty_config = load(
 		VILLAGE_SPECIALTY_CONFIG_PATH
 	) as VillageSpecialtyConfig
@@ -958,6 +1055,8 @@ func _wire_managers() -> void:
 	# 政治层级：贵族 → 家族 → 王国；lord_manager 与 noble_manager 共用同一仓储。
 	noble_manager.setup(id_generator, party_manager)
 	lord_manager = noble_manager
+	# 关系度读写只依赖贵族仓储；玩家关系键在身份建立/读档后动态解析。
+	relationship_manager.setup(noble_manager, self)
 	house_manager.setup(id_generator, noble_manager, settlement_manager)
 	kingdom_manager.setup(id_generator, house_manager, noble_manager)
 	noble_manager.setup_political(house_manager, kingdom_manager)
@@ -1020,6 +1119,28 @@ func _wire_managers() -> void:
 	noble_manager.setup_political(house_manager, kingdom_manager, world_log_manager)
 	house_manager.setup_political(kingdom_manager, world_log_manager)
 	kingdom_manager.set_world_log_manager(world_log_manager)
+	# 家族税收/贡金只写现有 PartyData.gold 与家族/王国兜底财政。
+	family_economy_manager.setup(
+		house_manager,
+		party_manager,
+		unit_manager,
+		kingdom_manager,
+		noble_manager,
+		player_profile
+	)
+	diplomacy_manager.setup(
+		kingdom_manager,
+		house_manager,
+		noble_manager,
+		party_manager,
+		settlement_manager,
+		unit_manager,
+		world_log_manager,
+		family_economy_manager
+	)
+	diplomacy_manager.set_world_map_definition(world_map_definition)
+	diplomacy_manager.set_player_party_id(player_party_id)
+	family_economy_manager.set_player_party_id(player_party_id)
 	fief_recruitment_manager.setup(
 		unit_manager,
 		party_manager,
@@ -1078,6 +1199,7 @@ func _wire_managers() -> void:
 		lord_ransom_manager,
 		mercenary_manager,
 		captivity_manager,
-		market_manager
+		market_manager,
+		diplomacy_manager
 	)
 	event_center.setup(self)

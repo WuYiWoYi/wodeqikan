@@ -24,6 +24,8 @@ var _lord_ransom_manager: LordRansomManager = null
 var _mercenary_manager: MercenaryManager = null
 ## 俘虏恢复与玩家逃脱同样只按 WorldTime 推进；不占用伤兵治疗名额。
 var _captivity_manager: CaptivityManager = null
+## 家族税收、和平/战争指数、议和与贡金的统一每日入口。
+var _diplomacy_manager: DiplomacyManager = null
 
 
 func bind(
@@ -40,7 +42,8 @@ func bind(
 	lord_ransom_manager: LordRansomManager = null,
 	mercenary_manager: MercenaryManager = null,
 	captivity_manager: CaptivityManager = null,
-	market_manager: MarketManager = null
+	market_manager: MarketManager = null,
+	diplomacy_manager: DiplomacyManager = null
 ) -> void:
 	_unit_manager = unit_manager
 	_party_manager = party_manager
@@ -56,6 +59,7 @@ func bind(
 	_mercenary_manager = mercenary_manager
 	_captivity_manager = captivity_manager
 	_market_manager = market_manager
+	_diplomacy_manager = diplomacy_manager
 
 
 func on_world_tick(fixed_delta: float) -> void:
@@ -89,6 +93,11 @@ func on_world_tick(fixed_delta: float) -> void:
 	# 保证 NPC 采购决策看到的是本 tick 已补货的库存。
 	if _market_manager != null:
 		_market_manager.tick_village_stock(fixed_delta)
+
+	# 每日世界模拟：家族税收 → 和平指数 → 自动宣战 → 议和 → 贡金。
+	# 只按游戏日推进；暂停不调用 tick，2 倍速也只结算一次/日。
+	if _diplomacy_manager != null:
+		_diplomacy_manager.update_daily()
 
 	# 伤兵治疗同样只依赖 WorldTime；放在战斗/遭遇处理前，
 	# 避免同一 tick 内刚产生的伤兵立刻获得整小时治疗。

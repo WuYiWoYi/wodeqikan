@@ -2,7 +2,7 @@
 
 **状态：** 阶段 8 已交付；2026-11-27 补全为六方势力（统治家族 + 附庸家族 + 民族），并改为家族独占领地所有权、17 家族 51 名指定贵族；2026-11-30 新增王国系统界面（家族/政策/外交）、政策静态配置与结盟关系，并完成家族整行点击、政策/外交双栏布局与系统窗口放大
 **相关代码：** `Scripts/Entities/Noble/`、`Scripts/Entities/House/`、`Scripts/Entities/Kingdom/`、`Scripts/Core/World/noble_manager.gd`、`house_manager.gd`、`kingdom_manager.gd`、`faction_manager.gd`、`world_initializer.gd`
-**存档：** Schema v11（政治字段自 v5 起为 `nobles` / `houses` / `kingdoms`，保留 `lords` 兼容副本；v10 追加 `people_name` 等可选字段；v11 为金币与村庄经济字段）
+**存档：** Schema v13（政治字段自 v5 起为 `nobles` / `houses` / `kingdoms`，保留 `lords` 兼容副本；v10 追加 `people_name` 等可选字段；v11 为金币与村庄经济字段；v12 新增 `diplomacy` 双边关系、议和/贡金与家族/王国财政；v13 新增玩家/AI 贵族 `prestige`）
 
 ---
 
@@ -175,12 +175,21 @@
 
 - 初始六方全部和平，`enemy_kingdom_ids` 为空；战争只由显式 `declare_war()` 产生，并传播到双方成员家族。
 - 统治者的展示称号统一为“国王/统治者”，不按公国/联盟/伯国改写；爵位字段仍按配置保留（伯克纳/弗拉尼/洛里亚克/泰纳为 `DUKE`，瓦伊拉/瓦勒蒙为 `BARON`）。
-- 当前共 17 个正式家族、51 名 NPC 贵族、56 支部队（51 名贵族各 1 支 + 玩家 + 商队 + 3 支强盗）；默认贵族身份（埃克托次子）下为 52 名贵族、56 支部队。
+- 当前共 17 个正式家族、50 名 NPC 贵族、55 支部队（50 名 NPC 贵族各 1 支 + 玩家 + 商队 + 3 支强盗）；默认贵族身份（埃克托次子）替代埃克托家族一名预设骑士，世界共 51 名贵族（含玩家）。平民身份保留 51 名 NPC 贵族与 56 支部队。
+- 身份替代在数据生成阶段执行：`IdentityDefinition.replaces_noble_name` 在所属家族内精确匹配一名预设 NPC，被替代者不会创建贵族记录或独立部队；埃克托次子替代 `阿马里·德·埃克托`，丁达尼骑士替代 `戈弗雷`，瓦伊拉领袖替代 `瓦尔登`。原家族领袖保留，家族成员数不因玩家加入而增加；读档不重新执行替代。
 - 每位 NPC 贵族独立指挥一支家族部队（`<简称>骑士`，非领袖使用 `<贵族名>骑士`），不再是一个家族仅一名贵族。
 - 初始 59 处地点有家族所有者，塞洛斯要塞、巴达洛斯要塞无主；所有权只由 `owner_house_id` 表达，家族领袖、爵位与称号变化不影响所有权。
 - 不创建 `HOUSE_PLAYER`。贵族身份复用正式家族（埃克托/丁达尼/瓦伊拉）并创建玩家贵族；平民身份不创建贵族记录，`get_player_house()` / `get_player_noble()` 返回 `null`。
 - 贵族身份若 `starts_as_house_leader`，玩家接管家族领袖；`independent_house = false` 时同时成为该王国国王，`true` 时跳过该王国注册、家族保持独立（瓦伊拉领袖：世界为 5 个王国 + 独立瓦伊拉家族）。否则保留原 NPC 领袖并让玩家效忠。
 - 重建地图的位置、旗帜、民族与附庸名称不会自动生成封地、战争或外交关系；所有所有权均来自 `_family_specs()` 的 Settlement ID → 家族 ID 配置。
+
+### 8.1 个人声望（2026-12-02）
+
+- 玩家与每名 AI 贵族各自拥有独立的非负整数声望 `prestige`，不是家族/王国公共资源，也不等同于 `NobleData.relationships` 关系度。
+- 玩家声望保存在 `PlayerProfile.prestige`（与玩家金币/背包同一持久化入口）；AI 贵族声望保存在 `NobleData.prestige`。二者不互相写入。
+- 初始值来自静态资源 `Data/Prestige/prestige_config.tres`：`player_starting_prestige`、`npc_lord_starting_prestige`；代码不写第二套数值。
+- 新游戏只初始化一次；旧存档缺少字段时由 `WorldContext` 按配置补齐一次，再次读档不会重复发放。本次不实现声望消耗、上限或获取规则。
+- 左上角 `PlayerInfoPanel` 以现有声望/生命值美术展示玩家个人声望与生命值；数值每帧读取真实数据，变化后立即刷新。
 
 ## 9. 持久化
 
@@ -211,7 +220,7 @@ Schema v5 新增：
 
 - **家族板块**：左侧列表由 `KingdomManager.get_all_houses_of_kingdom()` 动态生成（旗帜、名称、领袖、统治/附庸身份），默认优先选中玩家家族，否则统治家族；右侧基本信息、封地（`HouseManager.get_house_settlements()`）、兵力（贵族 `party_id` → 真实 `PartyData`）与综合信息预留区均实时读取，不保存副本。空封地/空部队显示空状态，查看不修改任何数据。家族旗帜作为条目按钮自身的图标，点击旗帜、名称、空白处或简略信息均命中同一按钮，不存在独立旗帜点击逻辑。
 - **政策板块**：左侧为政策列表（图标、名称、启用状态），右侧为选中政策详情（图标、名称、完整描述、效果描述、当前状态与启用/禁用按钮）。配置来自 `Data/Kingdoms/Policies/*.tres`（`KingdomPolicyConfig`），启用状态存入 `KingdomData.policy_states`；读取时缺失键回退到 `default_enabled`，旧存档无需迁移。启用/禁用唯一写入口是 `KingdomManager.set_policy_enabled()`，成功后广播 `EventBus.kingdom_policy_changed`，不在此结算效果；状态切换后保持当前选中政策。
-- **外交板块**：左侧为其他有效王国列表（旗帜、名称、统治家族、和平/战争/结盟状态），右侧为选中王国详情（名称、旗帜、统治家族、国王、成员家族、当前外交关系与预留操作区）。状态统一由 `KingdomManager.get_diplomatic_status()` 解释，战争优先于结盟；状态始终以文字展示，不依赖旗帜或 UI 颜色判断。列表不展示玩家自己的王国，也不展示失效王国。本阶段只读展示，无宣战/议和/结盟操作 UI。
+- **外交板块**：左侧为其他有效王国列表（旗帜、名称、统治家族、和平/战争/结盟状态），右侧为选中王国详情。详情左列为玩家所属王国，右列为目标王国，各显示旗帜、名称、统治家族与国王；中间为总兵力/总封地双向对比条，两侧数值始终以文本展示，长条只做相对比例表现。下方显示统一外交状态（和平 / 战争 / 和平协议（贡金中））、双向和平指数、双向战争指数，以及贡金协议的支付方、接收方、每日金额、剩余天数与上次支付日。状态统一由 `DiplomacyManager.get_diplomacy_status_text()` / `KingdomManager.get_diplomatic_status()` 解释；列表不展示玩家自己的王国，也不展示失效王国。当前只读展示，无宣战/议和/结盟操作 UI。
 
 ## 11. 结盟与外交接口
 
@@ -227,9 +236,46 @@ Schema v5 新增：
 
 ## 13. 未实现
 
-- 领地转让/继承。
-- 战争胜负结算、宣战/议和/结盟操作 UI；`KingdomManager.declare_war()` / `end_war()` / `declare_alliance()` 只切换关系并传播到成员家族。
+- 领地转让/继承；封地占领流程尚未接入 `DiplomacyManager.on_settlement_ownership_changed()`。
+- 手动宣战/议和/结盟操作 UI；当前只有自动宣战与自动议和/贡金流程。
 - 政策效果结算；当前只有配置、启用状态与广播接口，各系统尚未消费。
 - 附庸叛离、家族外交与关系 UI。
 - 玩家晋升爵位或成为国王的流程。
 - 绕过 `kill_noble()` 的外部修改不会触发选举。
+
+## 14. 王国战争、外交与贡金经济（2026-12-02）
+
+### 14.1 权威数据与接口
+
+- `KingdomDiplomacyData`：每对王国唯一一条双边记录，键为 `make_key(a, b)` 的字典序稳定键；`a_to_b` / `b_to_a` 的和平指数与战争指数分别独立保存，不合并、不互相推导。
+- `KingdomManager.enemy_kingdom_ids` 仍是战争/和平状态的唯一权威；`KingdomDiplomacyData.relation_state` 只记录最近一次同步结果。外部（玩家 `FactionManager`）宣战/停战后，`_sync_relation_state()` 会同步记录、重置指数并清理旧议和请求/贡金。
+- `DiplomacyConfig`（`Data/Kingdoms/diplomacy_config.tres`）是全部数值的唯一静态来源：和平指数范围/初始值/每日下降 1–3（权重 2:4:4，均值 2.2）、宣战阈值 <10、议和阈值 <10、接受阈值 <50、贡金 20/点、协议 30 天、各项战争指数惩罚与 troop loss 系数。
+- 查询入口：`get_relation()`、`get_peace_index()`、`get_war_index()`、`get_diplomacy_status_text()`、`get_tribute_info()`、`get_kingdom_strength()`；UI 不自行统计兵力或推断状态。
+
+### 14.2 每日结算顺序
+
+`WorldSimulation.on_world_tick()` 在游戏日变化时调用 `DiplomacyManager.update_daily()`；倍率变化、暂停/恢复与重复读档不会增加结算次数。`settle_day(day)` 的顺序固定为：
+
+1. 家族税收（`FamilyEconomyManager.settle_day()`）。
+2. 接壤王国和平指数各方向下降 1–3。
+3. 任一方向和平指数 <10 → 自动宣战，双方战争指数重置为 100、和平指数重置为初始值。
+4. 战争指数 <10 的一方每日掷一次议和骰；接受方自身战争指数 <50 时接受，否则拒绝。接受后按 `(接受方战争指数 − 发起方战争指数) × 20` 向下取整计算贡金，协议 30 天，首个支付日为下一个游戏日。
+5. 贡金支付：从支付方有效 AI 领主个人金币平均扣除，发放给接收方有效 AI 领主；无有效领主时使用家族/王国财政兜底；不足部分记录为短缺日志，不产生负数金币。
+
+同一天重复调用 `settle_day()` 是幂等的；读档后从存档记录的 `last_settled_day` / `tax_last_settled_day` 继续，不追溯补发旧存档缺失日期。
+
+### 14.3 战争指数变化
+
+- 永久阵亡：按最终 `BattleResultData.casualties` 每名阵亡 × `war_index_troop_loss_factor`，同一方向同一场战斗只结算一次。
+- 领主被俘：从最终 `prisoner_allocations` 读取 NPC 贵族，同一事件同一贵族只扣一次。
+- 失去封地：领地所有权写入后必须调用 `on_settlement_ownership_changed()`，失去方对占领方扣 `war_index_settlement_lost_penalty`。
+- 战斗最终结果通过 `EventBus.battle_result_finalized` 广播，事件只在回调期间读取，不长期缓存。
+
+### 14.4 邻接与兵力统计
+
+- 邻接只由 `WorldMapDefinition.roads` 的端点地点所有者决定，不按坐标距离推断；同王国或缺失所有者的道路不构成跨王国邻接。
+- 总兵力统计去重后的贵族部队、其他可解析到该王国的部队与驻军；玩家部队若政治归属该王国同样计入。总封地按村庄/城镇/城堡计数。
+
+### 14.5 世界日志
+
+新增 `DIPLOMACY_WAR_DECLARED / PEACE_OFFERED / PEACE_REJECTED / PEACE_TREATY / TRIBUTE_STARTED / TRIBUTE_COMPLETED / TRIBUTE_CANCELLED / TRIBUTE_SHORTAGE / LORD_CAPTURED / SETTLEMENT_LOST`；日志只记录事实与关键数值，不参与规则结算。

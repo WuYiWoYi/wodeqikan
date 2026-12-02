@@ -4,7 +4,7 @@ extends Control
 ##
 ## 布局：徽章在左、名称在右，同一水平线居中对齐；整体位于地点原有
 ## 大地图美术正上方。文字与徽章尺寸不随相机缩放，位置由世界坐标换算。
-## 底板只包裹“徽章 + 名称”的内容宽度，随内容动态变化。
+## 底板只包裹“徽章 + 名称 + 可选特产图标”的内容宽度，随内容动态变化。
 ## 名称只绑定 SettlementData.settlement_id，同名村庄不会合并。
 ## 整个组合忽略鼠标，不参与地点点击、选择或悬浮判定。
 
@@ -171,8 +171,16 @@ func setup(
 
 
 ## anchor 为地点美术顶部上方一点的屏幕坐标；组合整体位于该点上方并水平居中。
+## 有特产图标时整行右侧多出“图标 + 间距”，标签相应右移其一半，
+## 使徽章与名称仍保持原屏幕位置，底板只向左收紧贴合徽章。
 func set_screen_position(anchor: Vector2) -> void:
-	position = anchor - Vector2(TAG_WIDTH * 0.5, TAG_HEIGHT)
+	var horizontal_offset := 0.0
+	if _specialty_icon != null:
+		horizontal_offset = (SPECIALTY_ICON_SIZE + BADGE_GAP) * 0.5
+	position = anchor - Vector2(
+		TAG_WIDTH * 0.5 - horizontal_offset,
+		TAG_HEIGHT
+	)
 
 
 func get_name_text() -> String:
@@ -290,15 +298,10 @@ func _create_contents(
 	_row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_row)
 
-	# 右侧特产图标会加宽内容；左侧放置等宽占位，使徽章+名称保持原中心位置。
-	# HBox 在占位与图标两侧使用相同的 separation，因此占位宽度与图标一致即可平衡。
-	if specialty_texture != null:
-		var leading_spacer := Control.new()
-		leading_spacer.name = "SettlementSpecialtySpacer"
-		leading_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		leading_spacer.custom_minimum_size = Vector2(SPECIALTY_ICON_SIZE, 0.0)
-		_row.add_child(leading_spacer)
-
+	# 底板的左右留白统一由 BACKGROUND_PADDING 决定；不在徽章左侧放占位，
+	# 以免特产图标加入后旗帜左侧多出一段空白。整行（徽章 + 名称 + 图标）
+	# 由 HBox 居中，底板随内容收紧；有图标时 set_screen_position 会把标签
+	# 右移半格，使徽章与名称的屏幕位置保持不变，左边缘贴合徽章。
 	_badge = FamilyBadge.new()
 	_badge.name = "SettlementFamilyBadge"
 	_badge.visible = family != null

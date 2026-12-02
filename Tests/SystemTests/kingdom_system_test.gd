@@ -396,6 +396,40 @@ func _test_diplomacy_tab() -> void:
 			== int(detail.get("house_count", 0)),
 		"右侧成员家族列表与数量一致"
 	)
+	_check(
+		str(detail.get("player_kingdom_name", "")) == "伯克纳王国",
+		"外交详情左侧显示玩家所属王国"
+	)
+	_check(
+		_map.find_child("KingdomDiplomacyPlayerKingdom", true, false) != null,
+		"外交详情生成玩家王国旗帜区域"
+	)
+	_check(
+		_map.find_child("KingdomDiplomacyTargetKingdom", true, false) != null,
+		"外交详情生成目标王国旗帜区域"
+	)
+	_check(
+		int(
+			(detail.get("player_strength", {}) as Dictionary).get("troops", -1)
+		) >= 0,
+		"外交详情提供玩家王国总兵力"
+	)
+	_check(
+		int(
+			(detail.get("target_strength", {}) as Dictionary).get(
+				"settlements", -1
+			)
+		) >= 0,
+		"外交详情提供目标王国总封地"
+	)
+	_check(
+		_map.find_child("KingdomStrengthBar_总兵力", true, false) != null,
+		"外交详情生成总兵力对比条"
+	)
+	_check(
+		_map.find_child("KingdomStrengthBar_总封地", true, false) != null,
+		"外交详情生成总封地对比条"
+	)
 
 	_context.kingdom_manager.declare_war(KINGDOM_BURKNANIA, KINGDOM_FRANI)
 	_panel.refresh(true)

@@ -25,6 +25,10 @@ var policy_states: Dictionary = {}
 var kingdom_color: Color = Color.WHITE
 ## 失去有效统治家族/国王时置为 false，等待后续政治流程处理。
 var is_active: bool = true
+## 王国财政兜底账户：贡金收入无有效 AI 领主时暂存于此，
+## 支付方无有效 AI 领主时也从此账户兜底。
+## 只由 FamilyEconomyManager / DiplomacyManager 写入。
+var treasury_gold: float = 0.0
 
 
 func has_vassal(house_id: String) -> bool:
@@ -68,6 +72,7 @@ func to_dict() -> Dictionary:
 		"policy_states": policy_states.duplicate(),
 		"kingdom_color": kingdom_color.to_html(true),
 		"is_active": is_active,
+		"treasury_gold": treasury_gold,
 	}
 
 
@@ -83,6 +88,10 @@ static func from_dict(data: Dictionary) -> KingdomData:
 		str(data.get("kingdom_color", "#ffffffff")), Color.WHITE
 	)
 	kingdom.is_active = bool(data.get("is_active", true))
+	# 旧存档没有王国财政字段：按 0 恢复，不补发历史贡金。
+	kingdom.treasury_gold = GoldUtils.normalize(
+		float(data.get("treasury_gold", 0.0))
+	)
 
 	var vassal_values: Variant = data.get("vassal_house_ids", [])
 	if vassal_values is Array:

@@ -35,7 +35,7 @@ func _run() -> void:
 	_check(WorldInitializer.create_new_world(context), "初始化世界")
 	if not context.is_valid_world():
 		return
-	_check(SaveData.CURRENT_SCHEMA_VERSION == 11, "存档 Schema 版本为 11")
+	_check(SaveData.CURRENT_SCHEMA_VERSION == 13, "存档 Schema 版本为 13")
 
 	var player := context.get_player_party()
 	var bandit := _find_party_by_ai(context, PartyData.PartyAIType.BANDIT)
@@ -171,7 +171,7 @@ func _run() -> void:
 	_check(loaded != null, "读取成功")
 	if loaded == null:
 		return
-	_check(loaded.schema_version == 11, "读回的 Schema 为 11")
+	_check(loaded.schema_version == 13, "读回的 Schema 为 13")
 
 	var restored := WorldContext.new()
 	restored.name = "SavePersistenceRestoredContext"

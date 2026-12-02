@@ -144,7 +144,12 @@ func _refresh_list() -> void:
 			continue
 		var saved_at := str(info.get("saved_at", "未知时间")).replace("T", " ")
 		var index: int = _save_list.add_item(
-			"%s    %s" % [str(info.get("slot", "")), saved_at]
+			"%s  |  姓名：%s  |  第%d天  |  %s" % [
+				str(info.get("slot", "")),
+				str(info.get("player_name", "未知人物")),
+				int(info.get("play_days", 1)),
+				saved_at,
+			]
 		)
 		_save_list.set_item_metadata(index, str(info.get("slot", "")))
 

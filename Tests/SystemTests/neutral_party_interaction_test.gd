@@ -138,7 +138,7 @@ func _run() -> void:
 		"敌对 AI 实际追上玩家时触发遭遇"
 	)
 	await get_tree().process_frame
-	var encounter_panel := _path_panel("PlayerEncounterPanel")
+	var encounter_panel := _path_panel("EncounterDialoguePanel")
 	_check(encounter_panel != null and encounter_panel.visible, "显示遭遇选择面板")
 	_check(
 		TimeManager.has_pause_reason(GameManager.PAUSE_REASON_ENCOUNTER_DIALOGUE),
@@ -155,13 +155,17 @@ func _run() -> void:
 		"同一追击关系不会重复触发遭遇"
 	)
 	if encounter_panel != null and encounter_panel.visible:
-		var retreat := encounter_panel.find_child(
-			"EncounterLeaveButton", true, false
-		) as Button
-		_check(
-			retreat != null and not retreat.visible,
-			"敌对 AI 追击拦截时不提供离开选项"
-		)
+		var has_refuse: bool = false
+		var has_peaceful_leave: bool = false
+		for node: Node in encounter_panel.find_children("*", "Button", true, false):
+			var button := node as Button
+			if button == null:
+				continue
+			if button.text == "你休想":
+				has_refuse = true
+			if button.text == "那好吧，你们走你们的路":
+				has_peaceful_leave = true
+		_check(has_refuse and not has_peaceful_leave, "敌对 AI 追击拦截时不提供离开选项")
 		# 没有离开选项时通过取消/战斗流程结束对话；这里验证清理接口。
 		_map.call("cancel_player_encounter")
 	await get_tree().process_frame

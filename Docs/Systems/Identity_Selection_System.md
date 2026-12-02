@@ -90,6 +90,7 @@
 | `starts_as_house_leader` | 开局是否接管该家族领袖；瓦伊拉领袖为 `true` |
 | `independent_house` | 家族是否保持独立、不建立/加入任何王国；瓦伊拉领袖为 `true` |
 | `starting_rank` | `NobleData.Rank` 数值；启用家族系统时必须 > 0 |
+| `replaces_noble_name` | 可选；在同一 `family_id` 的预设成员表中精确替代一名 NPC，空表示不替代 |
 
 - `validate()` 要求身份 ID、显示名、类型、文化、出生点非空；启用家族系统时家族 ID 与爵位必须有效，关闭时两者必须为空。
 - `independent_house = true` 时必须同时 `family_system_enabled = true` 且 `starts_as_house_leader = true`，否则无法脱离所属王国。
@@ -98,14 +99,14 @@
 
 ### 3.4 六个正式身份
 
-| 身份 | 类型 | 出生点 key | 家族 | 王国 | 爵位 | 家族领袖 |
-|---|---|---|---|---|---|---|
-| 埃克托家族的次子 | 贵族 | `ektor_town` | `FAMILY_EKTOR` → `HOUSE_EKTOR` | 伯克纳 | KNIGHT | 否（效忠原领袖） |
-| 多拉曼佣兵 | 平民 | `bafleborg` | 无 | 无 | 无 | 否 |
-| 丁达尼家族骑士 | 贵族 | `dindani_castle` | `FAMILY_DINDANI` → `HOUSE_DINDANI` | 弗拉尼 | KNIGHT | 否 |
-| 弗拉尼的商人 | 平民 | `frania` | 无 | 无 | 无 | 否 |
-| 瓦伊拉家族领袖 | 贵族 | `vaila_castle` | `FAMILY_VAILA` → `HOUSE_VAILA` | 无（独立家族） | DUKE | 是 |
-| 无赖骑士 | 平民 | `rosviknia` | 无 | 无 | 无 | 否 |
+| 身份 | 类型 | 出生点 key | 家族 | 王国 | 爵位 | 家族领袖 | 替代的预设 NPC |
+|---|---|---|---|---|---|---|---|
+| 埃克托家族的次子 | 贵族 | `ektor_town` | `FAMILY_EKTOR` → `HOUSE_EKTOR` | 伯克纳 | KNIGHT | 否（效忠原领袖） | `阿马里·德·埃克托` |
+| 多拉曼佣兵 | 平民 | `bafleborg` | 无 | 无 | 无 | 否 | 无 |
+| 丁达尼家族骑士 | 贵族 | `dindani_castle` | `FAMILY_DINDANI` → `HOUSE_DINDANI` | 弗拉尼 | KNIGHT | 否 | `戈弗雷` |
+| 弗拉尼的商人 | 平民 | `frania` | 无 | 无 | 无 | 否 | 无 |
+| 瓦伊拉家族领袖 | 贵族 | `vaila_castle` | `FAMILY_VAILA` → `HOUSE_VAILA` | 无（独立家族） | DUKE | 是 | `瓦尔登` |
+| 无赖骑士 | 平民 | `rosviknia` | 无 | 无 | 无 | 否 | 无 |
 
 ### 3.5 详情贴图映射：`IdentityVisualConfig`
 
@@ -261,6 +262,8 @@ IdentitySelect (Control，全屏)
 | 玩家部队 `family_id` | `WorldInitializer` | 贵族身份 = 身份 `family_id`；平民为空 |
 
 - 玩家贵族使用身份显示名，`is_player_lord = true`；`rank` 来自 `starting_rank`，`is_house_leader` 来自 `starts_as_house_leader`。
+- `replaces_noble_name` 在贵族/部队生成前精确匹配并跳过一名预设 NPC：不会为该 NPC 创建 `NobleData` 或独立部队，因此玩家加入后家族成员数不增加、没有重复领袖或孤儿部队。目标缺失或同族重名视为坏配置，创建世界直接失败。
+- 埃克托次子替代一名骑士并保留原领袖；丁达尼骑士替代 `戈弗雷` 并保留 `康拉`；瓦伊拉领袖替代 `瓦尔登`，由玩家成为唯一真实家族领袖。其他家族与未指定 NPC 的生成数量不受影响。
 - `starts_as_house_leader = false` 时，玩家贵族效忠原家族领袖；`true` 时接管家族领袖。
 - `independent_house = false` 且接管的家族是某王国统治家族时，`KingdomManager` 同步玩家为该国国王。
 - `independent_house = true` 时跳过该王国的注册：家族保持 `kingdom_id` 为空，玩家只是家族领袖而非国王，世界王国数相应少 1（瓦伊拉领袖为 5 个王国）。
@@ -270,7 +273,8 @@ IdentitySelect (Control，全屏)
 
 - `WorldContext.to_save_data().player` 追加可选字段 `identity_id`、`identity_category_id`、`culture_id`、`identity_name`。
 - 读档恢复上述字段；旧存档缺少这些字段时保持为空，不影响加载。
-- 这些身份字段为可选追加，接入时未单独提升 Schema（当时为 v10）；当前 Schema 为 v11，字段随档保存。
+- 这些身份字段为可选追加，接入时未单独提升 Schema；当前 Schema 为 v13，字段随档保存。
+- 读档只恢复存档中的家族成员，不重新执行 `replaces_noble_name` 替代；新游戏每次从静态成员表重新生成，不继承上一局结果。
 
 ## 9. 瓦伊拉家族美术资源
 
@@ -287,7 +291,7 @@ IdentitySelect (Control，全屏)
 ## 10. 测试
 
 - `Tests/SystemTests/identity_selection_ui_test.tscn`：配置加载（三文化、每文化两身份、先贵族后平民）、详情贴图映射加载、埃克托家族次子立绘映射、文化贴图随默认选中/悬浮/离开切换、无身份贴图时隐藏整块立绘区域且无占位节点、立绘无背景与边框、展示尺寸约为原来的 1.5 倍、贴图位于加成栏上方且不与描述文本重叠、保持比例与居中缩放、1280×720 布局、主菜单释放与全屏场景、文化层默认选中与悬浮预览、点击不跳转、确认进入身份层、身份层默认选中、悬浮不改变选中、确认进入预览、三级退回保留选择、路线预览完整、确认前无世界/无存档、确认后传递三个 ID 并进入 WorldMap、瓦伊拉美术文件存在且可解码、与玩家资源路径不同。
-- `Tests/SystemTests/identity_startup_test.tscn`：六个正式身份的配置校验、出生点距离与可通行、贵族/平民绑定、玩家爵位/效忠/家族领袖、瓦伊拉玩家保持独立家族领袖（不建立王国）、平民无家族/无贵族记录、青禾村/北境村/北境巡逻队已移除、17 个正式家族、身份字段存档往返、平民读档不被补成贵族。
+- `Tests/SystemTests/identity_startup_test.tscn`：六个正式身份的配置校验、出生点距离与可通行、贵族/平民绑定、玩家爵位/效忠/家族领袖、瓦伊拉玩家保持独立家族领袖（不建立王国）、平民无家族/无贵族记录、青禾村/北境村/北境巡逻队已移除、17 个正式家族、身份字段存档往返、平民读档不被补成贵族；并验证埃克托/丁达尼/瓦伊拉精确替代预设 NPC、成员数减少一名、原领袖保留、读档不重复替代、玩家/NPC 声望初始化与存档。本轮环境无 Godot 可执行文件，测试未实际运行。
 - `Tests/SystemTests/identity_faction_relation_test.tscn`：六个身份的开局阵营关系（家族→王国→战争→中立）、文化不参与判定、瓦伊拉独立家族不卷入他国战争、大地图部队外环与建筑底板统一读取 `FactionManager`。
 - `Tests/_debug/identity_select_probe.tscn`：非 headless 视觉验收，覆盖文化层、悬浮、选中、身份层、路线预览与 1280×720 小窗口布局。
 

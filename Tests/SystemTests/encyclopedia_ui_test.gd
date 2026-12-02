@@ -194,6 +194,141 @@ func _run() -> void:
 		_back_button.pressed.emit()
 		await get_tree().process_frame
 
+	# 地点筛选与建筑美术：三栏布局、三个类型勾选框、按钮包含缩略图。
+	await _click("EncyclopediaCategory_Locations")
+	_check(_title.text.contains("地点"), "筛选测试回到地点列表")
+	var town_filter := _map.find_child("EncyclopediaFilterTown", true, false) as CheckBox
+	var castle_filter := _map.find_child(
+		"EncyclopediaFilterCastle", true, false
+	) as CheckBox
+	var village_filter := _map.find_child(
+		"EncyclopediaFilterVillage", true, false
+	) as CheckBox
+	_check(
+		town_filter != null and castle_filter != null and village_filter != null,
+		"地点列表存在城镇/城堡/村庄筛选项"
+	)
+	_check(
+		town_filter.button_pressed and castle_filter.button_pressed
+			and village_filter.button_pressed,
+		"地点类型默认全部勾选"
+	)
+	var filter_column := _map.find_child(
+		"EncyclopediaFilterColumn", true, false
+	) as VBoxContainer
+	var entry_scroll := _map.find_child(
+		"EncyclopediaEntryScroll", true, false
+	) as ScrollContainer
+	var detail_scroll := _map.find_child(
+		"EncyclopediaDetailScroll", true, false
+	) as ScrollContainer
+	_check(
+		filter_column != null and filter_column.visible,
+		"地点筛选栏位于左侧"
+	)
+	_check(
+		entry_scroll != null and detail_scroll != null and detail_scroll.visible,
+		"地点列表与右侧详情同时存在"
+	)
+	var settlement_row := _map.find_child(
+		"EncyclopediaSettlementRow_%s" % town_id, true, false
+	) as PanelContainer
+	_check(
+		settlement_row != null
+			and settlement_row.find_child(
+				"SettlementBuildingPreview", true, false
+			) != null,
+		"地点条目包含建筑美术"
+	)
+	if town_filter != null:
+		town_filter.set_pressed_no_signal(false)
+		town_filter.toggled.emit(false)
+		await get_tree().process_frame
+	_check(
+		_find_button("EncyclopediaSettlement_%s" % town_id) == null,
+		"取消城镇筛选后城镇从列表移除"
+	)
+	if castle_filter != null and village_filter != null:
+		castle_filter.set_pressed_no_signal(false)
+		castle_filter.toggled.emit(false)
+		village_filter.set_pressed_no_signal(false)
+		village_filter.toggled.emit(false)
+		await get_tree().process_frame
+	_check(_list_has_text("没有符合筛选条件的地点。"), "全部取消后显示空状态")
+	if town_filter != null and castle_filter != null and village_filter != null:
+		town_filter.set_pressed_no_signal(true)
+		town_filter.toggled.emit(true)
+		castle_filter.set_pressed_no_signal(true)
+		castle_filter.toggled.emit(true)
+		village_filter.set_pressed_no_signal(true)
+		village_filter.toggled.emit(true)
+		await get_tree().process_frame
+	_check(
+		_find_button("EncyclopediaSettlement_%s" % town_id) != null,
+		"恢复筛选后地点重新出现"
+	)
+
+	# 王国与家族按钮的徽章属于按钮内部图标，整块按钮可点击。
+	_back_button.pressed.emit()
+	await get_tree().process_frame
+	await _click("EncyclopediaCategory_Kingdoms")
+	var kingdom_list_button := _find_button("EncyclopediaKingdom_%s" % KINGDOM_BURKNANIA)
+	_check(
+		kingdom_list_button != null and kingdom_list_button.icon != null,
+		"王国按钮包含内部徽章图标"
+	)
+	_back_button.pressed.emit()
+	await get_tree().process_frame
+	await _click("EncyclopediaCategory_Houses")
+	var house_button := _find_button("EncyclopediaHouse_%s" % HOUSE_MOXIXI)
+	_check(
+		house_button != null and house_button.icon != null,
+		"家族按钮包含内部徽章图标"
+	)
+	_back_button.pressed.emit()
+	await get_tree().process_frame
+	_check(_title.text == "百科", "徽章检查后返回一级分类")
+
+	# 人物板块：列表 + 详情，数据来自现有贵族/家族/王国/部队。
+	await _click("EncyclopediaCategory_People")
+	_check(_title.text.contains("人物"), "人物板块标题正确")
+	var moxixi_leader := _context.house_manager.get_house_leader(HOUSE_MOXIXI)
+	_check(moxixi_leader != null, "找到墨西西家族领袖")
+	if moxixi_leader != null:
+		var person_button := _find_button(
+			"EncyclopediaPerson_%s" % moxixi_leader.lord_id
+		)
+		_check(person_button != null, "人物列表包含墨西西领袖")
+		var person_row := _map.find_child(
+			"EncyclopediaPersonRow_%s" % moxixi_leader.lord_id, true, false
+		) as PanelContainer
+		var person_portrait = person_row.find_child(
+			"EncyclopediaPortrait_%s" % moxixi_leader.lord_id, true, false
+		) if person_row != null else null
+		_check(person_portrait != null, "人物条目包含角色美术")
+		_check(
+			person_portrait != null and person_portrait.has_leader_visual(),
+			"人物美术绑定该 NPC 的真实领队单位"
+		)
+		if person_button != null:
+			person_button.pressed.emit()
+			await get_tree().process_frame
+			_check(
+				_title.text.contains(moxixi_leader.display_name),
+				"点击人物后右侧详情更新"
+			)
+			_check(_list_has_text("所属家族：墨西西家族"), "人物详情显示所属家族")
+			_check(_list_has_text("所属王国：洛里亚克王国"), "人物详情显示所属王国")
+			_check(_list_has_text("相关领地"), "人物详情显示相关领地区块")
+			_check(_list_has_text("部队名称："), "人物详情显示所属部队")
+			_check(
+				_list_has_text("所有权属于家族"),
+				"人物详情明确领地归家族所有"
+			)
+	_back_button.pressed.emit()
+	await get_tree().process_frame
+	_check(_title.text == "百科", "从人物板块返回一级分类")
+
 	# 动态更新：贵族死亡后家族详情刷新。
 	await _click("EncyclopediaCategory_Houses")
 	await _click("EncyclopediaHouse_%s" % HOUSE_BURKNANIA)

@@ -4,7 +4,7 @@
 **核心脚本：** `Scripts/Systems/WorldMap/world_map_manager.gd`、`Scripts/UI/WorldMap/world_map.gd`
 **大地图 UI 组件：** `map_overlay_registry.gd`（覆盖层登记与暂停计数）、`world_map_encyclopedia.gd`（百科）、`world_map_save_panel.gd`（存档）、`map_ui_kit.gd`（控件辅助）；由 `world_map.gd` 装配，控件名称与根公开方法保持兼容。
 **场景：** `Scenes/WorldMap/world_map.tscn`
-**状态：** 基础移动、NPC 自主商队/巡逻/强盗/治安队、统一 Party 数据、恢复原尺寸的圆形部队标记、放大的村庄圆形标记与位于上方的固定屏幕名称、部队跟随、视野查询、地点交互与村庄入口、底部 NPC 遭遇对话（领袖头像/对白/动态选项）、遭遇原因与敌对追击禁离开、玩家追击接触、追逐焦点保护、人数图标与悬浮信息、日期/时间段 UI、顶栏昼夜滚动窗口、按战斗 ID 独立的多战斗标记与多方战斗汇总、世界日志面板、封地信息与采邑征召入口、部队浮动提示、`WorldMapDefinition` 驱动的 7780×6615 重建地图（不规则边界/湖泊/山脉/道路、绿陆/蓝海/深蓝湖地表配色）与城镇图标、百科入口、地点区域化布局与部队内部旗帜放大、阶段 13 地点家族旗帜与停留部队旗帜条、统一最终移动速度显示、玩家移动目标标记与动态虚线、右侧纵向事件框与可操作事件详情弹窗、家族入口与家族面板、冒险者招募浮动提示、顶栏信息图标 2 倍放大、部队黑色基础描边与部队/建筑悬浮白色描边、玩家阵营部队绿/红外环与建筑名称绿/红半透明底板已实现
+**状态：** 基础移动、NPC 自主商队/巡逻/强盗/治安队、统一 Party 数据、恢复原尺寸的圆形部队标记、放大的村庄圆形标记与位于上方的固定屏幕名称、部队跟随、视野查询、地点交互与村庄入口、底部 NPC 遭遇对话（领袖头像/对白/动态选项）、遭遇原因与敌对追击禁离开、玩家追击接触、追逐焦点保护、人数图标与悬浮信息、日期/时间段 UI、顶栏昼夜滚动窗口、按战斗 ID 独立的多战斗标记与多方战斗汇总、世界日志面板、封地信息与采邑征召入口、部队浮动提示、`WorldMapDefinition` 驱动的 7780×6615 重建地图（不规则边界/湖泊/山脉/道路、绿陆/蓝海/深蓝湖地表配色）与城镇图标、百科入口、地点区域化布局与部队内部旗帜放大、阶段 13 地点家族旗帜与停留部队旗帜条、统一最终移动速度显示、玩家移动目标标记与动态虚线、右侧纵向事件框与可操作事件详情弹窗、家族入口与家族面板、冒险者招募浮动提示、顶栏信息图标 2 倍放大、左上角玩家生命值/声望信息面板、部队黑色基础描边与部队/建筑悬浮白色描边、玩家阵营部队绿/红外环与建筑名称绿/红半透明底板已实现
 
 ---
 
@@ -151,7 +151,10 @@ set_party_follow(follower, target)
 
 ### 3.3 玩家操作与摄像机
 
-- 鼠标左键点击地图 → `set_party_target()`。
+- 鼠标左键点击地图 → `request_player_move()` 预检 → `set_party_target()`。
+- 绑定地形时，点击海洋/湖泊/山脉等不可通行区域不会生成移动目标、不会替换已有目标、
+  不会显示新的目标标记或路线反馈；判定统一使用 `WorldMapManager.is_passable_position()`
+  背后的 `WorldTerrain.is_passable()`，不通过地图颜色判断。
 - 方向键平移摄像机；滚轮缩放；摄像机平滑跟随玩家。
 - 点击移动时会清除摄像机手动偏移，重新跟随玩家。
 - 地图点击在 `_unhandled_input` 中处理，UI 面板会拦截自己的区域。
@@ -193,18 +196,21 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 4.1 鼠标悬浮信息
 
-> 阶段 6 后续改为默认只显示名称，按住左 Alt 展开详细构成，见 12.2。
+鼠标悬浮在部队图标 30 像素范围内时显示紧凑信息面板：
 
-鼠标悬浮在部队图标 30 像素范围内时显示简易面板：
-
-- 部队名称；
-- 成员构成按“兵种 + 骑乘状态”合并计数，例如“骑马职业步兵（3）”“民兵（3）”；
-- 玩家角色单独显示为“玩家角色（1）”；
-- 鼠标离开图标后关闭；
-- 悬浮部队或建筑时同时显示白色描边，见 11.6；
+- 第一部分：部队名称、行动意图（来自 `_party_activity_text()` 的现有 AI/移动字段）与现实生效移速
+  （`WorldMapManager.get_effective_movement_speed()`，不显示固定示例值）；
+- 第二部分：兵力构成，按 `UnitConfig.unit_class` 统计“步兵 / 远程 / 骑兵”；
+  只统计仍属于该部队且存活的成员，玩家角色按其兵种配置计入；
+  不通过名称、贴图、等级或骑乘状态推断兵种类别；类别数量为 0 时统一隐藏，
+  全部为 0 时显示“无士兵”；
+- 第三部分：俘虏数量（`PartyData.prisoner_unit_ids`），为 0 时整段隐藏，且不计入兵力构成；
+- 按住左 Alt 额外展开总人数与逐兵种明细（例如“民兵（3）”“骑马职业步兵（2）”
+  “玩家角色（1）”）；松开后立即恢复紧凑模式；
+- 鼠标离开图标后关闭；悬浮部队或建筑时同时显示白色描边，见 11.6；
 - 面板及子控件 `mouse_filter = IGNORE`，不拦截地图点击、移动或时间按钮；
 - 面板打开期间如果弹出保存/地点/部队等模态 UI，悬浮面板自动隐藏；
-- 成员构成变化时通过轻量签名比较刷新，不在每帧重建节点。
+- 名称、行动意图、移速、兵种构成、俘虏数量变化时通过轻量签名比较刷新，不在每帧重建节点。
 
 ### 4.2 战斗中图标与战斗标记
 
@@ -342,7 +348,9 @@ WorldSimulation 更新 PartyData.world_position
   → 仅在 focus_party_id 指向该部队时检查
   → 用“上一帧位置到当前位置”的线段做最近点距离
   → 敌对阵营跳过（由主动遭遇流程处理）
-  → 距离 <= 40 像素：停止玩家部队、打开 PartyDialoguePanel、压入 ui_panel 暂停
+  → 距离 <= 40 像素：停止玩家部队、压入 ui_panel 暂停
+  → 目标是家族领主：打开通用 EncounterDialoguePanel（按个人关系度问候）
+  → 其他中立/友好部队：打开 PartyDialoguePanel
   → 离开面板：移除暂停原因，恢复此前基础倍率
   → 目标部队不在任何战斗中、玩家也不在战斗中：
       → BattleManager.start_battle([玩家], [敌方], 位置)
@@ -397,30 +405,33 @@ WorldSimulation 更新 PartyData.world_position
 
 ```text
 遭遇成立
-  → EncounterManager 停止双方、清除追逐
+  → EncounterManager 停止双方、清除追逐、记录 AI 行动快照
   → 记录 encounter_id / attacker_party_id / target_party_id / reason
   → EventBus.player_encounter_requested
   → WorldMap 压入 encounter_dialogue 暂停
-  → 底部 PlayerEncounterPanel
+  → 劫匪/盗贼、家族领主：底部 EncounterDialoguePanel
       ├── 左侧 EncounterPortrait：对方领袖 UnitVisual（无领袖时默认剪影）
-      ├── 领袖名称、阵营、兵力
-      ├── EncounterDescriptionLabel：EncounterTextConfig 按 reason × party_kind 取文本
-      └── 动态选项
-  → 战斗：创建屏幕战斗，移除 encounter_dialogue，切换 BattleScene
-  → 撤退：仅 PLAYER_INITIATED / PASSIVE / OTHER 可用
+      ├── 领袖名称、身份/兵力
+      ├── DialogueTextLabel：EncounterTextConfig 对白
+      └── 动态选项 / “按任意键继续”
+  → 其他敌对部队：保留旧 PlayerEncounterPanel
+  → 战斗：创建屏幕战斗，移除遭遇暂停，切换 BattleScene
 ```
 
-- UI 锚定屏幕下方（约 960×290），左侧头像、右侧对白与选项；不遮挡顶部时间栏与左下世界日志。
-- 领袖头像复用 `UnitVisual`，不复制角色美术系统；`PartyManager.get_leader_unit()` 无有效领袖时使用 `EncounterPortrait` 的默认头肩剪影。
-- 对话文本集中在 `Data/Encounters/encounter_text_config.tres`（`EncounterTextConfig`），UI 不硬编码对白。
-- `ENEMY_PURSUIT`（敌对 AI 主动追击并成功拦截）不显示离开选项，并禁用等价离开入口；只保留战斗等敌对处理。
-- 玩家主动接近、普通相遇仍保留原有离开规则；不能仅凭“双方敌对”禁止离开。
-- 撤退后双方保持停止位置，世界恢复原基础倍率；AI 可在下一次决策继续行动，不会永久停止。
+- 统一界面锚定屏幕下方，左侧头像、右侧对白与动态选项；状态包括问候/选项、二次确认、位置列表、结果、开战确认、结束。
+- 领袖头像复用 `UnitVisual`；无有效领袖时使用 `EncounterPortrait` 默认头肩剪影。
+- 对话文本与关系分级文本集中在 `EncounterTextConfig`，UI 与判定脚本不硬编码对白。
+- 劫匪：玩家主动接触可戳穿开战或放行；放行不改变其拦截前 AI 目标（`attacker_resume` 恢复）。劫匪主动追击只有“你休想”，任意键后开战，无和平离开。
+- 家族领主：玩家主动接触的问候只按个人关系度，不受家族/王国敌对影响；选项为查询位置、要求投降、结束对话。
+- 位置查询要求关系 >= 0；列表来自当前领主家族存活成员（排除当前领主与玩家），显示真实部队/俘虏位置，任意键返回领主选项。
+- 要求投降在同家族/同王国时禁用；中立王国二次确认可取消；敌对王国直接死战，无返回选项。
+- 结束对话按关系分级回应；任意键关闭，不启动战斗。通过遭遇入口发起的对话会恢复对方拦截前 AI 目标。
+- 敌对 AI 领主主动追击按关系分级开场，仅提供“我们会死战到底。”；任意键后开战。
+- 战斗请求由控制器一次性取出，配合 `_battle_transition_started` 防止重复开战。
 - 在离开 `ENCOUNTER_DECLINE_EXIT_RADIUS (90)` 之前，同一敌对部队不会重复触发遭遇；离开范围后可再次触发。
-- 遭遇对话只移除自身的 `encounter_dialogue` 暂停原因；基础倍率不变，其他暂停原因不受影响。
+- 遭遇对话只移除自身的暂停原因；基础倍率不变，其他暂停原因不受影响。
 - 待处理遭遇非空时不会重复触发；WorldSimulation 在该 tick 跳过 AI，旧追击指令不会覆盖当前状态。
 - 对话异常退出或场景销毁时清理暂停与待处理遭遇，避免世界永久暂停。
-- 玩家主动接近敌对 AI 时记录为 `PLAYER_INITIATED`，与 `ENEMY_PURSUIT` 使用不同文本与选项规则。
 
 ### 7.4 玩家接近进行中的离屏战斗
 
@@ -489,6 +500,9 @@ WorldSimulation 更新 PartyData.world_position
 | 统一 AI 遭遇判定 | 已实现（`EncounterManager`，距离 50，攻击意图） |
 | 遭遇原因与选项规则 | 已实现（ENEMY_PURSUIT 不允许离开；PLAYER_INITIATED 保留离开） |
 | 玩家被主动拦截遭遇对话 | 已实现（`encounter_dialogue`，底部对白 + 动态选项） |
+| 劫匪/领主通用对话 | 已实现（`EncounterDialoguePanel` + `EncounterDialogueController`，动态选项/任意键继续） |
+| 个人关系度分级 | 已实现（`RelationshipManager`，-100..100，五级互斥） |
+| 领主位置查询/投降/告别 | 已实现（按个人关系与家族/王国归属分支） |
 | 统一圆形部队标记 | 已实现（所有部队共用 PartyIcon/PartyMarkerStyle/圆形旗帜遮罩，半径 18、旗帜最大边长 48） |
 | 村庄圆形标记与名称 | 已实现（村庄单独放大 32/76，城堡不变；名称固定在标记正上方） |
 | AI 对 AI 离屏战斗 | 已实现（每游戏小时结算伤亡，最多 48 小时） |
@@ -508,7 +522,8 @@ WorldSimulation 更新 PartyData.world_position
 | 追逐焦点保护 | 已实现（`focus_party_id`；无关部队/离屏战斗不打断） |
 | 村庄入口 | 已实现（点击地点面板进入村庄） |
 | 部队图标人数 | 已实现（去掉名称，只显示人数） |
-| 鼠标悬浮信息 | 已实现（名称 + 兵种/骑乘合并统计，不拦截点击） |
+| 鼠标悬浮信息 | 已实现（名称/行动/移速 + 步兵/远程/骑兵 + 俘虏；Alt 展开明细，不拦截点击） |
+| 不可通行区域点击 | 已实现（湖泊/边界/山脉点击不产生移动目标或标记，保留原目标） |
 | 世界时间 UI | 已实现（年月日 + 时间段） |
 | 左下角世界日志 | 已实现（`WorldLogManager` + 滚动面板，与村庄共享） |
 | 地点封地信息 | 已实现（领主/家族/人口/繁荣度/税收/采邑储备） |
@@ -746,7 +761,7 @@ WorldSimulation 更新 PartyData.world_position
 - `SettlementNameTag` 的圆形徽章优先读取 `SettlementData.family_id` 对应的 `FamilyConfig`：存在家族时显示家族旗帜与主色。
 - 地点没有家族归属时，继续使用原有建筑美术与名称，不生成空白徽章。
 - 每帧检查 `tag.get_bound_family_id()` 与当前 `settlement.family_id`，归属变化后重建徽章，避免继续显示旧家族旗帜。
-- 名称标签整体忽略鼠标；底板包裹“徽章 + 名称 + 可选特产图标”，尺寸随内容变化，不改变地点点击/悬浮判定。特产图标用左侧等宽占位平衡，名称与徽章的中心位置不变。
+- 名称标签整体忽略鼠标；底板包裹“徽章 + 名称 + 可选特产图标”，尺寸随内容变化，左右留白统一为 `BACKGROUND_PADDING`，不改变地点点击/悬浮判定。特产图标直接排在名称右侧，徽章左侧不放占位节点；有图标时标签在 `set_screen_position()` 中右移 `(SPECIALTY_ICON_SIZE + BADGE_GAP) / 2`，使徽章、名称与图标保持原屏幕位置，底板左边缘贴合徽章。
 - 圆形徽章使用 `CLIP_CHILDREN_AND_DRAW`：父节点自身的圆形底盘与边框必须绘制，同时把旗帜裁进圆内；使用 `CLIP_CHILDREN_ONLY` 会隐藏底盘，只剩图标与名称。
 
 ### 16.2 地点下方停留部队旗帜条
@@ -788,7 +803,8 @@ WorldSimulation 更新 PartyData.world_position
 
 - 顶栏内容分为 `TopBarLeft`、`TopBarCenter`、`TopBarRight` 三个锚定区域。
 - `DayNightClock` 固定在顶栏精确水平中心（36×36）；`WorldTimeLabel` 位于 `TopBarCenter` 内、右对齐并紧贴昼夜窗口左侧，左右区域新增内容不会推离中心。
-- 左侧显示三个“图标 + 数值”条目：`MoneyLabel`（金币）、`PartySpeedLabel`（部队移速）、`PartySizeLabel`（部队人数），以及纯文本 `PlayerHpLabel`（当前控制角色的 `current_hp/max_hp`）；右侧保留暂停/1x/2x/事件/部队/家族/背包/百科/保存/主菜单。
+- 左侧显示三个“图标 + 数值”条目：`MoneyLabel`（金币）、`PartySpeedLabel`（部队移速）、`PartySizeLabel`（部队人数）；右侧保留暂停/1x/2x/事件/部队/家族/背包/百科/保存/主菜单。
+- 顶栏下方左侧新增 `PlayerInfoPanel`：两行“图标 + 数值”，分别为 `PlayerHpLabel`（当前控制角色的 `current_hp/max_hp`）与 `PlayerPrestigeLabel`（`PlayerProfile.prestige`）。面板与子节点全部 `MOUSE_FILTER_IGNORE`，不遮挡地图点击；`PlayerHpLabel` 节点名保持不变，数据源仍是真实 `UnitData`。
 - 每个条目由 `<标签名>Entry` 容器、`<标签名>Icon` 与 `<标签名>` 数值标签组成，图标统一 40×40（原 20×20 的 2 倍，等比缩放）、字号 15、条目间距 12、图标与数值间距 6；左侧区域加宽到 360，避免挤压时间与右侧入口。
 - 数值不再带“金币：/部队移速：/部队人数：”文字前缀，只显示数量。
 - 顶栏入口使用紧凑尺寸（52×30、字号 13），在 1280 宽度下不与中间时间区域重叠。
@@ -800,7 +816,8 @@ WorldSimulation 更新 PartyData.world_position
 - 移速每帧调用 `WorldMapManager.get_effective_movement_speed(party)`，与其他悬浮/移动结算共用同一入口。
 - 部队人数每帧统计玩家部队成员：`可战斗`（`UnitData.is_alive()`）+ `伤员`（`UnitData.is_wounded()`）；永久死亡与俘虏不计入。
 - 生命值每帧读取 `WorldContext.get_player_unit()` 的真实 `UnitData`，显示 `生命 <current>/<max>`；被俘恢复与逃脱后同一帧刷新，不读取 UI 缓存或占位值。
-- 使用图标：`UI_金币.png`、`UI_移速.png`、`UI_人数.png`，路径集中在 `world_map.gd` 顶部常量；HP 使用同字号纯文本。
+- 声望每帧读取 `WorldContext.get_player_prestige()`（内部为 `PlayerProfile.prestige`）；家族税收/贡金或未来任何写入后下一帧立即更新，无需重开面板。
+- 使用图标：`UI_金币.png`、`UI_移速.png`、`UI_人数.png`、`UI_声望.png`、`UI_玩家角色生命值.png`，路径集中在 `world_map.gd` 顶部常量；新图标与顶栏图标同为 40×40、等比缩放与最近邻采样。
 
 ### 18.3 悬浮提示与 ALT 明细
 
@@ -931,7 +948,7 @@ WorldSimulation 更新 PartyData.world_position
 - 边界外、湖泊中心、每座山脉中心均不可通行；目标收敛到可通行点；
 - 穿越山脉的路线会绕行且全程可通行，无障碍路线保持两点直线；
 - 最近地点对行程 5.77±0.6 游戏小时（现实约 11.5 秒），`WORLD_MAP_SPEED_SCALE == 0.08`；
-- 17 个正式家族、6 王国、51 名 NPC 贵族（默认贵族身份下 52 名）、56 支部队、59 处家族所有权；六方势力名称/民族/统治家族/附庸正确且初始无战争；
+- 17 个正式家族、6 王国、50 名 NPC 贵族（默认贵族身份替代一名预设骑士，共 51 名贵族含玩家）、55 支部队（平民身份为 51 名 NPC、56 支部队）、59 处家族所有权；六方势力名称/民族/统治家族/附庸正确且初始无战争；
 - 51 支家族部队初始位置全部可通行、避开建筑占用区、彼此保持最小间距且位于所属家族驻地附近；
 - 地点引用到的家族旗帜资源存在，克里卡与伯克纳旗帜命名/引用正确。
 

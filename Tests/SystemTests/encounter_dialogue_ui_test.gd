@@ -53,6 +53,8 @@ func _run() -> void:
 	await _test_enemy_pursuit_dialogue()
 	await _test_missing_leader_fallback()
 	await _test_player_initiated_dialogue()
+	await _test_any_key_continue()
+	await _test_lord_click_dialogue()
 
 
 func _test_marker_style() -> void:
@@ -112,7 +114,7 @@ func _test_enemy_pursuit_dialogue() -> void:
 	_check(_context.encounter_manager.update_encounters(), "敌对部队追击追上玩家")
 	await get_tree().process_frame
 
-	var panel := _find_panel("PlayerEncounterPanel")
+	var panel := _find_panel("EncounterDialoguePanel")
 	_check(panel != null and panel.visible, "弹出底部遭遇对话")
 	if panel == null or not panel.visible:
 		return
@@ -125,38 +127,29 @@ func _test_enemy_pursuit_dialogue() -> void:
 		panel.anchor_top >= 0.99 and panel.anchor_bottom >= 0.99,
 		"遭遇对话锚定在屏幕下方"
 	)
-	var portrait := panel.find_child("EncounterPortrait", true, false) as EncounterPortrait
+	var portrait := panel.find_child(
+		"EncounterDialoguePortrait", true, false
+	) as EncounterPortrait
 	_check(
 		portrait != null and portrait.has_leader_visual(),
 		"显示对方领袖角色头像/剪影"
 	)
 	var name_label := panel.find_child(
-		"EncounterPartyNameLabel", true, false
+		"DialogueSpeakerLabel", true, false
 	) as Label
 	var leader := _context.party_manager.get_leader_unit(_bandit.party_id)
 	_check(
 		name_label != null and name_label.text == _player_leader_name(_bandit, leader),
 		"显示对方领袖名称"
 	)
-	var text_label := panel.find_child(
-		"EncounterDescriptionLabel", true, false
-	) as Label
+	var text_label := panel.find_child("DialogueTextLabel", true, false) as Label
 	_check(
-		text_label != null and text_label.text.contains("财物"),
-		"强盗追击对话来自配置文本"
+		text_label != null and text_label.text.contains("把钱都交出来"),
+		"强盗追击勒索文本来自配置"
 	)
-	var leave_button := panel.find_child(
-		"EncounterLeaveButton", true, false
-	) as Button
-	_check(
-		leave_button != null and not leave_button.visible and leave_button.disabled,
-		"敌对追击成功后不显示离开选项"
-	)
-	_check(_count_visible_buttons(panel) == 1, "只保留战斗等敌对处理选项")
-	var fight_button := panel.find_child(
-		"EncounterFightButton", true, false
-	) as Button
-	_check(fight_button != null and fight_button.visible, "保留战斗选项")
+	var refuse_button := _find_choice_button(panel, "你休想")
+	_check(refuse_button != null and refuse_button.visible, "追击分支只提供拒绝选项")
+	_check(_count_visible_buttons(panel) == 1, "追击分支没有和平离开选项")
 	_map.call("cancel_player_encounter")
 	await get_tree().process_frame
 
@@ -168,18 +161,18 @@ func _test_missing_leader_fallback() -> void:
 	_bandit.current_target_id = _player.party_id
 	_check(_context.encounter_manager.update_encounters(), "无领袖部队仍可触发遭遇")
 	await get_tree().process_frame
-	var panel := _find_panel("PlayerEncounterPanel")
+	var panel := _find_panel("EncounterDialoguePanel")
 	_check(panel != null and panel.visible, "无领袖部队遭遇对话正常显示")
 	if panel != null and panel.visible:
 		var portrait := panel.find_child(
-			"EncounterPortrait", true, false
+			"EncounterDialoguePortrait", true, false
 		) as EncounterPortrait
 		_check(
 			portrait != null and not portrait.has_leader_visual(),
 			"无有效领袖时使用安全默认剪影"
 		)
 		var name_label := panel.find_child(
-			"EncounterPartyNameLabel", true, false
+			"DialogueSpeakerLabel", true, false
 		) as Label
 		_check(
 			name_label != null and name_label.text == _bandit.party_name,
@@ -198,7 +191,7 @@ func _test_player_initiated_dialogue() -> void:
 	_player.focus_party_id = _bandit.party_id
 	_check(_context.encounter_manager.update_encounters(), "玩家主动接近敌对部队")
 	await get_tree().process_frame
-	var panel := _find_panel("PlayerEncounterPanel")
+	var panel := _find_panel("EncounterDialoguePanel")
 	_check(panel != null and panel.visible, "玩家主动遭遇同样弹出底部对话")
 	if panel == null or not panel.visible:
 		return
@@ -207,22 +200,120 @@ func _test_player_initiated_dialogue() -> void:
 		== EncounterManager.EncounterReason.PLAYER_INITIATED,
 		"玩家主动接近记录为 PLAYER_INITIATED"
 	)
-	var leave_button := panel.find_child(
-		"EncounterLeaveButton", true, false
-	) as Button
+	var text_label := panel.find_child("DialogueTextLabel", true, false) as Label
 	_check(
-		leave_button != null and leave_button.visible and not leave_button.disabled,
-		"玩家主动遭遇仍保留离开选项"
+		text_label != null and text_label.text.contains("路过的普通人"),
+		"玩家主动遭遇显示劫匪开场文本"
 	)
-	var text_label := panel.find_child(
-		"EncounterDescriptionLabel", true, false
-	) as Label
 	_check(
-		text_label != null and text_label.text.contains("强盗"),
-		"玩家主动遭遇使用对应配置文本"
+		_find_choice_button(panel, "你觉得能够骗得了我") != null,
+		"提供戳穿选项"
+	)
+	_check(
+		_find_choice_button(panel, "那好吧，你们走你们的路") != null,
+		"提供放行选项"
 	)
 	_map.call("cancel_player_encounter")
 	await get_tree().process_frame
+
+
+func _test_any_key_continue() -> void:
+	_context.encounter_manager.clear_encounter_decline_latch()
+	_bandit.attack_intent = false
+	_bandit.current_target_id = ""
+	_bandit.world_position = _player.world_position + Vector2(40.0, 0.0)
+	_player.focus_party_id = _bandit.party_id
+	_check(_context.encounter_manager.update_encounters(), "再次触发玩家主动遭遇")
+	await get_tree().process_frame
+	var panel := _find_panel("EncounterDialoguePanel")
+	_check(panel != null and panel.visible, "任意键测试前对话已显示")
+	if panel == null or not panel.visible:
+		return
+	var release := _find_choice_button(panel, "那好吧，你们走你们的路")
+	_check(release != null, "任意键测试找到放行选项")
+	if release == null:
+		return
+	release.pressed.emit()
+	await get_tree().process_frame
+	var hint := panel.find_child("DialogueContinueHint", true, false) as Label
+	_check(hint != null and hint.visible, "放行后显示任意键继续提示")
+	# 等待输入保护帧，避免同一次点击被继续逻辑重复吞掉。
+	await get_tree().process_frame
+	var event := InputEventKey.new()
+	event.keycode = KEY_SPACE
+	event.physical_keycode = KEY_SPACE
+	event.pressed = true
+	panel.call("_input", event)
+	await get_tree().process_frame
+	_check(not panel.visible, "任意键后关闭对话")
+	_check(
+		_context.encounter_manager.get_pending_player_encounter().is_empty(),
+		"任意键关闭后清理待处理遭遇"
+	)
+	# 清理后再次发送按键不应产生额外副作用。
+	panel.call("_input", event)
+	await get_tree().process_frame
+	_check(not panel.visible, "对话关闭后重复按键不会重新打开")
+
+
+func _test_lord_click_dialogue() -> void:
+	var lord_party := _find_friendly_lord_party()
+	_check(lord_party != null, "找到可主动接触的家族领主部队")
+	if lord_party == null:
+		return
+	_check(
+		_context.relationship_manager.set_relationship(lord_party.leader_noble_id, 30),
+		"设置玩家与领主的个人关系"
+	)
+	var config := EncounterTextConfig.create_default()
+	var expected := config.get_tier_text(
+		config.lord_greetings, "VERY_FRIENDLY"
+	).format({"player": _context.get_player_name()})
+
+	_player.world_position = lord_party.world_position + Vector2(20.0, 0.0)
+	_map.set("_last_player_position", _player.world_position)
+	_player.focus_party_id = lord_party.party_id
+	_map.call("_check_party_interaction")
+	await get_tree().process_frame
+	var panel := _find_panel("EncounterDialoguePanel")
+	_check(panel != null and panel.visible, "主动接近领主打开通用对话")
+	if panel == null or not panel.visible:
+		return
+	var text_label := panel.find_child("DialogueTextLabel", true, false) as Label
+	_check(
+		text_label != null and text_label.text == expected,
+		"主动接触领主按个人关系显示问候"
+	)
+	_check(_count_visible_buttons(panel) == 3, "领主对话提供三个选项")
+	_check(_player.focus_party_id.is_empty(), "打开领主对话后清除玩家焦点")
+	_map.call("cancel_player_encounter")
+	await get_tree().process_frame
+	_check(not panel.visible, "取消领主对话后关闭面板")
+
+
+func _find_friendly_lord_party() -> PartyData:
+	if _context == null:
+		return null
+	for party: PartyData in _context.party_manager.get_all_parties():
+		if party.party_id == _player.party_id or party.leader_noble_id.is_empty():
+			continue
+		var noble := _context.noble_manager.get_noble(party.leader_noble_id)
+		if noble == null or not noble.alive:
+			continue
+		if _context.faction_manager.is_party_hostile(
+			_player.party_id, party.party_id
+		):
+			continue
+		return party
+	return null
+
+
+func _find_choice_button(panel: PanelContainer, text: String) -> Button:
+	for node: Node in panel.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button != null and button.text == text:
+			return button
+	return null
 
 
 func _isolate_parties() -> void:

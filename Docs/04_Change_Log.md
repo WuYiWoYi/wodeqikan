@@ -6,6 +6,95 @@
 
 ---
 
+## 2026-12-02 · 玩家政治身份接入、收益分配与个人声望（Schema v13）
+
+### 变更
+
+- **玩家经济接入**：`FamilyEconomyManager` 新增统一经济成员查询 `get_valid_economic_lords_of_house()` / `get_valid_economic_lords_of_kingdom()`；玩家若属于该家族/王国，与 AI 同规则参与家族税收、贡金支付与贡金收入，且按 `lord_id` 只计一次。玩家份额写入 `PlayerProfile.gold`，NPC 份额仍写入 `PartyData.gold`；支付不足最多扣到 0，不扣物品、不产生负数。政治归属每次实时解析，改换家族/王国后不会同时从旧家族/王国领取。
+- **身份替代**：`IdentityDefinition` 新增 `replaces_noble_name`；`WorldInitializer` 在生成贵族与部队前跳过目标预设 NPC。瓦伊拉领袖替代 `瓦尔登` 并成为唯一真实领袖；埃克托次子替代 `阿马里·德·埃克托`、丁达尼骑士替代 `戈弗雷`，均保留原领袖与其他成员，不产生孤儿部队。目标缺失/重名视为坏配置；读档不重跑替代。
+- **个人声望**：`PlayerProfile.prestige` 与 `NobleData.prestige` 分别保存玩家/AI 个人声望；新增 `PrestigeConfig`（`Data/Prestige/prestige_config.tres`）集中初始值。新游戏初始化一次，旧存档缺失字段按配置补齐一次，读档不重复发放；本次无消耗/上限。
+- **左上角玩家信息面板**：顶栏下方新增 `PlayerInfoPanel`，使用现有 `UI_玩家角色生命值.png` 与 `UI_声望.png`，两行图标 + 数值；生命值仍读取真实 `UnitData`，声望每帧读取 `PlayerProfile.prestige`，变化即时刷新；面板与子节点不接收鼠标事件。
+- **存档**：Schema v12→v13，新增 `player.prestige` 与 `nobles[].prestige`；默认贵族身份世界计数变为 51 名贵族（50 NPC + 玩家）、55 支部队，平民身份保持 51 名 NPC 贵族、56 支部队。
+
+### 验证
+
+- 新增 `player_political_economy_test`；更新 `identity_startup_test`、`main_map_info_test`、`political_hierarchy_test`、`world_map_layout_test`、`milestone1_test`、`milestone1_restart_test`、`diplomacy_war_test`、`save_persistence_test`、`lord_ransom_test`、`save_migration_test`（Schema v13 与身份计数）。
+- **本轮环境没有可用的 Godot 可执行文件，未执行 `--import` 与任何测试**；下次启动编辑器需先导入新增脚本/资源，再运行上述 L2 测试。
+
+## 2026-12-02 · 王国战争、外交与贡金经济（Schema v12）
+
+### 变更
+
+- **双边外交数据**：新增 `KingdomDiplomacyData`，每对王国一条记录，`a_to_b` / `b_to_a` 和平指数与战争指数独立保存；战争/和平状态仍由 `KingdomManager` 对称关系权威，记录只同步现状。`DiplomacyConfig`（`Data/Kingdoms/diplomacy_config.tres`）集中和平/战争阈值、每日下降权重、贡金系数与协议天数。
+- **每日外交结算**：`DiplomacyManager` 由 `WorldSimulation` 在世界 tick 跨游戏日时驱动。接壤王国每日和平指数下降 1–3（均值 2.2）；<10 自动宣战并重置双方战争指数为 100、和平指数为初始值；战争指数 <10 的一方每日掷一次议和骰，接受方自身 <50 时接受，贡金 = `(接受方指数 − 发起方指数) × 20` 向下取整，协议 30 天，首个支付日为次日。
+- **战争指数**：新增 `EventBus.battle_result_finalized`；永久阵亡按系数、NPC 领主被俘、封地丢失分别扣减，同一事件内同一结果不重复扣。外部宣战会同步记录并终止旧贡金协议（写日志）。
+- **家族税收与贡金分配**：新增 `FamilyEconomyManager`。家族税收汇总家族未毁封地后平均发给有效 AI 领主；贡金支付方平均扣除、接收方平均发放；玩家排除；无有效领主或余额进入 `HouseData.treasury_gold` / `KingdomData.treasury_gold`；短缺写日志且不产生负数。
+- **外交界面**：王国面板外交详情改为玩家王国与目标王国双列旗帜，增加总兵力/总封地双向对比条（数值始终展示），显示双向和平/战争指数、统一状态与贡金协议信息。
+- **存档**：Schema v11→v12，新增根级 `diplomacy` 容器（结算日、双边关系、议和请求、贡金协议）与家族/王国 `treasury_gold`；旧存档缺失时以存档时刻作为结算起点，已有战争/和平保持不变。
+
+### 验证
+
+- 新增 `diplomacy_war_test`；更新 `kingdom_system_test`、`political_hierarchy_test`、`save_persistence_test`、`lord_ransom_test`、`save_migration_test`（Schema v12）。
+- **本轮环境没有可用的 Godot 可执行文件，未执行 `--import` 与任何测试**；下次启动编辑器需先导入新增脚本/资源，再运行上述 L2 测试。
+
+## 2026-12-02 · 玩家姓名、存档列表信息、个人关系度与大地图通用对话
+
+### 变更
+
+- **玩家姓名**：新游戏最终预览页新增 1–16 字符姓名输入（去首尾空白、按字符计数），无效时禁用开始游戏；姓名写入 `WorldContext.player_name`、玩家贵族/角色显示名与 `SaveData.player.player_name`。旧存档缺失时回退玩家单位/贵族名，读档列表回退“未知人物”。
+- **存档列表**：`SaveManager.get_save_info()` 返回 `player_name` 与 `play_days`（`total_days + 1`）；主菜单与大地图存档列表显示姓名、第 N 天与真实保存时间。
+- **关系度**：新增 `RelationshipManager`，复用 `NobleData.relationships`，范围 -100..100、默认 0、五级互斥；其他系统统一读取其分级接口。存档沿用贵族关系序列化，不升级 Schema。
+- **通用地图对话**：新增 `EncounterDialogueController` 与 `EncounterDialoguePanel`。劫匪/盗贼与家族领主共用底部对话，支持动态选项、任意键继续、位置查询、投降确认与防重复战斗。其他敌对部队保留原 `PlayerEncounterPanel`。
+- **AI 恢复**：`EncounterManager` 记录被拦截部队的 AI 行动快照；放行劫匪或领主结束对话时恢复其拦截前移动目标/指令。
+
+### 验证
+
+- 新增 `encounter_dialogue_flow_test`：关系分级/钳制/序列化、劫匪主动/追击、领主问候/告别五级、位置查询（活动/俘虏/未知/负关系）、投降同族同国限制/中立确认/敌对王国、敌对领主追击与战斗请求一次性。
+- 新增 `player_name_save_info_test`：姓名写入存档、列表姓名/天数/真实时间、旧存档缺失姓名兼容与加载回退。
+- 更新并通过：`encounter_dialogue_ui_test`（新面板、任意键、领主点击）、`player_encounter_test`、`neutral_party_interaction_test`、`player_pursuit_encounter_test`、`identity_selection_ui_test`。
+- 回归通过：`save_persistence_test`、`party_dialogue_test`、`ai_encounter_flow_test`、`identity_startup_test`、`identity_faction_relation_test`。
+
+## 2026-11-30 · 部队悬浮信息、不可通行点击、家族领队美术与百科扩展
+
+### 变更
+
+- **大地图部队悬浮**：默认展示部队名称、行动意图、实际生效移速、步兵/远程/骑兵构成与俘虏数量；兵种按 `UnitConfig.unit_class` 统计，排除已死亡/不属于该部队的成员；俘虏为 0 时隐藏。按住左 Alt 仍可展开总人数与逐兵种明细。
+- **不可通行区域点击**：`WorldMapManager.is_passable_position()` 复用 `WorldTerrain.is_passable()`；`request_player_move()` 在设置目标前拦截湖泊/山脉/边界外点击，不生成或替换移动目标，也不显示新的目标标记。
+- **家族-部队页**：每位 NPC 贵族领队左侧新增人物美术，复用 `EncounterPortrait`/`UnitVisual`，通过部队 `leader_unit_id` 与 `UnitData.noble_id` 绑定。
+- **百科-人物**：新增人物分类与“左列表 + 右详情”；收录存活 NPC 贵族，展示真实美术、身份/爵位、家族、王国、家族封地（明确家族所有）与所属部队。
+- **百科-地点**：改为筛选栏 + 地点列表 + 详情三栏；城镇/城堡/村庄勾选筛选默认全选；列表条目复用 `SettlementIcon` 建筑美术，整行按钮统一交互。
+- **百科-王国/家族**：徽章改为按钮内部 `icon`，点击徽章、名称或空白区域均选中同一条目。
+- **百科整体尺寸**：按视口约 88% 宽高放大并保留边距，列表与详情区域同步扩大。
+
+### 验证
+
+- `encyclopedia_ui_test`：人物列表/详情、地点筛选与空状态、建筑缩略图、王国/家族按钮图标，全部通过。
+- `world_map_click_passability_test`：湖泊/边界外点击不产生移动反馈且保留原目标，合法点击正常移动，全部通过。
+- 回归通过：`party_intent_hover_test`、`world_map_milestone6_test`、`family_panel_ui_test`、`stage13_world_map_ui_test`、`main_map_info_test`、`player_pursuit_encounter_test`、`settlement_interaction_test`、`milestone1_test`。
+
+### 文档
+
+- 更新 `World_Map_System.md` 3.1.1/3.3/4.1 与状态表。
+- 重写 `Encyclopedia_System.md`。
+
+---
+
+## 2026-11-30 · 大地图村庄名称底板左侧留白修复
+
+### 变更
+
+- **`SettlementNameTag`**：删除特产图标引入的左侧等宽占位节点（`SettlementSpecialtySpacer`）。原先该占位用于平衡右侧图标，但使底板左边缘到徽章多出“占位宽 18 + HBox 间距 8”的空白。移除后整行（徽章 + 名称 + 特产图标）由 `HBoxContainer` 居中，底板随内容收紧；有特产图标时 `set_screen_position()` 将标签右移 13px（`(图标宽 + 间距) / 2`），抵消重新居中造成的位移，使徽章、名称与图标的屏幕位置不变，仅底板左边收紧并贴合徽章。其他建筑与交互不变。
+
+### 验证
+
+- 待运行 `stage13_world_map_ui_test`（名称标签底板尺寸/居中、徽章与名称排列）。
+
+### 文档
+
+- 更新 `World_Map_System.md` 16.1。
+
+---
+
 ## 2026-11-30 · 系统界面布局优化与背包物品贴图
 
 ### 变更

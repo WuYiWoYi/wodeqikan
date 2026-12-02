@@ -21,12 +21,17 @@ signal party_battle_state_changed(party_id: String, battle_state: int)
 signal faction_relations_changed()
 ## 王国政策启用状态发生变化的事实；具体政策效果由后续统一政策系统消费。
 signal kingdom_policy_changed(kingdom_id: String, policy_id: String, enabled: bool)
+## 王国双边外交数据（和平/战争指数、议和、贡金协议）发生变化的事实。
+signal kingdom_diplomacy_changed(kingdom_a_id: String, kingdom_b_id: String)
 signal settlement_interaction_requested(settlement_id: String)
 ## 玩家实际进入/离开小场景的事实，供世界日志等系统消费。
 signal settlement_entered(settlement_id: String, party_id: String)
 signal settlement_exited(settlement_id: String, party_id: String)
 
 signal battle_started(battle_id: String)
+## 战斗最终结果对象已生成、俘虏已归属后的事实；外交系统据此结算战争指数。
+## result_data 为 BattleResultData，只在事件回调期间读取，不长期保存。
+signal battle_result_finalized(battle_id: String, result_data)
 signal battle_finished(battle_id: String, result: int)
 signal battle_participant_joined(battle_id: String, party_id: String, side_index: int)
 ## 增援部队已加入既有战斗。noble_id 可能为空（无贵族的普通部队）。

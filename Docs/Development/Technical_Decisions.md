@@ -3279,3 +3279,41 @@
 **原因：** 旧模型同时存在目标、上限、恢复进度与多种倍率，派生状态多且互相影响；统一为“上限 + 固定补货 + 比例定价”后，每个数值只有一个来源，读档与测试更容易确定结果。
 
 **影响：** `MarketManager`、`MarketGoodsConfig`、`MarketData`、`TradeSession`、`PlayerProfile` / `PartyData` / `InventoryData`、`SlaughterManager`、`VillageSpecialtyConfig`、`WorldContext`、`WorldInitializer`、大地图名称标签、市场/背包 UI、Schema v11、相关测试与文档。
+
+## D178 · 王国战争/外交：KingdomManager 保留状态权威，DiplomacyManager 保存双向指数
+
+**日期：** 2026-12-02
+**状态：** 已确认
+
+**决策：**
+
+- 战争/和平/结盟的实际状态仍只写入 `KingdomData.enemy_kingdom_ids` / `allied_kingdom_ids`；`KingdomDiplomacyData.relation_state` 只是同步快照，不成为第二权威。
+- 每对王国只有一条 `KingdomDiplomacyData`，但 `a_to_b` / `b_to_a` 的和平指数与战争指数分别保存；不把两个方向合并成单一数值。
+- 王国接壤只由 `WorldMapDefinition.roads` 端点地点的家族所属王国判定，不按坐标距离计算；无道路或同王国端点不构成邻接。
+- 每日外交结算统一由 `WorldSimulation` 在游戏日边界调用 `DiplomacyManager.update_daily()`，内部顺序固定为家族税收 → 和平指数 → 自动宣战 → 议和 → 贡金；同一天幂等。
+- 战争指数损失走事实来源：战斗使用 `BattleResultData` 最终阵亡，俘虏使用 `prisoner_allocations`，封地丢失使用显式 `on_settlement_ownership_changed()`；不从 UI 或名称推断。
+- 贡金与家族税收只写既有 `PartyData.gold`（NPC 个人金币）；新增 `HouseData.treasury_gold` / `KingdomData.treasury_gold` 仅作无有效 AI 领主时的兜底，不建立平行账户。
+- 数值全部集中在 `DiplomacyConfig` 静态 `.tres`；分配策略字段预留，当前只实现 `AVERAGE`。
+
+**原因：** 现有政治系统已把战争传播与阵营查询集中在 `KingdomManager`；新增外交模拟若另存战争状态会产生双写。把“状态”和“指数/协议”分层后，旧存档可直接继承战争关系，同时满足双向指数独立的产品要求。
+
+**影响：** `DiplomacyManager`、`FamilyEconomyManager`、`KingdomDiplomacyData`、`DiplomacyConfig`、`KingdomManager` 调用方、`WorldContext` 装配、`WorldSimulation` 日结算、`EventBus.battle_result_finalized`、`WorldLogEntry` 事件类型、王国面板外交详情、Schema v12、相关测试与文档。
+
+## D179 · 玩家经济参与：统一成员查询与个人声望分账户
+
+**日期：** 2026-12-02
+**状态：** 已确认
+
+**决策：**
+
+- 家族税收与贡金的参与者不再区分“玩家版/ AI 版”两套名单；`FamilyEconomyManager.get_valid_economic_lords_of_house()` / `get_valid_economic_lords_of_kingdom()` 是唯一查询入口。AI 仍要求存活、非玩家、拥有可用个人部队；玩家只要求存活且属于当前家族/王国。
+- 金币写入按身份分流，但仍是两个既有唯一账户：玩家 `PlayerProfile.gold`，NPC `PartyData.gold`。不新增玩家家族账户、不把玩家份额写入玩家部队 `PartyData.gold`，也不扣非金币物品。
+- 政治归属每次结算从 `NobleData.house_id` → `HouseData.kingdom_id` 实时解析，不缓存“玩家当前家族/王国”。因此改换家族/王国、未来建立家族/王国后自动进入新体系，且不会同时从旧家族/王国领取。
+- 身份替代在静态 NPC 生成阶段执行：`IdentityDefinition.replaces_noble_name` 在同一 `family_id` 内精确匹配并跳过该 NPC 的贵族与部队创建。禁止先生成全部 NPC、再在 UI 隐藏或删除。目标缺失/重名视为坏配置并拒绝创建世界；读档不重跑替代。
+- 个人声望分账户：玩家 `PlayerProfile.prestige`，AI `NobleData.prestige`（字段定义在 `LordData`）。不使用家族/王国声望，不与关系度共用字段，不建立第三份玩家声望副本。
+- 初始值集中在 `PrestigeConfig`（`Data/Prestige/prestige_config.tres`）。新游戏初始化一次；旧存档缺失字段以 `-1` 哨兵标记，由 `WorldContext` 按配置补齐一次，已有值（含 0）不重置、不重复加值。
+- 左上角玩家信息使用独立 `PlayerInfoPanel`，不影响既有顶栏金币/移速/人数布局与 1280 宽度居中的世界时间；面板与子节点全部忽略鼠标，生命值仍只读真实 `UnitData`。
+
+**原因：** 若玩家经济逻辑散落在家族税收/贡金支付/贡金收入三处，容易产生“某处漏算玩家”或“玩家同时按旧家族和新家族领取”。统一成员查询把政治归属解析集中到一处；金币按账户分流而不是另建玩家经济对象，避免出现与现有金币/背包无关的平行资源。声望同理，玩家与 NPC 各有一个字段，避免双写。
+
+**影响：** `FamilyEconomyManager`、`WorldContext`、`WorldInitializer`、`IdentityDefinition`、`PlayerProfile`、`LordData` / `NobleData`、`PrestigeConfig`、`Data/Prestige/prestige_config.tres`、`Data/Identity/Identities/*.tres`、`WorldMap` 左上角 UI、Schema v13、相关测试与系统文档。

@@ -80,6 +80,13 @@ func get_pending_encounter_reason() -> EncounterReason:
 	)) as EncounterReason
 
 
+## 发起遭遇前被拦截部队的 AI 行动快照。
+## 玩家主动接触后选择放行时，用于恢复其原有移动目标/命令，而不是永久停下。
+func get_pending_encounter_resume_state() -> Dictionary:
+	var value: Variant = _pending_player_encounter.get("attacker_resume", {})
+	return (value as Dictionary).duplicate(true) if value is Dictionary else {}
+
+
 ## 只有敌对部队主动追击并成功拦截（ENEMY_PURSUIT）时禁止直接离开。
 ## 玩家主动接近、普通相遇等仍保留原有离开规则。
 static func can_leave_encounter(reason: EncounterReason) -> bool:
@@ -258,6 +265,12 @@ func _begin_pending_player_encounter(
 		"attacker_party_id": attacker.party_id,
 		"target_party_id": target.party_id,
 		"reason": int(reason),
+		"attacker_resume": {
+			"target_position": [attacker.target_position.x, attacker.target_position.y],
+			"movement_state": int(attacker.movement_state),
+			"current_order": int(attacker.current_order),
+			"current_target_id": attacker.current_target_id,
+		},
 	}
 	# 立即停止双方并清除追击/焦点，避免接触后继续推挤或旧指令覆盖战斗状态。
 	_stop_party(attacker.party_id)

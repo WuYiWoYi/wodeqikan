@@ -127,8 +127,19 @@ func get_save_info(slot_name: String) -> Dictionary:
 	var schema_version: int = int(payload.get("schema_version", 0))
 	var world_block := _as_dict(payload.get("world", {}))
 	var player_block := _as_dict(payload.get("player", {}))
+	var time_block := _as_dict(payload.get("time", {}))
 	var parties := _as_dict(payload.get("parties", {}))
 	var settlements := _as_dict(payload.get("settlements", {}))
+	var player_name: String = str(player_block.get("player_name", "")).strip_edges()
+	# 旧存档没有姓名：列表使用稳定的默认显示，不因此拒绝读取。
+	if player_name.is_empty():
+		player_name = "未知人物"
+	var world_elapsed_seconds: float = maxf(
+		0.0, float(time_block.get("world_elapsed_seconds", 0.0))
+	)
+	var play_days: int = int(
+		TimeManager.get_date_parts(world_elapsed_seconds).get("total_days", 0)
+	) + 1
 	var world_id: String = str(world_block.get("world_id", ""))
 	var player_party_id: String = str(
 		payload.get("player_party_id", player_block.get("party_id", ""))
@@ -147,6 +158,8 @@ func get_save_info(slot_name: String) -> Dictionary:
 		"schema_version": schema_version,
 		"world_id": world_id,
 		"player_party_id": player_party_id,
+		"player_name": player_name,
+		"play_days": play_days,
 		"valid": valid,
 		"path": path,
 	}

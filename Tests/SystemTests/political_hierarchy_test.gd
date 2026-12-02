@@ -147,7 +147,7 @@ func _test_houses_and_kingdoms() -> void:
 
 	var expected_members: Dictionary = {
 		# 埃克托家族为 4 名配置贵族 + 默认身份玩家。
-		HOUSE_BURKNANIA: 4, HOUSE_ODESTER: 3, HOUSE_EKTOR: 5,
+		HOUSE_BURKNANIA: 4, HOUSE_ODESTER: 3, HOUSE_EKTOR: 4,
 		HOUSE_BAFLE: 2, HOUSE_BARI: 3, HOUSE_FRANI: 4, HOUSE_DINDANI: 2,
 		HOUSE_KONLIA: 2, HOUSE_MIQIQI: 3, HOUSE_VAILA: 2, HOUSE_LORIAK: 4,
 		HOUSE_OLIN: 2, HOUSE_MOXIXI: 2, HOUSE_ROSVIK: 4, HOUSE_TAINA: 4,
@@ -167,11 +167,11 @@ func _test_houses_and_kingdoms() -> void:
 		for noble: NobleData in house_nobles:
 			if noble != null and not noble.is_player_lord:
 				npc_members += 1
-	# 51 名 NPC 贵族 + 默认身份玩家。
-	_check(npc_members == 51, "17 个家族共 51 名 NPC 贵族")
-	_check(total_members == 52, "家族成员合计包含玩家 1 名")
-	_check(_context.noble_manager.get_all_nobles().size() == 52,
-		"世界共 52 名贵族（含玩家）")
+	# 默认身份替代埃克托家族一名预设骑士：50 名 NPC 贵族 + 玩家。
+	_check(npc_members == 50, "17 个家族共 50 名 NPC 贵族")
+	_check(total_members == 51, "家族成员合计包含玩家 1 名")
+	_check(_context.noble_manager.get_all_nobles().size() == 51,
+		"世界共 51 名贵族（含玩家）")
 
 	# 17 个家族的正式领袖姓名。
 	var expected_leaders: Dictionary = {
@@ -257,10 +257,10 @@ func _test_noble_parties() -> void:
 				party.leader_noble_id == noble.lord_id,
 				"部队记录指挥贵族: %s" % party.party_name
 			)
-	_check(_context.noble_manager.get_all_nobles().size() == 52,
-		"世界中存在 52 名贵族（51 NPC + 玩家）")
-	_check(_context.party_manager.get_all_parties().size() == 56,
-		"世界共 56 支部队（51 贵族 + 玩家 + 商队 + 3 强盗）")
+	_check(_context.noble_manager.get_all_nobles().size() == 51,
+		"世界中存在 51 名贵族（50 NPC + 玩家）")
+	_check(_context.party_manager.get_all_parties().size() == 55,
+		"世界共 55 支部队（50 贵族 + 玩家 + 商队 + 3 强盗）")
 
 	# 上下级关系不能自我引用或形成循环。
 	for noble: NobleData in _context.noble_manager.get_all_nobles():
@@ -377,10 +377,10 @@ func _test_relations() -> void:
 
 func _test_save_roundtrip() -> void:
 	var save := _context.to_save_data()
-	_check(save.schema_version == 11, "存档版本为 v11")
+	_check(save.schema_version == 13, "存档版本为 v13")
 	_check(save.houses.size() == 17, "存档包含 17 个正式家族")
 	_check(save.kingdoms.size() == 6, "存档包含 6 个王国")
-	_check(save.nobles.size() == 52, "存档包含 52 名贵族")
+	_check(save.nobles.size() == 51, "存档包含 51 名贵族")
 	_check(save.player.get("player_house_id", "") == HOUSE_EKTOR, "存档记录玩家家族")
 	_check(save.player.get("identity_id", "") == "IDENTITY_EKTOR_SECOND_SON",
 		"存档记录身份选择结果")

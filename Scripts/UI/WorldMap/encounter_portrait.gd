@@ -22,6 +22,8 @@ var _unit: UnitData = null
 var _viewport_container: SubViewportContainer = null
 var _viewport: SubViewport = null
 var _visual: UnitVisual = null
+## 当前预览画布尺寸；默认保持遭遇对话的 180×220。
+var _portrait_size: Vector2 = PORTRAIT_SIZE
 
 
 func _init() -> void:
@@ -34,6 +36,32 @@ func _init() -> void:
 
 func setup(unit_manager: UnitManager) -> void:
 	_unit_manager = unit_manager
+
+
+## 调整预览尺寸，供家族/百科等列表与详情复用同一角色美术。
+## scale_override <= 0 时按高度与默认 180×220 的比例自动换算。
+func configure_preview(portrait_size: Vector2, scale_override: float = 0.0) -> void:
+	if portrait_size.x <= 0.0 or portrait_size.y <= 0.0:
+		return
+	_portrait_size = portrait_size
+	custom_minimum_size = portrait_size
+	clip_contents = true
+	var factor: float = scale_override
+	if factor <= 0.0:
+		factor = PREVIEW_SCALE * portrait_size.y / PORTRAIT_SIZE.y
+	if _viewport_container != null:
+		# 预览尺寸与 SubViewport 一致；关闭 stretch 后允许调整画布尺寸。
+		_viewport_container.stretch = false
+	if _viewport != null:
+		_viewport.size = Vector2i(
+			maxi(1, int(portrait_size.x)), maxi(1, int(portrait_size.y))
+		)
+	if _visual != null:
+		_visual.scale = Vector2(factor, factor)
+		_visual.position = Vector2(
+			portrait_size.x * 0.5, portrait_size.y * 0.918
+		)
+	queue_redraw()
 
 
 ## 显示领袖角色；无效单位（null / 已阵亡）自动回退到默认剪影。
@@ -71,7 +99,7 @@ func _draw() -> void:
 		return
 	var area: Vector2 = size
 	if area.x <= 0.0 or area.y <= 0.0:
-		area = PORTRAIT_SIZE
+		area = _portrait_size
 	var center := Vector2(area.x * 0.5, area.y * 0.5)
 	draw_rect(Rect2(Vector2.ZERO, area), FALLBACK_BACKGROUND, true)
 	draw_rect(Rect2(Vector2.ZERO, area), FALLBACK_BORDER, false, 2.0)

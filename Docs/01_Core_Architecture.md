@@ -123,7 +123,9 @@ GameManager (Autoload)
 | `LordManager` | `LordData` 增删查、玩家领主查询、部队引用校验、序列化 | AI 决策、封地分配、UI |
 | `NobleManager` | `NobleData` 增删查、爵位/宗主/领袖/国王校验、独立部队绑定、领袖死亡选举 | 家族/王国聚合决策、UI |
 | `HouseManager` | `HouseData` 增删查、领袖/贵族/封地成员关系、家族按旗帜映射 | 王国战争决策、UI |
-| `KingdomManager` | `KingdomData` 增删查、统治家族/国王/附庸、敌对关系、战争传播 | 外交 UI、战役指挥 |
+| `KingdomManager` | `KingdomData` 增删查、统治家族/国王/附庸、对称战争/结盟关系、战争传播 | 和平/战争指数、贡金结算、外交 UI、战役指挥 |
+| `DiplomacyManager` | 每对王国一条双边记录、双向和平/战争指数、道路接壤判定、每日自动宣战/议和、贡金协议与战争指数损失 | 修改 `KingdomManager` 的战争权威字段（除 `declare_war/end_war` 接口外）、UI |
+| `FamilyEconomyManager` | 家族税收每日发放、贡金按有效 AI 领主分摊/收取、家族/王国财政兜底 | 决定税率、修改封地税收缓存、UI |
 | `FactionManager` | 阵营与政治身份的统一关系查询（敌对/友好/中立）、玩家关系接口、玩家主动宣战记录与存档 | 修改家族/王国静态数据 |
 | `FiefRecruitmentManager` | 封地归属校验、采邑储备/补充、成组征召、资源成本、税收缓存 | UI、场景节点、世界日志 |
 | `AdventurerRecruitmentManager` | 村庄候选人池、刷新、按 tier 定价招募、离开清理 | UI、场景节点、AI |
@@ -350,7 +352,9 @@ Continue / Load Game
 | `settlement_entered` | `settlement_id`, `party_id` | `WorldMap` | 世界日志 |
 | `settlement_exited` | `settlement_id`, `party_id` | `VillageScene` | 世界日志 |
 | `battle_started` | `battle_id` | `BattleManager` | UI、场景控制器、音频 |
+| `battle_result_finalized` | `battle_id`, `result_data`（`BattleResultData`） | `BattleManager.finish_battle()` | `DiplomacyManager`（阵亡/领主被俘战争指数）；只在回调期间读取，不长期保存 |
 | `battle_finished` | `battle_id`, `result` | `BattleManager` | UI、世界模拟 |
+| `kingdom_diplomacy_changed` | `kingdom_a_id`, `kingdom_b_id` | `DiplomacyManager`（宣战/议和/贡金/指数变化） | 王国系统界面、世界日志等事实订阅者 |
 | `battle_participant_joined` | `battle_id`, `party_id`, `side_index` | `BattleManager` | UI、统计、后续战斗场景 |
 | `party_reinforced` | `battle_id`, `party_id`, `noble_id`, `side_index` | `BattleManager`（`try_join_battle` / `add_reinforcement`） | 战斗场景增援表现、日志、统计 |
 | `fief_recruited` | `recruiter_party_id`, `settlement_id`, `groups`, `is_player_recruiter` | `FiefRecruitmentManager` | 世界日志、部队 UI |

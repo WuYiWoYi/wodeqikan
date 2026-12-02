@@ -1,0 +1,8 @@
+[gd_resource type="Resource" script_class="PrestigeConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Config/prestige_config.gd" id="1_prestige"]
+
+[resource]
+script = ExtResource("1_prestige")
+player_starting_prestige = 100
+npc_lord_starting_prestige = 100

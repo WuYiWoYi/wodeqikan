@@ -24,6 +24,9 @@ var overlord_house_id: String = ""
 ## 家族旗帜/徽章配置 ID。当前与 FamilyRegistry.family_id 对齐。
 var banner_id: String = ""
 var is_player_house: bool = false
+## 家族财政兜底账户：没有有效 AI 领主时，领地税收暂存于此。
+## 只由 FamilyEconomyManager 写入，不替代任何领主的 PartyData.gold。
+var treasury_gold: float = 0.0
 
 
 func has_leader() -> bool:
@@ -49,6 +52,7 @@ func to_dict() -> Dictionary:
 		"overlord_house_id": overlord_house_id,
 		"banner_id": banner_id,
 		"is_player_house": is_player_house,
+		"treasury_gold": treasury_gold,
 	}
 
 
@@ -61,6 +65,10 @@ static func from_dict(data: Dictionary) -> HouseData:
 	house.overlord_house_id = str(data.get("overlord_house_id", ""))
 	house.banner_id = str(data.get("banner_id", ""))
 	house.is_player_house = bool(data.get("is_player_house", false))
+	# 旧存档没有家族财政字段：按 0 恢复，不补发历史税收。
+	house.treasury_gold = GoldUtils.normalize(
+		float(data.get("treasury_gold", 0.0))
+	)
 
 	var noble_values: Variant = data.get("noble_ids", [])
 	if noble_values is Array:

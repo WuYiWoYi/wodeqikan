@@ -24,6 +24,9 @@ var current_target_settlement_id: String = ""
 ## 对其他领主的个人关系：{ lord_id: -100..100 }
 var relationships: Dictionary = {}
 var is_alive: bool = true
+## 个人声望；每名 AI 贵族独立持有，非家族/王国共享资源。
+## -1 仅用于旧存档缺失字段的迁移哨兵，读档后按配置补齐。
+var prestige: int = 0
 
 
 func get_relationship(other_lord_id: String) -> int:
@@ -47,6 +50,7 @@ func to_dict() -> Dictionary:
 		"current_target_settlement_id": current_target_settlement_id,
 		"relationships": relationships.duplicate(true),
 		"is_alive": is_alive,
+		"prestige": maxi(0, prestige),
 	}
 
 
@@ -64,6 +68,7 @@ static func from_dict(data: Dictionary) -> LordData:
 		data.get("current_target_settlement_id", "")
 	)
 	lord.is_alive = bool(data.get("is_alive", true))
+	lord.prestige = int(data.get("prestige", -1))
 
 	var relationships_value: Variant = data.get("relationships", {})
 	if relationships_value is Dictionary:

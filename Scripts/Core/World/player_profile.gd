@@ -7,6 +7,9 @@ extends RefCounted
 
 ## 金币允许小数；所有写入统一经过 GoldUtils 归一到两位小数。
 var gold: float = 0.0
+## 玩家个人声望；与金币、物品栏一样属于玩家唯一账户，不另建平行资源。
+## -1 仅作为旧存档缺失字段的迁移哨兵，读档后由声望配置补齐为非负初始值。
+var prestige: int = 0
 var _data: InventoryData = InventoryData.new()
 
 ## 出现过的物品 ID 列表（兼容旧存档与 UI 枚举）。
@@ -28,6 +31,13 @@ func add_gold(amount: float) -> void:
 	if amount <= 0.0:
 		return
 	gold = GoldUtils.normalize(gold + amount)
+
+
+## 本次只增加声望，不实现消耗/上限；非法负数忽略。
+func add_prestige(amount: int) -> void:
+	if amount <= 0:
+		return
+	prestige = maxi(0, prestige) + amount
 
 
 ## 查询金币是否足够；允许小数金额。
@@ -155,6 +165,7 @@ func restore_from(other: PlayerProfile) -> void:
 	if other == null:
 		return
 	gold = GoldUtils.normalize(other.gold)
+	prestige = other.prestige
 	_data = other._data
 
 
@@ -166,6 +177,7 @@ func restore_from(other: PlayerProfile) -> void:
 func to_dict() -> Dictionary:
 	var payload: Dictionary = {
 		"gold": gold,
+		"prestige": maxi(0, prestige),
 		"inventory": inventory.duplicate(),
 		"inventory_counts": item_counts.duplicate(true),
 	}
@@ -185,6 +197,8 @@ func to_dict() -> Dictionary:
 static func from_dict(data: Dictionary) -> PlayerProfile:
 	var profile := PlayerProfile.new()
 	profile.gold = GoldUtils.normalize(float(data.get("gold", 0.0)))
+	# 旧存档没有声望字段时保留 -1，由 WorldContext 按配置初始化一次。
+	profile.prestige = int(data.get("prestige", -1))
 	profile._data = InventoryData.from_dict(data)
 	profile._data.migrate_legacy_mount_counts()
 	profile._data.migrate_legacy_instance_counts()

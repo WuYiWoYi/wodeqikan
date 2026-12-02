@@ -100,7 +100,7 @@ func _run() -> void:
 	)
 
 	await get_tree().process_frame
-	var panel := _find_panel("PlayerEncounterPanel")
+	var panel := _find_panel("EncounterDialoguePanel")
 	_check(panel != null and panel.visible, "弹出战斗选择界面")
 	_check(
 		is_zero_approx(TimeManager.get_effective_world_scale()),
@@ -113,10 +113,12 @@ func _run() -> void:
 		"遭遇界面不改变基础倍率"
 	)
 	if panel != null and panel.visible:
-		var retreat := panel.find_child("EncounterLeaveButton", true, false) as Button
-		_check(retreat != null, "提供撤退选项")
-		if retreat != null:
-			retreat.pressed.emit()
+		var release := _find_choice_button(panel, "那好吧，你们走你们的路")
+		_check(release != null, "玩家主动接触时提供放行选项")
+		if release != null:
+			release.pressed.emit()
+			await get_tree().process_frame
+			panel.continue_requested.emit()
 	await get_tree().process_frame
 	_check(panel != null and not panel.visible, "撤退后关闭遭遇界面")
 	_check(
@@ -130,9 +132,13 @@ func _run() -> void:
 		"撤退后恢复基础倍率"
 	)
 	_check(
-		_player.movement_state == PartyData.MovementState.IDLE
-		and _bandit.movement_state == PartyData.MovementState.IDLE,
-		"撤退后不会留下永久移动中的部队"
+		_player.movement_state == PartyData.MovementState.IDLE,
+		"撤退后玩家不会停留在移动状态"
+	)
+	_check(
+		_bandit.movement_state == PartyData.MovementState.MOVING
+		and _bandit.target_position.distance_to(Vector2(2500.0, 1200.0)) < 1.0,
+		"放行劫匪后恢复其拦截前的移动目标"
 	)
 
 	# 阶段 10 补充：地图点击、目标变向、目标参战、战后冷却与 AI 恢复。
@@ -167,13 +173,15 @@ func _run() -> void:
 		"离开范围后再次接近可以重新触发"
 	)
 	await get_tree().process_frame
-	panel = _find_panel("PlayerEncounterPanel")
+	panel = _find_panel("EncounterDialoguePanel")
 	if panel == null or not panel.visible:
 		return
-	var fight := panel.find_child("EncounterFightButton", true, false) as Button
-	_check(fight != null, "重新触发后存在战斗按钮")
+	var fight := _find_choice_button(panel, "你觉得能够骗得了我")
+	_check(fight != null, "重新触发后存在战斗选项")
 	if fight != null:
 		fight.pressed.emit()
+		await get_tree().process_frame
+		panel.continue_requested.emit()
 	for i: int in range(8):
 		await get_tree().process_frame
 
@@ -432,13 +440,21 @@ func _clear_decline_latch() -> void:
 
 func _dismiss_encounter_panel() -> void:
 	await get_tree().process_frame
-	var panel := _find_panel("PlayerEncounterPanel")
+	var panel := _find_panel("EncounterDialoguePanel")
 	if panel != null and panel.visible:
 		# 测试清理直接走取消入口；AI 主动拦截不允许撤退，不能依赖撤退按钮。
 		_map.call("cancel_player_encounter")
 		await get_tree().process_frame
 	else:
 		_context.encounter_manager.clear_pending_player_encounter()
+
+
+func _find_choice_button(panel: PanelContainer, text: String) -> Button:
+	for node: Node in panel.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button != null and button.text == text:
+			return button
+	return null
 
 
 func _make_temp_party(

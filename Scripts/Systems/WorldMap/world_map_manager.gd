@@ -47,6 +47,14 @@ func bind_terrain(value: WorldTerrain) -> void:
 	_party_paths.clear()
 
 
+## 玩家移动指令的目标预检：绑定地形时必须落在可通行区域。
+## 未绑定地形的旧存档/测试世界保持原有行为，不做额外限制。
+func is_passable_position(position: Vector2) -> bool:
+	if terrain == null:
+		return true
+	return terrain.is_passable(position)
+
+
 func set_party_target(party_id: String, target: Vector2) -> bool:
 	if _party_manager == null:
 		return false

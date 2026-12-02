@@ -229,7 +229,9 @@ const FAMILY_PATROL_RADIUS: float = 200.0
 
 ## 返回是否创建成功。
 static func create_new_world(
-	context: WorldContext, identity: IdentityDefinition = null
+	context: WorldContext,
+	identity: IdentityDefinition = null,
+	player_name: String = ""
 ) -> bool:
 	if context == null:
 		return false
@@ -238,6 +240,9 @@ static func create_new_world(
 	if identity == null or not identity.validate():
 		push_error("新游戏身份配置无效，无法创建世界")
 		return false
+	# 姓名只接受 UI 校验后的 1–16 字符；空字符串保持旧测试入口行为。
+	var resolved_player_name: String = player_name.strip_edges()
+	context.player_name = resolved_player_name
 
 	context.world_id = context.id_generator.next_id(IdGenerator.WORLD)
 	context.world_created_at = Time.get_datetime_string_from_system()
@@ -293,8 +298,8 @@ static func create_new_world(
 	)
 
 	# 每个家族按显式配置生成全部指定贵族；每位贵族独立指挥一支家族部队。
-	# 家族领袖只由 nobles 中 leader=true 的成员担任。若玩家身份直接接管该家族，
-	# 配置中的原领袖仍作为普通成员存在，随后由玩家接管领袖标记。
+	# 身份可明确替代同一家族中的一名预设贵族：被替代者在创建部队与贵族记录前
+	# 直接跳过，保证玩家加入后成员数不增加、没有重复领袖或孤儿部队。
 	var family_leader_nobles: Dictionary = {}
 	# 家族部队初始位置共享一份占位表与建筑坐标表，保证同一家族的部队
 	# 自然散布在驻地附近、不同家族之间也不会明显重叠。
@@ -324,10 +329,32 @@ static func create_new_world(
 		var player_takes_house: bool = identity.family_system_enabled \
 			and identity.starts_as_house_leader and identity.family_id == family_id
 		var noble_specs: Array = spec["nobles"] as Array
+		# 只允许同一家族按完整姓名精确替代一名预设成员；目标缺失或重名时
+		# 视为坏配置并拒绝创建世界，避免静默多生成或少生成成员。
+		var replacement_target: String = identity.replaces_noble_name.strip_edges() \
+			if identity.family_system_enabled and identity.family_id == family_id else ""
+		if not replacement_target.is_empty():
+			var target_count: int = 0
+			for candidate: Dictionary in noble_specs:
+				if str(candidate.get("name", "")) == replacement_target:
+					target_count += 1
+			if target_count != 1:
+				push_error(
+					"身份 %s 的替代目标 %s 在家族 %s 中匹配 %d 次，必须恰好 1 次"
+					% [identity.identity_id, replacement_target, family_id, target_count]
+				)
+				return false
 		for index: int in range(noble_specs.size()):
 			var noble_spec: Dictionary = noble_specs[index] as Dictionary
 			var noble_name: String = str(noble_spec["name"])
 			var configured_leader: bool = bool(noble_spec.get("leader", false))
+			if not replacement_target.is_empty() and noble_name == replacement_target:
+				continue
+			# 兼容未显式填写替代目标的领袖身份：玩家接管家族时不再生成原领袖，
+			# 由下方玩家贵族承担唯一的家族领袖。
+			if player_takes_house and configured_leader \
+					and replacement_target.is_empty():
+				continue
 			var is_house_leader: bool = configured_leader and not player_takes_house
 			var party_name: String = "%s骑士" % short_name if configured_leader \
 				else "%s骑士" % noble_name
@@ -364,6 +391,8 @@ static func create_new_world(
 			if noble == null:
 				push_error("贵族创建失败: %s" % noble_name)
 				return false
+			# 每名 AI 贵族拥有独立个人声望；初始值统一来自声望配置资源。
+			noble.prestige = context.get_default_npc_prestige()
 			party.leader_noble_id = noble.lord_id
 			if is_house_leader:
 				family_leader_nobles[family_id] = noble
@@ -391,6 +420,8 @@ static func create_new_world(
 	context.adventurer_recruitment_manager.player_party_id = player_party.party_id
 	context.mercenary_manager.set_player_party_id(player_party.party_id)
 	context.captivity_manager.set_player_party_id(player_party.party_id)
+	context.diplomacy_manager.set_player_party_id(player_party.party_id)
+	context.family_economy_manager.set_player_party_id(player_party.party_id)
 
 	context.player_identity_id = identity.identity_id
 	context.player_identity_category_id = identity.category_id
@@ -407,8 +438,11 @@ static func create_new_world(
 		player_house.is_player_house = true
 		context.player_house_id = player_house_id
 		player_party.family_id = identity.family_id
+		# 玩家输入姓名优先；未提供时保持原身份显示名，兼容测试与旧入口。
+		var noble_display_name: String = resolved_player_name \
+			if not resolved_player_name.is_empty() else identity.display_name
 		var player_noble: NobleData = context.noble_manager.create_noble(
-			identity.display_name,
+			noble_display_name,
 			PLAYER_FACTION_ID,
 			player_party.party_id,
 			player_house_id,
@@ -547,6 +581,8 @@ static func create_new_world(
 		return false
 	# 雇佣兵池在所有城镇与酒馆归属建立后首次生成；读档不经过这里。
 	context.mercenary_manager.initialize_world(true)
+	# 外交记录从第 0 天开始建立；首次税收/指数结算发生在第 1 个游戏日。
+	context.diplomacy_manager.initialize_new_world(0)
 
 	return context.is_valid_world()
 
@@ -1181,6 +1217,8 @@ static func _populate_player_party(
 		context.player_profile.add_gold(
 			PLAYER_STARTING_GOLD - context.player_profile.gold
 		)
+	# 新游戏玩家初始声望只在这里写入一次，读档不重跑本函数。
+	context.player_profile.prestige = context.get_default_player_prestige()
 	var hero_config: UnitConfig = load(PLAYER_HERO_CONFIG_PATH) as UnitConfig
 	var archer_militia: UnitConfig = load(ARCHER_MILITIA_CONFIG_PATH) as UnitConfig
 	var archer_trained: UnitConfig = load(ARCHER_TRAINED_CONFIG_PATH) as UnitConfig
@@ -1234,6 +1272,9 @@ static func _populate_player_party(
 		# 玩家角色是“身份”，由 is_player_character 表示；当前控制权仍由
 		# BattleScene 在运行时决定。玩家部队的领袖也通过统一字段记录。
 		if unit.is_player_character:
+			var custom_name: String = context.player_name.strip_edges()
+			if not custom_name.is_empty():
+				unit.display_name = custom_name
 			party.leader_unit_id = unit.unit_id
 			context.player_unit_id = unit.unit_id
 

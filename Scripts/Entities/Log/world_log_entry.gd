@@ -19,6 +19,17 @@ enum EventType {
 	KINGDOM_PENDING,
 	## 玩家在村庄/城镇市场成功完成的交易；NPC 交易不写入世界日志。
 	PLAYER_TRADE,
+	## 王国外交状态与贡金协议的重要变化。
+	DIPLOMACY_WAR_DECLARED,
+	DIPLOMACY_PEACE_OFFERED,
+	DIPLOMACY_PEACE_REJECTED,
+	DIPLOMACY_PEACE_TREATY,
+	DIPLOMACY_TRIBUTE_STARTED,
+	DIPLOMACY_TRIBUTE_COMPLETED,
+	DIPLOMACY_TRIBUTE_CANCELLED,
+	DIPLOMACY_TRIBUTE_SHORTAGE,
+	DIPLOMACY_LORD_CAPTURED,
+	DIPLOMACY_SETTLEMENT_LOST,
 }
 
 var event_type: EventType = EventType.OTHER
@@ -42,7 +53,7 @@ static func from_dict(data: Dictionary) -> WorldLogEntry:
 	var entry := WorldLogEntry.new()
 	var type_value: int = int(data.get("event_type", EventType.OTHER))
 	if type_value < int(EventType.OTHER) \
-			or type_value > int(EventType.PLAYER_TRADE):
+			or type_value > int(EventType.DIPLOMACY_SETTLEMENT_LOST):
 		type_value = int(EventType.OTHER)
 	entry.event_type = type_value as EventType
 	entry.world_time_seconds = float(data.get("world_time_seconds", 0.0))

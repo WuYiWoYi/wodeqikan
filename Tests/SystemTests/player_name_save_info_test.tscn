@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Tests/SystemTests/player_name_save_info_test.gd" id="1_name_save"]
+
+[node name="PlayerNameSaveInfoTest" type="Node"]
+script = ExtResource("1_name_save")

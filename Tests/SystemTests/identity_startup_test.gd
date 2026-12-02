@@ -22,6 +22,8 @@ const CASES: Array[Dictionary] = [
 		"noble": true,
 		"leader": false,
 		"rank": 1,
+		"replaced": "阿马里·德·埃克托",
+		"npc_house_count": 3,
 	},
 	{
 		"identity_id": "IDENTITY_DORAMAN_MERCENARY",
@@ -42,6 +44,8 @@ const CASES: Array[Dictionary] = [
 		"noble": true,
 		"leader": false,
 		"rank": 1,
+		"replaced": "戈弗雷",
+		"npc_house_count": 1,
 	},
 	{
 		"identity_id": "IDENTITY_FRANI_MERCHANT",
@@ -62,6 +66,8 @@ const CASES: Array[Dictionary] = [
 		"noble": true,
 		"leader": true,
 		"rank": 3,
+		"replaced": "瓦尔登",
+		"npc_house_count": 1,
 	},
 	{
 		"identity_id": "IDENTITY_ROGUE_KNIGHT",
@@ -124,6 +130,8 @@ func _test_identity_case(case: Dictionary) -> void:
 		return
 	_test_spawn(context, case)
 	_test_identity_binding(context, case)
+	_test_identity_replacement(context, case)
+	_test_prestige_initialization(context, case)
 	_test_world_cleanup(context, case)
 	_test_save_roundtrip(context, case)
 	_destroy_world(context)
@@ -225,6 +233,84 @@ func _test_identity_binding(context: WorldContext, case: Dictionary) -> void:
 		)
 
 
+## 身份替代必须在数据生成阶段完成：目标 NPC 与其部队都不存在，
+## 玩家作为唯一新增成员加入；领袖身份仍唯一，其他成员保持不变。
+func _test_identity_replacement(context: WorldContext, case: Dictionary) -> void:
+	if not bool(case["noble"]):
+		return
+	var identity_id: String = str(case["identity_id"])
+	var house_id: String = str(case["house"])
+	var replaced_name: String = str(case.get("replaced", ""))
+	var expected_npcs: int = int(case.get("npc_house_count", 0))
+	var nobles := context.house_manager.get_house_nobles(house_id, false)
+	_check(
+		nobles.size() == expected_npcs + 1,
+		"替代后家族成员数正确: %s" % identity_id
+	)
+	var npc_count: int = 0
+	var leader_count: int = 0
+	var party_ids: Dictionary = {}
+	for noble: NobleData in nobles:
+		_check(
+			not party_ids.has(noble.party_id),
+			"家族成员部队唯一: %s" % noble.display_name
+		)
+		party_ids[noble.party_id] = true
+		if noble.is_house_leader:
+			leader_count += 1
+		if noble.is_player_lord:
+			continue
+		npc_count += 1
+		_check(
+			noble.display_name != replaced_name,
+			"被替代的预设贵族未生成: %s" % identity_id
+		)
+		_check(
+			context.party_manager.get_party(noble.party_id) != null,
+			"保留 NPC 的部队存在: %s" % noble.display_name
+		)
+	_check(npc_count == expected_npcs, "NPC 成员数恰好减少一名: %s" % identity_id)
+	_check(leader_count == 1, "家族领袖唯一: %s" % identity_id)
+	var leader := context.house_manager.get_house_leader(house_id)
+	var player_noble := context.get_player_noble()
+	_check(leader != null and player_noble != null, "领袖与玩家贵族都存在: %s" % identity_id)
+	if leader == null or player_noble == null:
+		return
+	if bool(case["leader"]):
+		_check(leader == player_noble, "玩家成为真实家族领袖: %s" % identity_id)
+	else:
+		_check(leader != player_noble, "非领袖身份保留原 NPC 领袖: %s" % identity_id)
+		_check(
+			player_noble.liege_noble_id == leader.lord_id,
+			"玩家效忠当前家族领袖: %s" % identity_id
+		)
+	_check(
+		context.party_manager.get_party(player_noble.party_id) != null
+			and player_noble.party_id == context.player_party_id,
+		"玩家贵族绑定真实玩家部队: %s" % identity_id
+	)
+
+
+func _test_prestige_initialization(
+	context: WorldContext, case: Dictionary
+) -> void:
+	var identity_id: String = str(case["identity_id"])
+	var player_default: int = context.get_default_player_prestige()
+	var npc_default: int = context.get_default_npc_prestige()
+	_check(player_default >= 0 and npc_default >= 0, "声望初始值来自配置且非负")
+	_check(
+		context.get_player_prestige() == player_default,
+		"新游戏玩家获得配置初始声望: %s" % identity_id
+	)
+	for noble: NobleData in context.noble_manager.get_all_nobles():
+		if noble.is_player_lord:
+			continue
+		_check(
+			noble.prestige == npc_default,
+			"AI 贵族独立获得配置初始声望: %s" % noble.display_name
+		)
+
+
 func _test_world_cleanup(context: WorldContext, case: Dictionary) -> void:
 	_check(context.house_manager.get_all_houses().size() == EXPECTED_HOUSE_COUNT,
 		"世界中不存在额外玩家测试家族")
@@ -251,7 +337,19 @@ func _test_world_cleanup(context: WorldContext, case: Dictionary) -> void:
 
 func _test_save_roundtrip(context: WorldContext, case: Dictionary) -> void:
 	var identity_id: String = str(case["identity_id"])
+	# 使用非默认值，验证读档不是重新按配置发一遍初始声望。
+	context.player_profile.prestige = 321
+	var npc_probe: NobleData = null
+	for noble: NobleData in context.noble_manager.get_all_nobles():
+		if not noble.is_player_lord:
+			noble.prestige = 77
+			npc_probe = noble
+			break
 	var save := context.to_save_data()
+	_check(
+		int(save.player.get("prestige", -1)) == 321,
+		"存档保存玩家个人声望: %s" % identity_id
+	)
 	_check(save.player.get("identity_id", "") == identity_id,
 		"存档保存身份 ID: %s" % identity_id)
 	_check(save.player.get("player_house_id", "") == str(case["house"]),
@@ -264,6 +362,16 @@ func _test_save_roundtrip(context: WorldContext, case: Dictionary) -> void:
 	restored.name = "IdentityStartupRestored"
 	add_child(restored)
 	_check(restored.load_from_save_data(parsed), "读档成功: %s" % identity_id)
+	_check(
+		restored.get_player_prestige() == 321,
+		"读档恢复玩家声望且不重复发放: %s" % identity_id
+	)
+	if npc_probe != null:
+		var restored_npc := restored.noble_manager.get_noble(npc_probe.lord_id)
+		_check(
+			restored_npc != null and restored_npc.prestige == 77,
+			"读档恢复 AI 贵族个人声望: %s" % identity_id
+		)
 	if not bool(case["noble"]):
 		_check(restored.get_player_house() == null, "平民读档后仍无家族: %s" % identity_id)
 		_check(restored.get_player_noble() == null, "平民读档后不被补成贵族: %s" % identity_id)
@@ -274,6 +382,14 @@ func _test_save_roundtrip(context: WorldContext, case: Dictionary) -> void:
 		_check(noble != null, "贵族读档后恢复玩家贵族: %s" % identity_id)
 		if noble != null:
 			_check(noble.house_id == str(case["house"]), "读档恢复家族归属: %s" % identity_id)
+			# 读档不重跑身份替换：家族成员数保持存档时的结果。
+			var restored_members := restored.house_manager.get_house_nobles(
+				str(case["house"]), false
+			)
+			_check(
+				restored_members.size() == int(case.get("npc_house_count", 0)) + 1,
+				"读档不重复执行身份替代: %s" % identity_id
+			)
 			if bool(case["leader"]):
 				var kingdom_id: String = str(case["kingdom"])
 				if kingdom_id.is_empty():

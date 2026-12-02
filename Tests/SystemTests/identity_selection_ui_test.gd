@@ -293,10 +293,33 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check_page("PreviewPage")
 
+	# 姓名缺失或仅空白时不能开始游戏；有效姓名同步到预览。
+	var name_edit := _node("PlayerNameEdit") as LineEdit
+	_check(name_edit != null, "预览层提供玩家姓名输入")
+	_check(_button("ConfirmButton").disabled, "未输入姓名时禁用开始游戏")
+	if name_edit != null:
+		name_edit.text = "   "
+		name_edit.text_changed.emit(name_edit.text)
+		await get_tree().process_frame
+		_check(_button("ConfirmButton").disabled, "仅空白姓名不能开始游戏")
+		name_edit.text = "  测试勇者  "
+		name_edit.text_changed.emit(name_edit.text)
+		await get_tree().process_frame
+		_check(
+			_label("PreviewPlayerNameLabel").text.contains("测试勇者"),
+			"姓名预览去除首尾空白"
+		)
+		_check(not _button("ConfirmButton").disabled, "有效姓名允许开始游戏")
+
 	# 只有预览层确认才创建世界并进入大地图。
 	_button("ConfirmButton").pressed.emit()
 	await _wait_scene_change()
 
+	_check(
+		GameManager.world_context != null
+		and GameManager.world_context.get_player_name() == "测试勇者",
+		"玩家姓名写入世界上下文"
+	)
 	_check(
 		GameManager.player_identity_id == "IDENTITY_FRANI_MERCHANT",
 		"确认传递身份 ID"

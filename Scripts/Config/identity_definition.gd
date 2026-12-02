@@ -36,6 +36,10 @@ extends Resource
 ## 开局贵族爵位（NobleData.Rank：1 骑士、2 男爵、3 公爵）。
 ## 平民或非贵族身份为 0，不创建贵族记录。
 @export var starting_rank: int = 0
+## 新游戏生成家族成员时，被玩家身份明确替代的同名预设贵族。
+## 只在同一 family_id 的静态成员表中按完整姓名精确匹配；空表示不替代。
+## 被替代者不会生成贵族记录或独立部队，避免玩家加入后出现重复成员/孤儿部队。
+@export var replaces_noble_name: String = ""
 
 @export_category("Ordering")
 ## 同一文化、同一身份类型内的显示顺序，升序。

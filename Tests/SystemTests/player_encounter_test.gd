@@ -97,36 +97,41 @@ func _run() -> void:
 		"遭遇对话不改变基础世界倍率"
 	)
 
-	var name_label := panel.find_child("EncounterPartyNameLabel", true, false) as Label
-	var faction_label := panel.find_child("EncounterFactionLabel", true, false) as Label
-	var troop_label := panel.find_child("EncounterTroopLabel", true, false) as Label
-	var description := panel.find_child("EncounterDescriptionLabel", true, false) as Label
-	_check(name_label != null and name_label.text == bandit.party_name, "显示敌对部队名称")
-	_check(faction_label != null and faction_label.text.contains("强盗"), "显示敌对阵营")
+	var name_label := panel.find_child("DialogueSpeakerLabel", true, false) as Label
+	var meta_label := panel.find_child("DialogueMetaLabel", true, false) as Label
+	var description := panel.find_child("DialogueTextLabel", true, false) as Label
 	_check(
-		troop_label != null and troop_label.text.contains(str(bandit.member_unit_ids.size())),
+		name_label != null and name_label.text == _party_leader_name(context, bandit),
+		"显示敌对部队领袖名称"
+	)
+	_check(meta_label != null and meta_label.text.contains("强盗"), "显示敌对阵营")
+	_check(
+		meta_label != null and meta_label.text.contains(str(bandit.member_unit_ids.size())),
 		"显示敌对部队人数"
 	)
-	_check(description != null and description.text.contains("财物"), "显示强盗遭遇描述")
+	_check(
+		description != null and description.text.contains("把钱都交出来"),
+		"显示强盗追击勒索文本"
+	)
 
-	var fight_button := panel.find_child("EncounterFightButton", true, false) as Button
-	var retreat_button := panel.find_child("EncounterLeaveButton", true, false) as Button
-	_check(fight_button != null and fight_button.visible, "遭遇对话提供战斗选项")
+	var refuse_button := _find_choice_button(panel, "你休想")
+	_check(refuse_button != null and refuse_button.visible, "遭遇对话提供拒绝/战斗选项")
 	_check(
 		context.encounter_manager.get_pending_encounter_reason()
 		== EncounterManager.EncounterReason.ENEMY_PURSUIT,
 		"记录敌对追击拦截的遭遇原因"
 	)
 	_check(
-		retreat_button != null and not retreat_button.visible
-		and retreat_button.disabled,
-		"敌对追击成功后不显示离开选项且按钮不可用"
+		_find_choice_button(panel, "那好吧，你们走你们的路") == null,
+		"敌对追击成功后不提供和平离开选项"
 	)
 	_check(
 		panel.anchor_top >= 0.99 and panel.anchor_bottom >= 0.99,
 		"遭遇对话位于屏幕下方"
 	)
-	var portrait := panel.find_child("EncounterPortrait", true, false) as EncounterPortrait
+	var portrait := panel.find_child(
+		"EncounterDialoguePortrait", true, false
+	) as EncounterPortrait
 	_check(
 		portrait != null and portrait.has_leader_visual(),
 		"遭遇对话显示对方领袖头像/剪影"
@@ -194,11 +199,18 @@ func _run() -> void:
 	_check(panel != null and panel.visible, "再次显示遭遇对话")
 	if panel == null or not panel.visible:
 		return
-	fight_button = panel.find_child("EncounterFightButton", true, false) as Button
-	_check(fight_button != null, "再次找到战斗按钮")
-	if fight_button == null:
+	refuse_button = _find_choice_button(panel, "你休想")
+	_check(refuse_button != null, "再次找到拒绝/战斗选项")
+	if refuse_button == null:
 		return
-	fight_button.pressed.emit()
+	refuse_button.pressed.emit()
+	await get_tree().process_frame
+	description = panel.find_child("DialogueTextLabel", true, false) as Label
+	_check(
+		description != null and description.text.contains("不见棺材不落泪"),
+		"选择战斗后显示对方回应"
+	)
+	panel.continue_requested.emit()
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -242,7 +254,7 @@ func _find_encounter_panel() -> PanelContainer:
 	if get_tree().current_scene == null:
 		return null
 	return get_tree().current_scene.find_child(
-		"PlayerEncounterPanel", true, false
+		"EncounterDialoguePanel", true, false
 	) as PanelContainer
 
 
@@ -250,8 +262,23 @@ func _count_encounter_panels() -> int:
 	if get_tree().current_scene == null:
 		return 0
 	return get_tree().current_scene.find_children(
-		"PlayerEncounterPanel", "PanelContainer", true, false
+		"EncounterDialoguePanel", "PanelContainer", true, false
 	).size()
+
+
+func _find_choice_button(panel: PanelContainer, text: String) -> Button:
+	for node: Node in panel.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button != null and button.text == text:
+			return button
+	return null
+
+
+func _party_leader_name(context: WorldContext, party: PartyData) -> String:
+	var leader := context.party_manager.get_leader_unit(party.party_id)
+	if leader != null and not leader.display_name.strip_edges().is_empty():
+		return leader.display_name
+	return party.party_name
 
 
 func _check(condition: bool, message: String) -> void:

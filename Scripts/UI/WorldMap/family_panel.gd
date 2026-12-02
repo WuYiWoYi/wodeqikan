@@ -10,6 +10,9 @@ signal closed
 signal settlement_selected(settlement_id: String)
 
 const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
+const EncounterPortraitScript = preload(
+	"res://Scripts/UI/WorldMap/encounter_portrait.gd"
+)
 const WINDOW_RATIO := Vector2(0.80, 0.80)
 const MIN_WINDOW_SIZE := Vector2(1000.0, 620.0)
 const MAX_WINDOW_SIZE := Vector2(1560.0, 880.0)
@@ -143,6 +146,8 @@ func _build_troop_entry(noble: NobleData) -> Dictionary:
 		"alive": noble.alive,
 		"party_id": party.party_id if party != null else "",
 		"member_count": party.member_unit_ids.size() if party != null else 0,
+		# 人物美术与领队单位直接绑定；找不到单位时由肖像组件显示安全剪影。
+		"unit_id": unit.unit_id if unit != null else "",
 	}
 
 
@@ -303,11 +308,12 @@ func _build_signature(
 		family_name,
 	]
 	for entry: Dictionary in troops:
-		parts.append("%s|%s|%s|%s" % [
+		parts.append("%s|%s|%s|%s|%s" % [
 			str(entry.get("noble_id", "")),
 			str(entry.get("name", "")),
 			str(entry.get("status", "")),
 			str(entry.get("party_text", "")),
+			str(entry.get("unit_id", "")),
 		])
 	parts.append("--fiefs--")
 	for entry: Dictionary in fiefs:
@@ -512,9 +518,28 @@ func _add_troop_entry(entry: Dictionary) -> void:
 	margin.add_theme_constant_override("margin_bottom", 6)
 	row.add_child(margin)
 
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 10)
+	margin.add_child(line)
+
+	# 领队人物美术：来自该贵族的真实单位，不按姓名映射贴图。
+	var portrait = EncounterPortraitScript.new()
+	portrait.name = "FamilyTroopPortrait_%s" % _safe_node_suffix(
+		str(entry.get("noble_id", ""))
+	)
+	portrait.configure_preview(Vector2(74.0, 92.0))
+	portrait.setup(_context.unit_manager)
+	var unit: UnitData = null
+	var unit_id: String = str(entry.get("unit_id", ""))
+	if not unit_id.is_empty() and _context.unit_manager != null:
+		unit = _context.unit_manager.get_unit(unit_id)
+	portrait.show_leader(unit)
+	line.add_child(portrait)
+
 	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 2)
-	margin.add_child(column)
+	line.add_child(column)
 
 	var name_label := Label.new()
 	name_label.name = "FamilyTroopName_%s" % _safe_node_suffix(

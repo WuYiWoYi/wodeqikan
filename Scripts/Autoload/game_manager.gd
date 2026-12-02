@@ -60,7 +60,8 @@ func enter_main_menu() -> void:
 func start_new_game(
 		identity_id: String = "",
 		identity_category_id: String = "",
-		culture_id: String = ""
+		culture_id: String = "",
+		player_name: String = ""
 ) -> bool:
 	var identity := _resolve_start_identity(
 		identity_id, identity_category_id, culture_id
@@ -80,7 +81,7 @@ func start_new_game(
 	add_child(context)
 	world_context = context
 
-	if not WorldInitializer.create_new_world(context, identity):
+	if not WorldInitializer.create_new_world(context, identity, player_name):
 		push_error("初始世界数据创建失败")
 		_teardown_world()
 		TimeManager.stop_session()

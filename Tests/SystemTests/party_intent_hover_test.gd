@@ -197,7 +197,11 @@ func _test_intent_auto_refresh() -> void:
 func _test_alt_details_and_no_mutation() -> void:
 	_reset_probe()
 	_map.call("_apply_party_hover", _probe.world_position)
-	_check(_detail_labels().is_empty(), "默认悬浮不显示兵种构成")
+	# 新规则：默认悬浮即显示步兵/远程/骑兵分类统计；
+	# Alt 只额外展开总人数与逐兵种明细。
+	var default_text: String = str(_map.call("get_hover_panel_text"))
+	_check(default_text.contains("步兵（1）"), "默认悬浮显示步兵分类")
+	_check(_detail_labels().is_empty(), "默认悬浮不显示 Alt 明细")
 	var before := _party_snapshot(_probe)
 	_map.call("set_alt_detail_active", true)
 	var details := _detail_labels()
@@ -243,6 +247,10 @@ func _detail_labels() -> Array[String]:
 		if label.name == "PartyHoverName" or label.name == "PartyHoverActivity" \
 				or label.name == "PartyHoverPolitics" \
 				or label.name == "PartyHoverSpeed":
+			continue
+		# 步兵/远程/骑兵分类与俘虏区属于默认常驻信息，不计入 Alt 明细。
+		if label.name.begins_with("PartyHoverComposition_") \
+				or label.name == "PartyHoverPrisoners":
 			continue
 		result.append(label.text)
 	return result

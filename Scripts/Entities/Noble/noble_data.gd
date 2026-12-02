@@ -109,6 +109,8 @@ static func from_dict(data: Dictionary) -> NobleData:
 	noble.liege_noble_id = str(data.get("liege_noble_id", ""))
 	noble.is_house_leader = bool(data.get("is_house_leader", false))
 	noble.is_king = bool(data.get("is_king", false))
+	# 旧存档没有 prestige：保留 -1，由 WorldContext 按配置初始化一次。
+	noble.prestige = int(data.get("prestige", -1))
 
 	var rank_value: int = int(data.get("rank", int(Rank.KNIGHT)))
 	if rank_value < int(Rank.KNIGHT) or rank_value > int(Rank.DUKE):

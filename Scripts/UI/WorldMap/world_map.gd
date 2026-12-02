@@ -21,6 +21,12 @@ const WorldMapSavePanelScript = preload(
 const WorldMapEncyclopediaScript = preload(
 	"res://Scripts/UI/WorldMap/world_map_encyclopedia.gd"
 )
+const EncounterDialoguePanelScript = preload(
+	"res://Scripts/UI/WorldMap/encounter_dialogue_panel.gd"
+)
+const EncounterDialogueControllerScript = preload(
+	"res://Scripts/Systems/Dialogue/encounter_dialogue_controller.gd"
+)
 
 const PARTY_INTERACTION_RADIUS: float = 40.0
 const PARTY_INTERACTION_EXIT_RADIUS: float = 64.0
@@ -75,6 +81,11 @@ const TOP_INFO_ICON_SPEED_PATH: String = \
 	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_移速.png"
 const TOP_INFO_ICON_TROOP_PATH: String = \
 	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_人数.png"
+## 左上角玩家信息面板沿用现有声望/生命值美术，不另造图标。
+const TOP_INFO_ICON_PRESTIGE_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_声望.png"
+const TOP_INFO_ICON_HP_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_玩家角色生命值.png"
 ## 金币/移速/人数图标统一放大到 2 倍（20→40）；文本字号与数值不变。
 const TOP_INFO_ICON_SIZE := Vector2(40.0, 40.0)
 const TOP_INFO_ICON_TEXT_GAP: int = 6
@@ -195,6 +206,7 @@ var _captive_title_label: Label = null
 var _captive_captor_label: Label = null
 var _captive_hp_label: Label = null
 var _player_hp_label: Label = null
+var _player_prestige_label: Label = null
 
 var _encounter_panel: PanelContainer = null
 var _encounter_portrait: EncounterPortrait = null
@@ -209,6 +221,11 @@ var _encounter_id: String = ""
 ## 本次遭遇是否允许离开；ENEMY_PURSUIT 时为 false。
 var _encounter_leave_allowed: bool = true
 var _encounter_text_config: EncounterTextConfig = null
+## 通用部队交互对话（劫匪/家族领主）；与旧遭遇面板共用底部布局与暂停原因。
+var _encounter_dialogue_panel = null
+var _encounter_dialogue_controller = null
+## "encounter" 表示来自 EncounterManager；"lord" 表示玩家主动接近领主。
+var _encounter_dialogue_source: String = ""
 
 ## 普通部队对话（玩家主动接近）同样使用底部 NPC 对话布局。
 var _party_portrait: EncounterPortrait = null
@@ -594,6 +611,10 @@ func request_player_move(
 			or _battle_transition_started or _is_input_blocked():
 		return false
 	if not Rect2(Vector2.ZERO, _context.world_size).has_point(target):
+		return false
+	# 点击海洋/湖泊/山脉等不可通行区域时不产生任何移动反馈：
+	# 不设置新目标、不显示目标标记，也不清空已有的合法移动目标。
+	if not _context.world_map_manager.is_passable_position(target):
 		return false
 	if not _context.world_map_manager.set_party_target(_context.player_party_id, target):
 		return false
@@ -1116,6 +1137,7 @@ func _build_ui() -> void:
 	canvas.add_child(_ui_root)
 
 	_build_top_bar()
+	_build_player_info_panel()
 	_build_pause_tip()
 	_build_bottom_bar()
 	_build_captive_panel()
@@ -1123,6 +1145,7 @@ func _build_ui() -> void:
 	_build_party_dialogue_panel()
 	_build_attack_confirm_panel()
 	_build_player_encounter_panel()
+	_build_encounter_dialogue_panel()
 	_build_battle_interaction_panel()
 	_build_party_manage_panel()
 	_build_party_hover_panel()
@@ -1165,6 +1188,11 @@ func _register_overlays() -> void:
 	)
 	_overlays.register_overlay(
 		"encounter", _encounter_panel, GameManager.PAUSE_REASON_ENCOUNTER_DIALOGUE
+	)
+	_overlays.register_overlay(
+		"encounter_dialogue",
+		_encounter_dialogue_panel,
+		GameManager.PAUSE_REASON_ENCOUNTER_DIALOGUE
 	)
 	_overlays.register_overlay(
 		"battle_interaction",
@@ -1257,13 +1285,6 @@ func _build_top_bar() -> void:
 	_top_party_troop_label = _add_top_info_entry(
 		left, TOP_INFO_ICON_TROOP_PATH, "PartySizeLabel", "0"
 	)
-	# 生命值没有专属图标：使用同一字体/行高的纯文本条目，
-	# 数值始终来自当前玩家角色的真实 UnitData。
-	_player_hp_label = _make_label("0/0", 15)
-	_player_hp_label.name = "PlayerHpLabel"
-	_player_hp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_player_hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	left.add_child(_player_hp_label)
 
 	# 昼夜窗口占据屏幕水平中心；世界时间文本改为紧贴其左侧，
 	# 保证正方形窗口本身精确居中，同时不与其他顶栏元素重叠。
@@ -1365,6 +1386,72 @@ func _build_top_bar() -> void:
 	var menu_button := _make_top_bar_button("主菜单", "MainMenuButton")
 	menu_button.pressed.connect(_on_main_menu_pressed)
 	right.add_child(menu_button)
+
+
+## 左上角玩家信息面板：生命值与声望共用图标+数值布局。
+## 面板只展示现有 UnitData / PlayerProfile 数据，鼠标事件全部忽略，不遮挡地图点击。
+func _build_player_info_panel() -> void:
+	var panel := PanelContainer.new()
+	panel.name = "PlayerInfoPanel"
+	panel.anchor_left = 0.0
+	panel.anchor_top = 0.0
+	panel.offset_left = 12.0
+	panel.offset_top = 54.0
+	panel.offset_right = 212.0
+	panel.offset_bottom = 154.0
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(panel)
+
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 6)
+	panel.add_child(margin)
+
+	var rows := VBoxContainer.new()
+	rows.name = "PlayerInfoRows"
+	rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rows.add_theme_constant_override("separation", 4)
+	margin.add_child(rows)
+
+	_player_hp_label = _add_player_status_row(
+		rows, TOP_INFO_ICON_HP_PATH, "PlayerHpLabel", "生命 —"
+	)
+	_player_prestige_label = _add_player_status_row(
+		rows, TOP_INFO_ICON_PRESTIGE_PATH, "PlayerPrestigeLabel", "0"
+	)
+
+
+## 玩家信息行：图标只做展示，数值沿用现有字号与颜色。
+func _add_player_status_row(
+	parent: Control, icon_path: String, node_name: String, initial_text: String
+) -> Label:
+	var row := HBoxContainer.new()
+	row.name = "%sRow" % node_name
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", TOP_INFO_ICON_TEXT_GAP)
+	parent.add_child(row)
+
+	var icon := TextureRect.new()
+	icon.name = "%sIcon" % node_name
+	icon.custom_minimum_size = TOP_INFO_ICON_SIZE
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists(icon_path):
+		icon.texture = load(icon_path) as Texture2D
+	row.add_child(icon)
+
+	var label := _make_label(initial_text, 15)
+	label.name = node_name
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(label)
+	return label
 
 
 # ---------------------------------------------------------------------------
@@ -2091,6 +2178,18 @@ func _build_player_encounter_panel() -> void:
 	buttons.add_child(_encounter_leave_button)
 
 
+## 通用部队交互对话：劫匪与家族领主共用同一布局，选项由控制器动态生成。
+func _build_encounter_dialogue_panel() -> void:
+	_encounter_dialogue_panel = EncounterDialoguePanelScript.new()
+	_encounter_dialogue_panel.name = "EncounterDialoguePanel"
+	_ui_root.add_child(_encounter_dialogue_panel)
+	_encounter_dialogue_panel.setup(_context.unit_manager)
+	_encounter_dialogue_panel.choice_selected.connect(_on_dialogue_choice_selected)
+	_encounter_dialogue_panel.continue_requested.connect(
+		_on_dialogue_continue_requested
+	)
+
+
 ## 将所有遭遇/部队对话面板统一锚定在屏幕下方。
 func _apply_bottom_dialogue_layout(panel: PanelContainer) -> void:
 	panel.anchor_left = 0.5
@@ -2113,7 +2212,8 @@ func _on_player_encounter_requested(
 	if target_party_id != _context.player_party_id:
 		_context.encounter_manager.clear_pending_player_encounter()
 		return
-	if _battle_transition_started or _encounter_panel.visible:
+	if _battle_transition_started or _encounter_panel.visible \
+			or (_encounter_dialogue_panel != null and _encounter_dialogue_panel.visible):
 		return
 	var pending_encounter: Dictionary = (
 		_context.encounter_manager.get_pending_player_encounter()
@@ -2133,6 +2233,14 @@ func _on_player_encounter_requested(
 		_context.encounter_manager.clear_pending_player_encounter()
 		return
 
+	var reason := int(pending_encounter.get(
+		"reason", EncounterManager.EncounterReason.OTHER
+	)) as EncounterManager.EncounterReason
+	# 劫匪与家族领主进入通用对话流程；其他敌对部队保留原有遭遇面板。
+	if _uses_encounter_dialogue(attacker):
+		_open_encounter_dialogue(encounter_id, attacker, reason)
+		return
+
 	_encounter_id = encounter_id
 	# 双方在 WorldMapManager 中已停止；这里再确保一次，并清除攻击意图。
 	# 待处理遭遇存在期间 WorldSimulation 不执行 AI，旧追击指令不会覆盖当前状态。
@@ -2140,9 +2248,6 @@ func _on_player_encounter_requested(
 	_context.world_map_manager.stop_party(attacker_party_id)
 	attacker.attack_intent = false
 
-	var reason := int(pending_encounter.get(
-		"reason", EncounterManager.EncounterReason.OTHER
-	)) as EncounterManager.EncounterReason
 	_encounter_leave_allowed = EncounterManager.can_leave_encounter(reason)
 	var leader := _context.party_manager.get_leader_unit(attacker_party_id)
 	_encounter_name_label.text = _party_leader_name(attacker, leader)
@@ -2171,11 +2276,236 @@ func cancel_player_encounter() -> void:
 		_encounter_panel.visible = false
 	if _encounter_portrait != null:
 		_encounter_portrait.clear()
+	if _encounter_dialogue_panel != null:
+		_encounter_dialogue_panel.close()
+	if _encounter_dialogue_controller != null:
+		_encounter_dialogue_controller.close()
+		_encounter_dialogue_controller = null
+	_encounter_dialogue_source = ""
 	_overlays.release_pause("encounter")
+	_overlays.release_pause("encounter_dialogue")
 	if _context != null:
 		_context.encounter_manager.clear_pending_player_encounter()
 	_encounter_id = ""
 	_encounter_leave_allowed = true
+	_refresh_time_buttons()
+	_update_time_ui()
+
+
+## 只有劫匪/盗贼与家族领主进入通用对话；其他敌对部队保留旧的遭遇面板。
+func _uses_encounter_dialogue(party: PartyData) -> bool:
+	if party == null or _context == null:
+		return false
+	if party.party_kind == PartyData.PartyKind.BANDIT \
+			or party.faction_id == FactionManager.BANDIT_FACTION_ID:
+		return true
+	return _lord_noble_of_party(party) != null
+
+
+func _lord_noble_of_party(party: PartyData) -> NobleData:
+	if _context == null or party == null or party.leader_noble_id.is_empty():
+		return null
+	var noble := _context.noble_manager.get_noble(party.leader_noble_id)
+	return noble if noble != null and noble.alive else null
+
+
+## EncounterManager 触发的劫匪/领主遭遇：由控制器接管文本与选项。
+func _open_encounter_dialogue(
+	encounter_id: String,
+	attacker: PartyData,
+	reason: EncounterManager.EncounterReason
+) -> void:
+	if _context == null or _player_party == null or _encounter_dialogue_panel == null:
+		if _context != null:
+			_context.encounter_manager.clear_pending_player_encounter()
+		return
+	_encounter_dialogue_source = "encounter"
+	_encounter_id = encounter_id
+	# 双方在 EncounterManager 中已停止；这里再确保一次并清除攻击意图。
+	_context.world_map_manager.stop_party(_context.player_party_id)
+	_context.world_map_manager.stop_party(attacker.party_id)
+	attacker.attack_intent = false
+	if not _prepare_encounter_dialogue():
+		return
+	if not _encounter_dialogue_controller.begin_encounter(attacker.party_id, reason):
+		_encounter_dialogue_controller = null
+		_encounter_dialogue_source = ""
+		_context.encounter_manager.clear_pending_player_encounter()
+		return
+	_acquire_encounter_dialogue_pause()
+	_refresh_encounter_dialogue()
+
+
+## 玩家主动接近家族领主：问候只按个人关系度，不受王国敌对关系影响。
+func _open_lord_dialogue(party: PartyData) -> void:
+	if _context == null or _player_party == null or _encounter_dialogue_panel == null:
+		return
+	if _battle_transition_started or _encounter_dialogue_panel.visible:
+		return
+	if _has_open_modal(false):
+		return
+	var noble := _lord_noble_of_party(party)
+	if noble == null:
+		return
+	_player_party.focus_party_id = ""
+	_context.world_map_manager.stop_party(_context.player_party_id)
+	_encounter_dialogue_source = "lord"
+	_encounter_id = ""
+	if not _prepare_encounter_dialogue():
+		return
+	if not _encounter_dialogue_controller.begin_lord_interaction(party.party_id):
+		_encounter_dialogue_controller = null
+		_encounter_dialogue_source = ""
+		return
+	_acquire_encounter_dialogue_pause()
+	_refresh_encounter_dialogue()
+
+
+func _prepare_encounter_dialogue() -> bool:
+	if _encounter_dialogue_panel == null:
+		return false
+	if _encounter_dialogue_controller == null:
+		_encounter_dialogue_controller = EncounterDialogueControllerScript.new()
+	_encounter_dialogue_controller.setup(_context, _encounter_text())
+	return true
+
+
+func _acquire_encounter_dialogue_pause() -> void:
+	_overlays.acquire_pause("encounter_dialogue")
+	_set_time_buttons_enabled(false)
+	_update_time_ui()
+
+
+func _refresh_encounter_dialogue() -> void:
+	if _encounter_dialogue_controller == null or _encounter_dialogue_panel == null:
+		return
+	if _encounter_dialogue_controller.is_closed():
+		_finish_encounter_dialogue()
+		return
+	var snapshot: Dictionary = _encounter_dialogue_controller.get_snapshot()
+	var leader: UnitData = null
+	var leader_id: String = str(snapshot.get("leader_unit_id", ""))
+	if not leader_id.is_empty() and _context != null:
+		leader = _context.unit_manager.get_unit(leader_id)
+	_encounter_dialogue_panel.show_snapshot(snapshot, leader)
+
+
+func _on_dialogue_choice_selected(choice_id: String) -> void:
+	if _encounter_dialogue_controller == null:
+		return
+	_encounter_dialogue_controller.choose(choice_id)
+	_apply_encounter_dialogue_action()
+
+
+func _on_dialogue_continue_requested() -> void:
+	if _encounter_dialogue_controller == null:
+		return
+	_encounter_dialogue_controller.advance()
+	_apply_encounter_dialogue_action()
+
+
+func _apply_encounter_dialogue_action() -> void:
+	if _encounter_dialogue_controller == null:
+		return
+	var battle_party_id: String = _encounter_dialogue_controller.take_battle_request()
+	if not battle_party_id.is_empty():
+		_start_battle_from_dialogue(battle_party_id)
+		return
+	if _encounter_dialogue_controller.is_closed():
+		_finish_encounter_dialogue()
+		return
+	_refresh_encounter_dialogue()
+
+
+## 关闭对话并清理暂停；放行劫匪时恢复其拦截前的行动目标。
+func _finish_encounter_dialogue() -> void:
+	var source: String = _encounter_dialogue_source
+	var close_action: String = _encounter_dialogue_controller.get_close_action() \
+		if _encounter_dialogue_controller != null else ""
+	var opponent_party_id: String = _encounter_dialogue_controller.get_opponent_party_id() \
+		if _encounter_dialogue_controller != null else ""
+	var resume_state: Dictionary = _context.encounter_manager.get_pending_encounter_resume_state() \
+		if _context != null else {}
+	if _encounter_dialogue_panel != null:
+		_encounter_dialogue_panel.close()
+	_overlays.release_pause("encounter_dialogue")
+	if _context != null:
+		if source == "encounter":
+			var releases_attacker: bool = (
+				close_action == "release_bandit"
+				or close_action == "release_attacker"
+			)
+			if releases_attacker and not opponent_party_id.is_empty():
+				_context.encounter_manager.decline_player_encounter(opponent_party_id)
+				_restore_party_resume_state(opponent_party_id, resume_state)
+			# 放行遭遇不允许直接离开（如敌对追击）时，兜底清理待处理遭遇。
+			_context.encounter_manager.clear_pending_player_encounter()
+	if _encounter_dialogue_controller != null:
+		_encounter_dialogue_controller.close()
+		_encounter_dialogue_controller = null
+	_encounter_dialogue_source = ""
+	_encounter_id = ""
+	_refresh_time_buttons()
+	_update_time_ui()
+
+
+## 放行劫匪：只恢复拦截前的移动目标与命令，不恢复攻击意图。
+func _restore_party_resume_state(party_id: String, state: Dictionary) -> void:
+	if state.is_empty() or _context == null:
+		return
+	var party := _context.party_manager.get_party(party_id)
+	if party == null:
+		return
+	var position_value: Variant = state.get("target_position", [])
+	if position_value is Array and (position_value as Array).size() >= 2:
+		var values: Array = position_value
+		party.target_position = Vector2(float(values[0]), float(values[1]))
+	var movement_value: int = int(state.get("movement_state", PartyData.MovementState.IDLE))
+	if movement_value >= PartyData.MovementState.IDLE \
+			and movement_value <= PartyData.MovementState.MOVING:
+		party.movement_state = movement_value as PartyData.MovementState
+	var order_value: int = int(state.get("current_order", PartyData.OrderType.NONE))
+	if order_value >= PartyData.OrderType.NONE \
+			and order_value <= PartyData.OrderType.FOLLOW_PARTY:
+		party.current_order = order_value as PartyData.OrderType
+	party.current_target_id = str(state.get("current_target_id", ""))
+
+
+## 对话确认开战后统一走现有战斗初始化与场景切换。
+func _start_battle_from_dialogue(opponent_party_id: String) -> void:
+	if _battle_transition_started or _context == null or _player_party == null:
+		return
+	var opponent := _context.party_manager.get_party(opponent_party_id)
+	if opponent == null or not opponent.is_available_for_world() \
+			or opponent.member_unit_ids.is_empty() \
+			or _player_party.member_unit_ids.is_empty():
+		_finish_encounter_dialogue()
+		return
+	var midpoint := (_player_party.world_position + opponent.world_position) * 0.5
+	_battle_transition_started = true
+	var session := _context.battle_manager.start_battle(
+		[_context.player_party_id], [opponent.party_id], midpoint, false
+	)
+	if session == null:
+		_battle_transition_started = false
+		_finish_encounter_dialogue()
+		return
+	var error: Error = SceneManager.change_scene(SceneManager.BATTLE_SCENE)
+	if error != OK:
+		_context.battle_manager.abort_battle(session.battle_id)
+		_battle_transition_started = false
+		_finish_encounter_dialogue()
+		return
+
+	_context.encounter_manager.clear_pending_player_encounter()
+	if _encounter_dialogue_panel != null:
+		_encounter_dialogue_panel.close()
+	if _encounter_dialogue_controller != null:
+		_encounter_dialogue_controller.close()
+		_encounter_dialogue_controller = null
+	_encounter_dialogue_source = ""
+	_encounter_id = ""
+	_overlays.release_pause("encounter_dialogue")
 	_refresh_time_buttons()
 	_update_time_ui()
 
@@ -2833,16 +3163,19 @@ func _party_composition_signature(party: PartyData) -> String:
 		party.family_id,
 		# 速度变化（例如换乘/配置调整）时也刷新悬浮面板。
 		"%.1f" % _get_party_speed(party),
+		# 俘虏数量变化时同步刷新。
+		"p%d" % party.prisoner_unit_ids.size(),
 	]
 	for unit_id: String in party.member_unit_ids:
 		var unit := _context.unit_manager.get_unit(unit_id)
 		if unit == null:
 			parts.append("%s:missing" % unit_id)
 			continue
-		parts.append("%s:%s:%s" % [
+		parts.append("%s:%s:%s:%s" % [
 			unit.config_id,
 			"m" if unit.is_mounted else "f",
 			"p" if unit.is_player_character else "n",
+			"a" if unit.is_alive() else "d",
 		])
 	return "|".join(parts)
 
@@ -2905,7 +3238,9 @@ func _party_activity_text(party: PartyData) -> String:
 				return "正在前往目的地"
 
 	match party.ai_type:
-		PartyData.PartyAIType.PATROL, PartyData.PartyAIType.GUARD:
+		PartyData.PartyAIType.GUARD:
+			return "正在驻守"
+		PartyData.PartyAIType.PATROL:
 			return "正在附近巡逻"
 		_:
 			return "暂无行动"
@@ -2971,7 +3306,46 @@ func _rebuild_party_hover(party: PartyData) -> void:
 	_hover_content.add_child(activity_label)
 	height += HOVER_PANEL_LINE_HEIGHT
 
-	# 默认只显示名称；按住左 Alt 才展开总人数与兵种构成。
+	# 兵力构成：按 UnitConfig.unit_class 统计步兵/远程/骑兵，
+	# 名称、贴图、等级与骑乘状态都不参与分类。只显示非零类别；
+	# 全部为零时显示明确空状态，保证所有部队使用同一展示规则。
+	var composition_separator := HSeparator.new()
+	composition_separator.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_content.add_child(composition_separator)
+	var classes := _party_class_counts(party)
+	var composition_shown: bool = false
+	for entry: Dictionary in classes:
+		var count: int = int(entry.get("count", 0))
+		if count <= 0:
+			continue
+		var class_label := _make_label(
+			"%s（%d）" % [str(entry.get("label", "")), count], 14
+		)
+		class_label.name = "PartyHoverComposition_%s" % str(entry.get("key", ""))
+		class_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hover_content.add_child(class_label)
+		height += HOVER_PANEL_LINE_HEIGHT
+		composition_shown = true
+	if not composition_shown:
+		var empty_label := _make_label("无士兵", 14)
+		empty_label.name = "PartyHoverComposition_Empty"
+		empty_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hover_content.add_child(empty_label)
+		height += HOVER_PANEL_LINE_HEIGHT
+
+	# 俘虏单独成区；数量为 0 时隐藏，且不计入上方兵力构成。
+	var prisoner_count: int = party.prisoner_unit_ids.size()
+	if prisoner_count > 0:
+		var prisoner_separator := HSeparator.new()
+		prisoner_separator.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hover_content.add_child(prisoner_separator)
+		var prisoner_label := _make_label("俘虏（%d）" % prisoner_count, 14)
+		prisoner_label.name = "PartyHoverPrisoners"
+		prisoner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hover_content.add_child(prisoner_label)
+		height += HOVER_PANEL_LINE_HEIGHT
+
+	# 按住左 Alt 继续展开总人数与逐兵种明细；默认模式保持紧凑。
 	if _alt_detail_active:
 		var separator := HSeparator.new()
 		separator.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2992,6 +3366,45 @@ func _rebuild_party_hover(party: PartyData) -> void:
 	_hover_panel.custom_minimum_size = Vector2(HOVER_PANEL_WIDTH, height)
 	_hover_panel.size = Vector2(HOVER_PANEL_WIDTH, height)
 	_hover_panel.visible = true
+
+
+## 按 UnitConfig.unit_class 统计当前部队兵力构成。
+## 只统计仍属于该部队且存活的成员；玩家角色遵循其兵种配置计入。
+func _party_class_counts(party: PartyData) -> Array[Dictionary]:
+	var counts: Dictionary = {
+		UnitConfig.UnitClass.INFANTRY: 0,
+		UnitConfig.UnitClass.RANGED: 0,
+		UnitConfig.UnitClass.CAVALRY: 0,
+	}
+	for unit_id: String in party.member_unit_ids:
+		var unit := _context.unit_manager.get_unit(unit_id)
+		if unit == null or not unit.is_alive():
+			continue
+		if unit.current_party_id != party.party_id:
+			continue
+		var config := _context.unit_manager.get_unit_config(unit.config_id)
+		if config == null:
+			continue
+		var class_value: int = int(config.unit_class)
+		if counts.has(class_value):
+			counts[class_value] = int(counts[class_value]) + 1
+	return [
+		{
+			"key": "Infantry",
+			"label": "步兵",
+			"count": int(counts[UnitConfig.UnitClass.INFANTRY]),
+		},
+		{
+			"key": "Ranged",
+			"label": "远程",
+			"count": int(counts[UnitConfig.UnitClass.RANGED]),
+		},
+		{
+			"key": "Cavalry",
+			"label": "骑兵",
+			"count": int(counts[UnitConfig.UnitClass.CAVALRY]),
+		},
+	]
 
 
 ## 按兵种与骑乘状态合并成员构成；玩家角色单独显示。
@@ -3889,8 +4302,13 @@ func _check_party_interaction() -> void:
 		var closest := Geometry2D.get_closest_point_to_segment(
 			focus.world_position, _last_player_position, _player_party.world_position
 		)
-		if closest.distance_to(focus.world_position) <= PARTY_INTERACTION_RADIUS:
-			_open_party_dialogue(focus)
+		if closest.distance_to(focus.world_position) > PARTY_INTERACTION_RADIUS:
+			return
+		# 抵达后：家族领主使用通用对话；其他部队保留普通部队对话面板。
+		if _lord_noble_of_party(focus) != null:
+			_open_lord_dialogue(focus)
+			return
+		_open_party_dialogue(focus)
 	else:
 		var active := _context.party_manager.get_party(_party_latch_id)
 		if active == null \
@@ -3917,6 +4335,7 @@ func _on_player_battle_interaction_requested(
 			or str(pending_interaction.get("interaction_id", "")) != interaction_id:
 		return
 	if _battle_transition_started or _encounter_panel.visible \
+			or (_encounter_dialogue_panel != null and _encounter_dialogue_panel.visible) \
 			or _save_panel.is_open() or _settlement_panel.visible \
 			or _party_panel.visible or _party_manage_panel.visible \
 			or (_encyclopedia_panel != null and _encyclopedia_panel.is_open()):
@@ -4599,7 +5018,7 @@ func _update_player_info() -> void:
 		# 平民身份没有家族，但身份选择结果仍需在大地图可见。
 		identity_text = "    身份：%s（无家族）" % _context.player_identity_name
 	_player_info_label.text = "%s    移动速度：%.1f    坐标 (%d, %d)    状态：%s%s" % [
-		_player_party.party_name,
+		_context.get_player_name(),
 		_get_party_speed(_player_party),
 		int(round(_player_party.world_position.x)),
 		int(round(_player_party.world_position.y)),
@@ -4722,12 +5141,15 @@ func _update_top_info() -> void:
 	if _top_party_troop_label != null:
 		_top_party_troop_label.text = str(_get_party_troop_counts()["total"])
 	if _player_hp_label != null:
-		# 顶栏生命值始终读取“当前玩家角色”的真实 UnitData；
+		# 玩家信息面板的生命值始终读取“当前玩家角色”的真实 UnitData；
 		# 被俘治疗与逃脱后都会在下一帧自动反映。
 		var unit := _context.get_player_unit()
 		_player_hp_label.text = "生命 %d/%d" % [
 			unit.current_hp, unit.max_hp
 		] if unit != null else "生命 —"
+	if _player_prestige_label != null:
+		# 声望是玩家个人资源，变化后下一帧立即刷新，无需重开面板。
+		_player_prestige_label.text = str(_context.get_player_prestige())
 	if _top_info_hover_kind.is_empty():
 		return
 	_refresh_top_info_tooltip()

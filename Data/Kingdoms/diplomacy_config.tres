@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="DiplomacyConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Config/diplomacy_config.gd" id="1_diplomacy"]
+
+[resource]
+script = ExtResource("1_diplomacy")
+peace_index_min = 0
+peace_index_max = 100
+peace_index_initial = 100
+peace_war_threshold = 10
+peace_index_daily_decrease_min = 1
+peace_index_daily_decrease_max = 3
+peace_index_daily_decrease_average = 2.2
+peace_decrease_weights = PackedInt32Array(2, 4, 4)
+war_index_offer_threshold = 10.0
+peace_offer_daily_probability = 0.35
+peace_accept_war_index_threshold = 50.0
+war_index_initial = 100.0
+war_index_troop_loss_factor = 0.05
+war_index_lord_captured_penalty = 15.0
+war_index_settlement_lost_penalty = 25.0
+tribute_gold_per_war_index = 20
+treaty_duration_days = 30
+tribute_payment_distribution_policy = "AVERAGE"
+tribute_income_distribution_policy = "AVERAGE"
+family_tax_distribution_policy = "AVERAGE"

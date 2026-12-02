@@ -25,6 +25,53 @@ const COLOR_WAR := Color(0.92, 0.32, 0.26)
 const COLOR_ALLIANCE := Color(0.38, 0.86, 0.48)
 const COLOR_MUTED := Color(1.0, 1.0, 1.0, 0.7)
 const COLOR_SELECTED := Color(0.95, 0.78, 0.36)
+const COLOR_PLAYER_BAR := Color(0.36, 0.62, 0.92)
+const COLOR_TARGET_BAR := Color(0.92, 0.48, 0.30)
+
+
+## 以中线为基准的双向力量条：左侧向左展开，右侧向右展开。
+## 长条只做表现，实际数值由同一行的文本提供。
+class StrengthCompareBar:
+	extends Control
+
+	var left_ratio: float = 0.0
+	var right_ratio: float = 0.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(0.0, 22.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_ratios(left_value: float, right_value: float) -> void:
+		left_ratio = clampf(left_value, 0.0, 1.0)
+		right_ratio = clampf(right_value, 0.0, 1.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		var half_width: float = size.x * 0.5
+		var inner_top: float = 4.0
+		var inner_height: float = maxf(1.0, size.y - 8.0)
+		draw_rect(
+			Rect2(0.0, inner_top, size.x, inner_height),
+			Color(1.0, 1.0, 1.0, 0.05)
+		)
+		var left_length: float = half_width * left_ratio
+		var right_length: float = half_width * right_ratio
+		if left_length > 0.0:
+			draw_rect(
+				Rect2(half_width - left_length, inner_top, left_length, inner_height),
+				Color(0.36, 0.62, 0.92, 0.9)
+			)
+		if right_length > 0.0:
+			draw_rect(
+				Rect2(half_width, inner_top, right_length, inner_height),
+				Color(0.92, 0.48, 0.30, 0.9)
+			)
+		draw_line(
+			Vector2(half_width, 0.0),
+			Vector2(half_width, size.y),
+			Color(1.0, 1.0, 1.0, 0.35),
+			1.0
+		)
 
 var _context: WorldContext = null
 var _current_tab: String = TAB_FAMILY
@@ -191,7 +238,9 @@ func refresh(force: bool = false) -> void:
 	_ensure_policy_selection()
 	_diplomacy_entries = _collect_diplomacy_entries(kingdom)
 	_ensure_diplomacy_selection()
-	_diplomacy_detail = _collect_diplomacy_detail(_selected_kingdom_id)
+	_diplomacy_detail = _collect_diplomacy_detail(
+		kingdom, _selected_kingdom_id
+	)
 
 	# Color 不能直接 JSON 序列化：外交条目用稳定文本参与签名。
 	var diplomacy_signature: Array[String] = []
@@ -478,8 +527,13 @@ func _collect_diplomacy_entries(kingdom: KingdomData) -> Array[Dictionary]:
 			"house_count": house_names.size(),
 			"house_names": house_names,
 			"status": int(status),
-			"status_text": _context.kingdom_manager.diplomatic_status_text(status),
+			"status_text": _context.diplomacy_manager.get_diplomacy_status_text(
+				kingdom.kingdom_id, other.kingdom_id
+			),
 			"color": _diplomatic_color(status),
+			"tribute": _context.diplomacy_manager.get_tribute_info(
+				kingdom.kingdom_id, other.kingdom_id
+			),
 		})
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return str(a.get("name", "")) < str(b.get("name", ""))
@@ -487,10 +541,61 @@ func _collect_diplomacy_entries(kingdom: KingdomData) -> Array[Dictionary]:
 	return entries
 
 
-func _collect_diplomacy_detail(kingdom_id: String) -> Dictionary:
+func _collect_diplomacy_detail(
+	player_kingdom: KingdomData, kingdom_id: String
+) -> Dictionary:
 	for entry: Dictionary in _diplomacy_entries:
-		if str(entry.get("kingdom_id", "")) == kingdom_id:
-			return entry.duplicate(true)
+		if str(entry.get("kingdom_id", "")) != kingdom_id:
+			continue
+		var detail: Dictionary = entry.duplicate(true)
+		var player_ruling := _context.kingdom_manager.get_ruling_house(
+			player_kingdom.kingdom_id
+		)
+		var player_king := _context.kingdom_manager.get_king(
+			player_kingdom.kingdom_id
+		)
+		var player_strength: Dictionary = (
+			_context.diplomacy_manager.get_kingdom_strength(
+				player_kingdom.kingdom_id
+			)
+		)
+		var target_strength: Dictionary = (
+			_context.diplomacy_manager.get_kingdom_strength(kingdom_id)
+		)
+		detail["player_kingdom_id"] = player_kingdom.kingdom_id
+		detail["player_kingdom_name"] = player_kingdom.kingdom_name
+		detail["player_ruling_house_id"] = (
+			player_ruling.house_id if player_ruling != null else ""
+		)
+		detail["player_ruling_house_name"] = (
+			player_ruling.house_name if player_ruling != null else "无"
+		)
+		detail["player_king_name"] = (
+			player_king.display_name if player_king != null else "无"
+		)
+		detail["player_strength"] = player_strength
+		detail["target_strength"] = target_strength
+		detail["player_peace_index"] = (
+			_context.diplomacy_manager.get_peace_index(
+				player_kingdom.kingdom_id, kingdom_id
+			)
+		)
+		detail["target_peace_index"] = (
+			_context.diplomacy_manager.get_peace_index(
+				kingdom_id, player_kingdom.kingdom_id
+			)
+		)
+		detail["player_war_index"] = (
+			_context.diplomacy_manager.get_war_index(
+				player_kingdom.kingdom_id, kingdom_id
+			)
+		)
+		detail["target_war_index"] = (
+			_context.diplomacy_manager.get_war_index(
+				kingdom_id, player_kingdom.kingdom_id
+			)
+		)
+		return detail
 	return {}
 
 
@@ -1206,54 +1311,120 @@ func _rebuild_diplomacy_detail() -> void:
 		)
 		return
 
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 12)
-	_diplomacy_detail_content.add_child(header)
-	var house := _context.house_manager.get_house(
-		str(_diplomacy_detail.get("ruling_house_id", ""))
-	)
-	header.add_child(_make_house_badge(house, 64.0))
+	var comparison := HBoxContainer.new()
+	comparison.name = "KingdomDiplomacyComparison"
+	comparison.add_theme_constant_override("separation", 10)
+	_diplomacy_detail_content.add_child(comparison)
 
-	var title_column := VBoxContainer.new()
-	title_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_column.add_theme_constant_override("separation", 4)
-	header.add_child(title_column)
-	var name_label := MapUiKitScript.make_label(
-		str(_diplomacy_detail.get("name", "")), 24
+	var player_column := _make_diplomacy_kingdom_column(
+		"KingdomDiplomacyPlayerKingdom",
+		str(_diplomacy_detail.get("player_kingdom_name", "玩家王国")),
+		str(_diplomacy_detail.get("player_ruling_house_id", "")),
+		str(_diplomacy_detail.get("player_king_name", "无")),
+		"玩家所属王国",
+		COLOR_SELECTED
 	)
-	name_label.name = "KingdomDiplomacyDetailName"
-	title_column.add_child(name_label)
+	comparison.add_child(player_column)
 
+	var vs_label := MapUiKitScript.make_label("VS", 18)
+	vs_label.add_theme_color_override("font_color", COLOR_MUTED)
+	vs_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	comparison.add_child(vs_label)
+
+	var target_column := _make_diplomacy_kingdom_column(
+		"KingdomDiplomacyTargetKingdom",
+		str(_diplomacy_detail.get("name", "")),
+		str(_diplomacy_detail.get("ruling_house_id", "")),
+		str(_diplomacy_detail.get("king_name", "无")),
+		"目标王国",
+		COLOR_SELECTED
+	)
+	comparison.add_child(target_column)
+
+	_add_section_header(_diplomacy_detail_content, "力量对比")
+	var player_strength: Dictionary = (
+		_diplomacy_detail.get("player_strength", {}) as Dictionary
+	)
+	var target_strength: Dictionary = (
+		_diplomacy_detail.get("target_strength", {}) as Dictionary
+	)
+	_add_strength_compare_row(
+		"总兵力",
+		int(player_strength.get("troops", 0)),
+		int(target_strength.get("troops", 0))
+	)
+	_add_strength_compare_row(
+		"总封地",
+		int(player_strength.get("settlements", 0)),
+		int(target_strength.get("settlements", 0))
+	)
+	_add_info_line_to(
+		_diplomacy_detail_content,
+		"封地构成：玩家王国 村庄 %d / 城镇 %d / 城堡 %d；目标王国 村庄 %d / 城镇 %d / 城堡 %d" % [
+			int(player_strength.get("villages", 0)),
+			int(player_strength.get("towns", 0)),
+			int(player_strength.get("castles", 0)),
+			int(target_strength.get("villages", 0)),
+			int(target_strength.get("towns", 0)),
+			int(target_strength.get("castles", 0)),
+		]
+	)
+
+	_add_section_header(_diplomacy_detail_content, "当前外交状态")
 	var status_label := MapUiKitScript.make_label(
-		"外交关系：%s" % str(_diplomacy_detail.get("status_text", "和平")), 15
+		"外交关系：%s" % str(_diplomacy_detail.get("status_text", "和平")), 16
 	)
 	status_label.name = "KingdomDiplomacyDetailStatus"
 	var color_value: Variant = _diplomacy_detail.get("color", COLOR_PEACE)
 	status_label.add_theme_color_override(
 		"font_color", color_value if color_value is Color else COLOR_PEACE
 	)
-	title_column.add_child(status_label)
+	_diplomacy_detail_content.add_child(status_label)
 
-	_add_section_header(_diplomacy_detail_content, "基本信息")
 	_add_info_line_to(
 		_diplomacy_detail_content,
-		"王国名称：%s" % str(_diplomacy_detail.get("name", ""))
+		"和平指数：玩家王国 %d · 目标王国 %d" % [
+			int(_diplomacy_detail.get("player_peace_index", 100)),
+			int(_diplomacy_detail.get("target_peace_index", 100)),
+		]
 	)
+	_add_info_line_to(
+		_diplomacy_detail_content,
+		"战争指数：玩家王国 %d · 目标王国 %d" % [
+			int(round(float(_diplomacy_detail.get("player_war_index", 0.0)))),
+			int(round(float(_diplomacy_detail.get("target_war_index", 0.0)))),
+		]
+	)
+	var tribute: Dictionary = (
+		_diplomacy_detail.get("tribute", {}) as Dictionary
+	)
+	if not tribute.is_empty():
+		_add_section_header(_diplomacy_detail_content, "贡金协议")
+		_add_info_line_to(
+			_diplomacy_detail_content,
+			"支付方：%s" % str(tribute.get("payer_name", "无"))
+		)
+		_add_info_line_to(
+			_diplomacy_detail_content,
+			"接收方：%s" % str(tribute.get("receiver_name", "无"))
+		)
+		_add_info_line_to(
+			_diplomacy_detail_content,
+			"每日贡金：%d 金币" % int(tribute.get("daily_amount", 0))
+		)
+		_add_info_line_to(
+			_diplomacy_detail_content,
+			"剩余协议天数：%d 日" % int(tribute.get("remaining_days", 0))
+		)
+
+	_add_section_header(_diplomacy_detail_content, "目标王国信息")
 	_add_info_line_to(
 		_diplomacy_detail_content,
 		"统治家族：%s" % str(_diplomacy_detail.get("ruling_house_name", "无"))
 	)
 	_add_info_line_to(
 		_diplomacy_detail_content,
-		"国王：%s" % str(_diplomacy_detail.get("king_name", "无"))
-	)
-	_add_info_line_to(
-		_diplomacy_detail_content,
 		"成员家族：%d" % int(_diplomacy_detail.get("house_count", 0))
-	)
-	_add_info_line_to(
-		_diplomacy_detail_content,
-		"当前外交关系：%s" % str(_diplomacy_detail.get("status_text", "和平"))
 	)
 
 	var house_names: Array = _diplomacy_detail.get("house_names", []) as Array
@@ -1271,10 +1442,93 @@ func _rebuild_diplomacy_detail() -> void:
 	_add_section_header(_diplomacy_detail_content, "外交操作（预留）")
 	_add_wrapped_line(
 		_diplomacy_detail_content,
-		"宣战、和平谈判与结盟等操作将在后续版本开放；当前只读展示外交关系。",
+		"宣战、和平谈判与结盟等操作将在后续版本开放；当前由外交模拟自动处理。",
 		13,
 		COLOR_MUTED
 	)
+
+
+func _make_diplomacy_kingdom_column(
+	node_name: String,
+	kingdom_name: String,
+	ruling_house_id: String,
+	king_name: String,
+	role_text: String,
+	name_color: Color
+) -> Control:
+	var column := VBoxContainer.new()
+	column.name = node_name
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 4)
+	var badge_holder := CenterContainer.new()
+	badge_holder.custom_minimum_size = Vector2(0.0, 58.0)
+	var house := _context.house_manager.get_house(ruling_house_id)
+	badge_holder.add_child(_make_house_badge(house, 54.0))
+	column.add_child(badge_holder)
+	var name_label := MapUiKitScript.make_label(kingdom_name, 20)
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.add_theme_color_override("font_color", name_color)
+	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(name_label)
+	var role_label := MapUiKitScript.make_label(role_text, 12)
+	role_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	role_label.add_theme_color_override("font_color", COLOR_MUTED)
+	column.add_child(role_label)
+	var king_label := MapUiKitScript.make_label("国王：%s" % king_name, 13)
+	king_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	king_label.add_theme_color_override("font_color", COLOR_MUTED)
+	column.add_child(king_label)
+	return column
+
+
+func _add_strength_compare_row(
+	title: String,
+	player_value: int,
+	target_value: int
+) -> void:
+	var block := VBoxContainer.new()
+	block.add_theme_constant_override("separation", 2)
+	block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_diplomacy_detail_content.add_child(block)
+
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 6)
+	block.add_child(header)
+	var title_label := MapUiKitScript.make_label(title, 14)
+	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title_label)
+	var total_label := MapUiKitScript.make_label(
+		"合计 %d" % (player_value + target_value), 12
+	)
+	total_label.add_theme_color_override("font_color", COLOR_MUTED)
+	header.add_child(total_label)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	block.add_child(row)
+	var left_label := MapUiKitScript.make_label("%d" % player_value, 16)
+	left_label.custom_minimum_size = Vector2(110.0, 0.0)
+	left_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	left_label.add_theme_color_override("font_color", COLOR_PLAYER_BAR)
+	row.add_child(left_label)
+
+	var max_value: int = maxi(player_value, target_value)
+	var left_ratio: float = 0.0
+	var right_ratio: float = 0.0
+	if max_value > 0:
+		left_ratio = float(player_value) / float(max_value)
+		right_ratio = float(target_value) / float(max_value)
+	var bar := StrengthCompareBar.new()
+	bar.name = "KingdomStrengthBar_%s" % _safe_suffix(title)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.set_ratios(left_ratio, right_ratio)
+	row.add_child(bar)
+
+	var right_label := MapUiKitScript.make_label("%d" % target_value, 16)
+	right_label.custom_minimum_size = Vector2(110.0, 0.0)
+	right_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	right_label.add_theme_color_override("font_color", COLOR_TARGET_BAR)
+	row.add_child(right_label)
 
 
 # ---------------------------------------------------------------------------

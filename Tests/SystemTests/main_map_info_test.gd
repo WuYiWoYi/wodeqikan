@@ -57,6 +57,7 @@ func _run() -> void:
 
 	await _test_time_centered()
 	_test_top_info_icon_scale()
+	await _test_player_info_panel()
 	await _test_day_night_clock()
 	await _test_money_display_and_tooltip()
 	await _test_speed_display_and_tooltip()
@@ -183,6 +184,78 @@ func _test_top_info_icon_scale() -> void:
 				top_bar.get_global_rect().encloses(icon.get_global_rect()),
 				"%s 完整位于顶栏内，不被裁切" % icon_name
 			)
+
+
+## 左上角玩家信息面板：生命值与声望均使用真实数据与现有美术，
+## 数值变化后即时刷新，面板不接收鼠标事件、不遮挡地图点击。
+func _test_player_info_panel() -> void:
+	var panel := _map.find_child("PlayerInfoPanel", true, false) as PanelContainer
+	_check(panel != null, "左上角玩家信息面板存在")
+	if panel == null:
+		return
+	_check(
+		panel.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"玩家信息面板不拦截地图点击"
+	)
+	var top_bar := _map.find_child("TopBar", true, false) as Control
+	if top_bar != null:
+		_check(
+			panel.get_global_rect().position.y
+				>= top_bar.get_global_rect().end.y,
+			"玩家信息面板位于顶栏下方且不重叠"
+		)
+
+	for icon_name: String in ["PlayerHpLabelIcon", "PlayerPrestigeLabelIcon"]:
+		var icon := _map.find_child(icon_name, true, false) as TextureRect
+		_check(icon != null, "%s 存在" % icon_name)
+		if icon == null:
+			continue
+		_check(icon.texture != null, "%s 加载现有美术" % icon_name)
+		_check(
+			icon.custom_minimum_size.is_equal_approx(Vector2(40.0, 40.0)),
+			"%s 使用统一 40×40 尺寸" % icon_name
+		)
+		_check(
+			icon.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED,
+			"%s 保持等比缩放" % icon_name
+		)
+		_check(
+			icon.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST,
+			"%s 保持最近邻采样" % icon_name
+		)
+		_check(
+			icon.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+			"%s 不拦截鼠标" % icon_name
+		)
+
+	var hp_label := _map.find_child("PlayerHpLabel", true, false) as Label
+	var unit := _context.get_player_unit()
+	_check(hp_label != null and unit != null, "玩家生命值节点与真实单位存在")
+	if hp_label != null and unit != null:
+		_check(
+			hp_label.text == "生命 %d/%d" % [unit.current_hp, unit.max_hp],
+			"生命值仍读取当前玩家角色数据"
+		)
+
+	var prestige_label := _map.find_child(
+		"PlayerPrestigeLabel", true, false
+	) as Label
+	_check(prestige_label != null, "声望数值节点存在")
+	if prestige_label == null:
+		return
+	_check(
+		prestige_label.text == str(_context.get_player_prestige()),
+		"声望显示玩家个人声望"
+	)
+	var before: int = _context.player_profile.prestige
+	_context.player_profile.prestige = before + 7
+	await get_tree().process_frame
+	_check(
+		prestige_label.text == str(before + 7),
+		"声望变化后立即刷新，无需重开面板"
+	)
+	_context.player_profile.prestige = before
+	await get_tree().process_frame
 
 
 ## 昼夜滚动只由世界时间换算：验证正午/黄昏/午夜/黎明、跨午夜连续、

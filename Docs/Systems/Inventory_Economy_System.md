@@ -351,7 +351,7 @@
 
 - 村庄名称标签右侧显示本村特产图标（18×18，沿用名称行的 8 像素间距），只在 UI 层添加，不写入地点或存档。
 - 图标是独立 `TextureRect`，`mouse_filter` 忽略点击，不阻挡名称标签/家族旗帜的交互。
-- 名称与家族旗帜的中心位置保持不变：加入图标时在左侧补等宽占位，避免整行右移。
+- 名称与家族旗帜的屏幕位置保持不变：有图标时标签整体在 `set_screen_position()` 中右移 `(图标宽 + 间距) / 2`，抵消整行重新居中；徽章左侧不放置占位，底板左边缘贴合徽章。
 - 显示优先级：商品配置 `icon_texture_path` → 物品 `ItemConfig.icon_texture_path`；城镇、城堡或无匹配图标时不显示。
 
 ### 查询与接口
@@ -371,6 +371,17 @@
 
 - `SettlementData.EconomicState` 当前只有 `NORMAL` / `DESTROYED`；破坏后停止产出、保留库存。
 - 繁荣度、人口增长、城镇供需、贸易路线、商队与税收结算尚未接入本模型，后续可在现有配置与接口上扩展，不需要重写交易或存档结构。
+
+## 4.5 家族税收与贡金经济（2026-12-02，玩家接入 2026-12-02）
+
+- **权威金币账户**：NPC 领主个人金币沿用 `PartyData.gold`，不另建账户；玩家金币始终为 `PlayerProfile.gold`，玩家部队的 `PartyData.gold` 不参与家族税收/贡金。仅保留兜底字段 `HouseData.treasury_gold` 与 `KingdomData.treasury_gold`。
+- **统一经济成员**：`FamilyEconomyManager.get_valid_economic_lords_of_house()` / `get_valid_economic_lords_of_kingdom()` 是税收与贡金的唯一成员查询。AI 仍要求存活、非玩家、拥有可用个人部队；玩家只要拥有存活贵族记录并属于该家族/王国即计入，且按 `lord_id` 去重、家族领袖也只计一次。政治归属每次从贵族→家族→王国实时解析，玩家改换家族/王国或未来建立家族/王国后自动加入新体系，不会同时从旧家族/王国领取。
+- **家族税收**：每个游戏日汇总该家族全部未毁封地的 `tax_income_per_day` 缓存，按统一经济成员平均发放；玩家份额写入 `PlayerProfile.gold`，AI 份额写入 `PartyData.gold`。整除余数给第一位有效成员；无有效成员或存在无法写入的余额时进入家族财政，保证总额不丢失。
+- **贡金支付**：支付方按统一经济成员平均分摊，逐人只扣除 `min(应缴份额, floor(账户金币))`；玩家最多扣到 0，绝不扣物品、不产生负数。不足部分写入 `DIPLOMACY_TRIBUTE_SHORTAGE` 世界日志。无有效成员时从王国财政扣除，仍不足则记录短缺。
+- **贡金收入**：实际收到的金额按统一经济成员平均发放；玩家份额同样进入 `PlayerProfile.gold`。无有效成员或存在余额时进入王国财政，发放总额等于实收贡金。
+- **AI 不受影响**：玩家未加入的家族/王国仍只按原有 AI 有效领主分配；玩家加入只增加一份平均份额，不改变发放总额与短缺规则。
+- **策略预留**：`tribute_payment_distribution_policy` / `tribute_income_distribution_policy` / `family_tax_distribution_policy` 已在 `DiplomacyConfig` 中预留，当前只实现 `AVERAGE`。
+- **结算日**：税收由 `FamilyEconomyManager.last_settled_day` 去重；外交日结算由 `DiplomacyManager` 在 `WorldSimulation` 的每日 tick 中统一驱动。读档恢复两个结算日，不补发历史日期。
 
 ## 5. 存档兼容
 
@@ -396,8 +407,10 @@
 | `settlements[].economic_state` | 缺失时为 `NORMAL`（未破坏） |
 | `player.gold` / `PartyData.gold` | 旧整数金币直接读为浮点；写入统一两位小数 |
 | `SaveData.supply_last_settled_day` | 缺失（v5 及更早）时以存档时刻所在游戏日为起点 |
+| `houses[].treasury_gold` / `kingdoms[].treasury_gold` | 缺失时为 0；旧档不补发历史税收/贡金 |
+| `SaveData.diplomacy` | 缺失时以存档时刻作为外交/税收结算起点；已有战争/和平关系保持不变 |
 
-当前存档 Schema 为 v11（金币改为小数、市场新增 `item_instances`、地点新增 `map_key` / `economic_state`）；v10 及更早存档读取时补安全默认值，不重建世界、不重置已有库存（详见 `Save_System.md`）。
+当前存档 Schema 为 v13（v12 新增外交容器、家族/王国财政；v13 新增玩家/AI 贵族个人声望；金币仍为小数、市场含 `item_instances`、地点含 `map_key` / `economic_state`）；v12 及更早存档读取时补安全默认值，不重建世界、不重置已有库存或既有战争状态（详见 `Save_System.md`）。
 
 ## 6. 实现状态
 
@@ -413,7 +426,9 @@
 | 消耗物品晋升 | 已实现（数据层 + 部队面板按钮） |
 | 士兵工资与部队总额 | 已实现（统计/显示，不扣除） |
 | 工资定期扣除 | 未实现 |
-| 封地税收缓存 | 已实现（统一 `TaxCalculator`，只展示不扣除） |
+| 封地税收缓存 | 已实现（统一 `TaxCalculator`；缓存仍由封地系统维护） |
+| 家族税收每日发放 | 已实现（`FamilyEconomyManager`；平均发给统一经济成员，含玩家；无成员时入家族财政） |
+| 王国贡金支付/收入分摊 | 已实现（支付方按统一经济成员平均扣除、接收方平均发放，玩家同样参与；短缺记录日志） |
 | 每日收支预览 | 已实现（`WorldContext.get_daily_balance_preview`，复用工资与税收缓存，不结算） |
 | 普通招募金币 | 已实现（Tier1 = 5，Tier3 = 400，失败回滚） |
 | 雇佣兵招募与日薪 | 已实现（统一配置：35/80 + 经验/坐骑加价；日薪 4/9） |

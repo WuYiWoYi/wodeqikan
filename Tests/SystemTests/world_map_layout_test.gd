@@ -8,8 +8,8 @@ extends Node
 const EXPECTED_SETTLEMENT_COUNT: int = 61
 const EXPECTED_HOUSE_COUNT: int = 17
 const EXPECTED_KINGDOM_COUNT: int = 6
-const EXPECTED_NOBLE_COUNT: int = 52
-const EXPECTED_PARTY_COUNT: int = 56
+const EXPECTED_NOBLE_COUNT: int = 51
+const EXPECTED_PARTY_COUNT: int = 55
 const MIN_SETTLEMENT_SPACING: float = 250.0
 const MIN_BOUNDARY_CLEARANCE_REFERENCE: float = 1.0
 ## 1 游戏小时 = 2 世界秒；玩家原始速度 450 × 0.08 = 36 世界像素/秒。
@@ -193,8 +193,10 @@ func _test_political_layout() -> void:
 	var parties := _context.party_manager.get_all_parties()
 	_check(houses.size() == EXPECTED_HOUSE_COUNT, "存在 17 个正式家族")
 	_check(kingdoms.size() == EXPECTED_KINGDOM_COUNT, "存在 6 个王国")
-	_check(nobles.size() == EXPECTED_NOBLE_COUNT, "存在 18 名贵族")
-	_check(parties.size() == EXPECTED_PARTY_COUNT, "存在 22 支部队")
+	_check(nobles.size() == EXPECTED_NOBLE_COUNT,
+		"存在 %d 名贵族" % EXPECTED_NOBLE_COUNT)
+	_check(parties.size() == EXPECTED_PARTY_COUNT,
+		"存在 %d 支部队" % EXPECTED_PARTY_COUNT)
 
 	var expected: Array[Dictionary] = [
 		{

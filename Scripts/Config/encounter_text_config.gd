@@ -9,6 +9,76 @@ extends Resource
 ## 最终回退文本；任何键缺失时使用。
 @export var fallback_text: String = "对方部队拦住了你的去路。"
 
+## 通用大地图部队交互对白与选项文本。
+## 模板占位符：{player} 玩家姓名；{location}/{captor}/{direction}/{x}/{y} 查询结果。
+@export var dialogue_texts: Dictionary = {
+	"continue_hint": "按任意键继续",
+	"bandit_player_open": "我们只是路过的普通人，请不要攻击我们……",
+	"bandit_player_accuse": "你觉得能够骗得了我",
+	"bandit_player_accuse_reply": "那好吧，那就打一架。",
+	"bandit_player_release": "那好吧，你们走你们的路",
+	"bandit_player_release_reply": "谢谢你。",
+	"bandit_pursuit_open": "把钱都交出来！",
+	"bandit_pursuit_refuse": "你休想",
+	"bandit_pursuit_refuse_reply": "你是不见棺材不落泪！",
+	"lord_ask_location": "我想知道某人的位置……",
+	"lord_demand_surrender": "给你一个投降的机会，否则就去死。",
+	"lord_demand_surrender_enemy": "我们真正交战，你是投降还是去死？",
+	"lord_goodbye": "没什么，再见。",
+	"lord_location_back": "没什么",
+	"lord_location_question": "你想找谁？",
+	"lord_location_refuse": "我不想告诉你。",
+	"lord_location_unknown": "我也不知道。",
+	"lord_location_nearby": "他在{location}附近。",
+	"lord_location_captured": "他目前被{captor}俘虏了。",
+	"lord_location_captor_unknown": "他目前被俘虏了，但押送者不明。",
+	"lord_location_direction": "他行踪不定，我只知道大概在你的{direction}方向。",
+	"lord_surrender_confirm": "你认真的吗？",
+	"lord_surrender_confirm_battle": "我话不说第二遍，开战！",
+	"lord_surrender_confirm_cancel": "没什么，你听错了",
+	"lord_surrender_battle_reply": "那就来吧。",
+	"lord_surrender_hostile_reply": "我们会死战到底！",
+	"lord_pursuit_last_stand": "我们会死战到底。",
+	"same_house_surrender_blocked": "你与对方同属一个家族，无法要求投降。",
+	"same_kingdom_surrender_blocked": "你与对方同属一个王国，无法要求投降。",
+}
+
+## 玩家主动接触领主时的问候；只按个人关系度选择，不受王国关系影响。
+@export var lord_greetings: Dictionary = {
+	"SEVERE_HOSTILE": "{player}，怎么是你，真晦气。",
+	"UNFRIENDLY": "停下，别再靠近了，你要干什么？",
+	"NEUTRAL": "是{player}啊，有什么事情吗？",
+	"FRIENDLY": "哦，{player}，见到你很高兴。",
+	"VERY_FRIENDLY": "{player}，我的朋友，有事吗？",
+}
+
+## 玩家选择结束对话时的领主回应。
+@export var lord_farewells: Dictionary = {
+	"SEVERE_HOSTILE": "快滚吧。",
+	"UNFRIENDLY": "……",
+	"NEUTRAL": "好的。",
+	"FRIENDLY": "再见。",
+	"VERY_FRIENDLY": "祝你一路顺风。",
+}
+
+## 敌对 AI 领主主动追上玩家时的开场；关系度只决定语气。
+@export var lord_pursuit_openings: Dictionary = {
+	"SEVERE_HOSTILE": "{player}，让我逮到了吧，你可以去死了。",
+	"UNFRIENDLY": "{player}，你这个家伙，受死吧。",
+	"NEUTRAL": "{player}，我们正在交战，你投降吧。",
+	"FRIENDLY": "{player}，好久不见，你最好还是投降吧，避免伤了和气。",
+	"VERY_FRIENDLY": "{player}，我的朋友，你知道的，我们双方正在交战，我不得不和你开战。",
+}
+
+## 敌对追击中玩家选择死战后的领主回应。
+@export var lord_last_stand_replies: Dictionary = {
+	"SEVERE_HOSTILE": "去死吧。",
+	"UNFRIENDLY": "展开部队……",
+	"NEUTRAL": "接招吧！",
+	"FRIENDLY": "那好吧。",
+	"VERY_FRIENDLY": "失礼了。",
+}
+
 @export var reason_texts: Dictionary = {
 	"PASSIVE_ENCOUNTER": {
 		"PLAYER": "你的部队在路边停了下来。",
@@ -56,6 +126,23 @@ func get_text(reason_key: String, kind_key: String) -> String:
 		if value is String and not (value as String).is_empty():
 			return value
 	return fallback_text
+
+
+## 按固定键读取交互对白；缺失时返回安全的兜底文本。
+func get_dialogue_text(key: String, fallback: String = "") -> String:
+	var value: Variant = dialogue_texts.get(key)
+	if value is String and not (value as String).is_empty():
+		return value
+	return fallback
+
+
+## 按关系分级键读取领主对白；缺失时返回空字符串，由调用方决定兜底。
+func get_tier_text(table: Dictionary, tier_key: String) -> String:
+	var value: Variant = table.get(tier_key)
+	if value is String:
+		return value
+	value = table.get("NEUTRAL")
+	return value if value is String else ""
 
 
 static func create_default() -> EncounterTextConfig:

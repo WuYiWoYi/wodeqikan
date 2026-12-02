@@ -1,7 +1,7 @@
 # 存档系统
 
 **核心脚本：** `Scripts/Autoload/save_manager.gd`、`Scripts/Core/Save/save_data.gd`
-**状态：** 保存/读取闭环、成员关系校验、士兵五级战斗经验/等级折算/HP 成长、装备/骑乘/工资恢复、伤兵与俘虏归属、玩家档案与小数金币、地点场景路径、AI/跟随字段兼容、领主/封地/采邑/冒险者、贵族/家族/王国、村庄/城镇市场库存、马匹与猪实例、NPC 背包与金币、补给结算日与治疗结算小时、NPC 领主赎回/关押期赎买记录、雇佣兵池/雇佣兵身份/外观快照、玩家被俘与逃脱保护期、村庄特产/户数/经济状态/每日补货日期持久化已实现；Schema v11
+**状态：** 保存/读取闭环、成员关系校验、士兵五级战斗经验/等级折算/HP 成长、装备/骑乘/工资恢复、伤兵与俘虏归属、玩家档案与小数金币、地点场景路径、AI/跟随字段兼容、领主/封地/采邑/冒险者、贵族/家族/王国、村庄/城镇市场库存、马匹与猪实例、NPC 背包与金币、补给结算日与治疗结算小时、NPC 领主赎回/关押期赎买记录、雇佣兵池/雇佣兵身份/外观快照、玩家被俘与逃脱保护期、村庄特产/户数/经济状态/每日补货日期、王国外交双边指数/议和/贡金与家族税收结算日、玩家与 AI 贵族个人声望持久化已实现；Schema v13
 
 ---
 
@@ -21,11 +21,11 @@ user://saves/<slot>.json
 
 Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录内。
 
-## 3. 当前 Schema 结构（v11）
+## 3. 当前 Schema 结构（v13）
 
 ```json
 {
-  "schema_version": 11,
+  "schema_version": 13,
   "project_version": "0.2.0",
   "saved_at": "2026-11-22T22:30:00",
   "world": {
@@ -52,7 +52,9 @@ Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录
     "identity_category_id": "NOBLE",
     "culture_id": "CULTURE_DORAMAN",
     "identity_name": "埃克托家族的次子",
+    "player_name": "阿尔斯兰",
     "gold": 120.5,
+    "prestige": 100,
     "inventory": ["weapon_sword_01", "bread", "pig"],
     "inventory_counts": { "weapon_sword_01": 1, "bread": 14 },
     "mount_instances": [
@@ -70,8 +72,24 @@ Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录
   "parties": { "PARTY_000001": { } },
   "lords": { "LORD_000001": { } },
   "nobles": { "LORD_000001": { } },
-  "houses": { "HOUSE_EKTOR": { } },
-  "kingdoms": { "KINGDOM_BURKNANIA": { } },
+  "houses": { "HOUSE_EKTOR": { "treasury_gold": 0.0 } },
+  "kingdoms": { "KINGDOM_BURKNANIA": { "treasury_gold": 0.0 } },
+  "diplomacy": {
+    "last_settled_day": 8,
+    "tax_last_settled_day": 8,
+    "relations": {
+      "KINGDOM_BURKNANIA|KINGDOM_FRANI": {
+        "kingdom_a_id": "KINGDOM_BURKNANIA",
+        "kingdom_b_id": "KINGDOM_FRANI",
+        "relation_state": 0,
+        "a_peace_index": 37, "b_peace_index": 64,
+        "a_war_index": 0.0, "b_war_index": 0.0,
+        "tribute_payer_kingdom_id": "", "tribute_receiver_kingdom_id": "",
+        "tribute_daily_amount": 0, "tribute_remaining_days": 0,
+        "tribute_last_paid_day": -1
+      }
+    }
+  },
   "settlements": { "SETTLEMENT_000001": { } },
   "markets": {
     "SETTLEMENT_000006": {
@@ -134,7 +152,7 @@ Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录
 | `world` | 世界 ID、创建时间、世界尺寸 |
 | `time` | 世界累计时间、基础倍率、`supply_last_settled_day`（上次补给结算日）与 `healing_last_settled_hour`（上次伤兵治疗结算小时）；缺失时分别取存档时刻所在日/小时，避免读档立即重复结算 |
 | `id_counters` | 各 ID 前缀的当前计数 |
-| `player` | 玩家部队 ID、玩家家族/领主 ID、玩家角色单位 ID、身份/文化 ID 与身份显示名、金币与物品栏；`gold` 为浮点数（两位小数）；`inventory` 为物品 ID 列表，`inventory_counts` 为可堆叠数量，`mount_instances` 为马匹实例数组，`item_instances` 为猪等非堆叠物品实例数组；旧存档缺失 `inventory_counts` 时每个条目按 1 件处理，缺失身份字段时保持为空 |
+| `player` | 玩家部队 ID、玩家家族/领主 ID、玩家角色单位 ID、身份/文化 ID 与身份显示名、玩家姓名、个人声望、金币与物品栏；`player_name` 为最终预览页输入的 1–16 字符姓名，旧存档缺失时从玩家角色单位/贵族显示名回退，列表回退“未知人物”；`gold` 为浮点数（两位小数）；`prestige` 为 v13 新增的非负整数个人声望，缺失时由声望配置补齐一次；`inventory` 为物品 ID 列表，`inventory_counts` 为可堆叠数量，`mount_instances` 为马匹实例数组，`item_instances` 为猪等非堆叠物品实例数组；旧存档缺失 `inventory_counts` 时每个条目按 1 件处理，缺失身份字段时保持为空 |
 | `world_state` | 世界级标记（预留） |
 | `scene_state` | 局部状态（初期不使用） |
 | `world_log` | 最近 20 条世界日志；缺失时为空历史，超过 20 条时读档立即裁剪 |
@@ -143,9 +161,10 @@ Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录
 | `mercenaries` | 全局雇佣兵池 `{ initialized, growth_elapsed, flow_elapsed, npc_recruit_elapsed, records }`；v9 新增。`records` 每项含 `mercenary_id`、`config_id`、`tier`、`level`、`exp`、`mounted`、`state`、`settlement_id`、`destination_settlement_id`、`travel_remaining`、`spawned_at`、`appearance`；已招募雇佣兵只存在于 `units`，不回到池中 |
 | `captivity` | 玩家被俘与逃脱状态 `{ is_player_captive, captor_party_id, prisoner_healing_last_hour, escape_check_last_hour, escape_protection_until }`；v10 新增。俘虏归属本身仍以 `UnitData.prisoner_owner_party_id` 为权威，读档后由 `CaptivityManager.validate_after_load()` 校正 |
 | `lords` | 领主表 `{ lord_id: LordData }`；Schema v4 新增，v5 继续保留为兼容副本 |
-| `nobles` | 贵族表 `{ noble_id: NobleData }`；Schema v5 新增 |
+| `nobles` | 贵族表 `{ noble_id: NobleData }`；Schema v5 新增；v13 起每名贵族含独立 `prestige`，旧档缺失时按配置补齐一次 |
 | `houses` | 家族表 `{ house_id: HouseData }`；Schema v5 新增，含 `banner_id` 映射 |
-| `kingdoms` | 王国表 `{ kingdom_id: KingdomData }`；Schema v5 新增 |
+| `kingdoms` | 王国表 `{ kingdom_id: KingdomData }`；Schema v5 新增；v12 起含兜底财政 `treasury_gold` |
+| `diplomacy` | 王国外交容器 `{ last_settled_day, tax_last_settled_day, relations }`；v12 新增。`relations` 以 `make_key(a,b)` 为键，每对王国一条记录，双向和平/战争指数、议和请求与贡金协议字段彼此独立；旧存档缺失时以存档时刻作为结算起点 |
 | `factions` | 玩家个人宣战记录 `{ player_hostile_house_ids, player_hostile_kingdom_ids }`；2026-11-27 起使用，旧存档缺失时为空表，不升级 Schema |
 | 各实体表 | `{ 实体 ID: 实体数据 }` |
 
@@ -280,7 +299,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 - `SaveManager.get_save_info(slot)`：读取存档头（时间、版本、世界 ID、是否有效），不反序列化全部实体。
 - `SaveManager.list_save_infos()`：按 `saved_at` 倒序返回可解析的存档头。
 - `SaveManager.get_latest_save_slot()`：返回最新有效存档，供 Continue 使用。
-- 主菜单 Load Game 列表显示存档名与保存时间。
+- 存档列表条目显示存档名、玩家姓名、游戏天数与真实保存时间；`play_days = total_days + 1`，旧存档缺失姓名时显示“未知人物”。
 - 只有 `valid == true` 的存档会出现在列表中。
 - 损坏 JSON 不会进入有效存档列表。
 
@@ -299,7 +318,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 ## 9. 版本与迁移
 
 - `schema_version` 每次结构不兼容变更时加 1。
-- 当前版本 11；`SaveData.from_dict()` 接受 1..11。
+- 当前版本 13；`SaveData.from_dict()` 接受 1..13。
 - v3 → v4 新增 `lords` 与 `player.player_lord_id` / `player.player_unit_id`；旧存档缺失时由 `WorldContext` 补玩家领主身份，不伪造封地归属。
 - v4 → v5 新增 `nobles` / `houses` / `kingdoms` 与地点 `owner_house_id` / `owner_noble_id`；旧存档缺失时由 `lords`、`family_id` 与 `banner_id` 补建最小政治视图，并通过固定 ID 去重。
 - v5 → v6 新增马匹实例、NPC 背包与金币、市场马匹实例/`initialized_items`、`supply_last_settled_day`；读取 v5 及更早存档时执行一次补给初始化（只补完全没有任何补给记录的部队）与确定性马匹迁移。
@@ -308,6 +327,8 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 - v8 → v9 新增 `mercenaries` 全局池与 `UnitData.is_mercenary`；读取 v8 及更早存档时 `mercenaries` 为空，由 `WorldContext` 执行一次初始雇佣兵生成（之后 `initialized = true`，不会重复补发）；`is_mercenary` 按 `recruit_source` 回填。
 - v9 → v10 新增 `captivity` 与雇佣兵 `appearance`（见第 24 节）；旧存档缺失时使用安全默认值。
 - v10 → v11 新增小数金币、`item_instances`（背包与市场）、地点 `map_key` / `economic_state` 与市场 `daily_production_day`（见第 25 节）；旧存档读取时补安全默认值，不重建世界、不重置已有库存。
+- v11 → v12 新增根级 `diplomacy`（双边外交、议和请求、贡金协议、结算日）与 `houses[].treasury_gold` / `kingdoms[].treasury_gold`（见第 26 节）；旧存档缺失时以存档时刻作为每日结算起点，已有战争/和平由 `KingdomManager` 继承，不伪造指数或贡金。
+- v12 → v13 新增玩家 `player.prestige` 与 `nobles[].prestige`（见第 27 节）；旧存档缺失时实体解析保留 `-1` 哨兵，由 `WorldContext` 按 `Data/Prestige/prestige_config.tres` 补齐一次，之后按存档值恢复，不会重复发放或重置已有声望。
 - 身份字段 `identity_id` / `identity_category_id` / `culture_id` / `identity_name` 与 `player_house_id` 为兼容性可选追加字段，不提升 Schema；旧存档缺失时为空，平民读档不会被补成贵族。
 - 2026-11-27：领地所有权改为只认 `owner_house_id`，`SettlementData` 不再写出 `owner_noble_id` / `owner_lord_id`。旧存档读取时把个人所有者解析为贵族所属家族并清空原字段；若仍为空则回退视觉家族 `family_id` → `banner_id` 映射。当时结构仍兼容 v10、不提升 Schema；该字段现随 v11 一起保留。
 - 读取旧版本时执行迁移；`SaveData.from_dict()` 已保留 v1 → v2 入口，但完整字段迁移尚未完成。
@@ -356,7 +377,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 
 | 项 | 状态 |
 |---|---|
-| `SaveData` Schema v11 | 已实现 |
+| `SaveData` Schema v13 | 已实现 |
 | JSON 写入/读取 | 已实现 |
 | 临时文件 + 备份替换 | 已实现 |
 | 槽位列表/删除 | 已实现 |
@@ -738,3 +759,53 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 - 价格区间、每百户上限、基础保底、初始库存比例与每日补货比例来自 `MarketGoodsConfig` 静态 `.tres`，不进入存档。
 - 村庄动态上限由存档中的 `households` 与静态配置实时计算，不保存派生上限。
 - 交易预览、打开中的市场面板、宰杀确认弹窗与暂停原因均为运行时状态。
+
+## 26. Schema v12：王国战争、外交与贡金经济（2026-12-02）
+
+### 26.1 结构变化
+
+| 位置 | 字段 | 默认值 / 旧存档处理 |
+|---|---|---|
+| 根 | `diplomacy` | 缺失时为空容器；`DiplomacyManager.load_from_dict()` 以存档时刻所在游戏日初始化 `last_settled_day` / `tax_last_settled_day` |
+| `diplomacy` | `last_settled_day` | 外交日结算日；缺失或 <0 时取存档时刻所在日 |
+| `diplomacy` | `tax_last_settled_day` | 家族税收结算日；缺失时沿用外交结算日 |
+| `diplomacy.relations[key]` | 双向指数 | `kingdom_a_id` / `kingdom_b_id`、`a_peace_index` / `b_peace_index`、`a_war_index` / `b_war_index` 独立保存；缺失时按王国当前战争状态初始化 |
+| `diplomacy.relations[key]` | `offer_*` | 议和请求提出方/目标/状态/日期；缺失时清空，不跨日补处理 |
+| `diplomacy.relations[key]` | `tribute_*` | 支付方/接收方/每日金额/剩余天数/上次支付日；缺失时无协议 |
+| `houses[house_id]` | `treasury_gold` | 缺失时为 0 |
+| `kingdoms[kingdom_id]` | `treasury_gold` | 缺失时为 0 |
+
+### 26.2 迁移规则
+
+1. `SaveData.from_dict()` 接受 1..12；v11 及更早存档的 `diplomacy` 为空。
+2. `WorldContext.load_from_save_data()` 在 `kingdom_manager.load_from_dict()` 后调用 `diplomacy_manager.load_from_dict(save.diplomacy, save.world_elapsed_seconds)`。
+3. 旧存档缺失外交容器时：以存档时刻初始化结算日，`ensure_relations_for_kingdoms()` 只为缺失王国对补记录；`_sync_relation_state()` 继承 `KingdomManager` 已有战争/和平，不伪造指数、贡金或议和请求。
+4. 读档后不追溯补发旧存档缺失日期的税收/贡金；同一天重复结算与重复读档不会重复发放。
+5. 旧存档已有 `enemy_kingdom_ids` 原样保留；不会因 Schema 升级自动改为和平或宣战。
+
+### 26.3 不持久化
+
+- `DiplomacyConfig` 的阈值、每日下降权重、贡金系数、协议天数与分配策略是静态 `.tres`，不进入存档。
+- 接壤关系由地图道路与地点所有者实时计算，不保存邻接缓存。
+- 外交面板选中项、对比条绘制状态与提示文本均为运行时 UI 状态。
+
+## 27. Schema v13：玩家/AI 贵族个人声望（2026-12-02）
+
+### 27.1 结构变化
+
+| 位置 | 字段 | 默认值 / 旧存档处理 |
+|---|---|---|
+| `player` | `prestige` | 玩家个人非负整数声望；缺失时 `PlayerProfile.from_dict()` 保留 -1，`WorldContext.load_from_save_data()` 按 `player_starting_prestige` 补齐 |
+| `nobles[noble_id]` | `prestige` | AI 贵族个人非负整数声望；缺失时 `NobleData.from_dict()` 保留 -1，读档后按 `npc_lord_starting_prestige` 补齐 |
+
+### 27.2 迁移规则
+
+1. `SaveData.from_dict()` 接受 1..13；v12 及更早存档缺少声望字段。
+2. 玩家与每名 AI 贵族各自独立补齐一次；已存在的值（包括 0）原样保留，不因读档重复加值。
+3. 新游戏由 `WorldInitializer` 从 `Data/Prestige/prestige_config.tres` 初始化玩家与 NPC 声望；读档不经过新游戏初始化。
+4. 本次不保存家族/王国公共声望，也不保存声望消耗或上限状态。
+
+### 27.3 不持久化
+
+- 声望初始值属于静态资源 `PrestigeConfig`，不进入存档。
+- 左上角玩家信息面板的显示节点、图标尺寸与刷新状态均为运行时 UI。

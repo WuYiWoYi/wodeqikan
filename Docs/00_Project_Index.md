@@ -21,13 +21,13 @@
 | 攻击朝向 | 武器攻击判定支持 360°；人物贴图仍左右镜像，默认朝左 |
 | 静态配置 | Godot `Resource`（`Data/**/*.tres`） |
 | 运行时实体 | `RefCounted` 纯数据类（`UnitData`、`PartyData` 等） |
-| 存档 | JSON，带 `schema_version`（当前 v11），只保存持久化数据 |
+| 存档 | JSON，带 `schema_version`（当前 v13），只保存持久化数据 |
 | 世界时间 | 固定步长 0.1 秒，由 `TimeManager` 统一推进 |
 | 全局单例 | 仅 5 个 Autoload：`EventBus`、`TimeManager`、`SaveManager`、`SceneManager`、`GameManager` |
 | 代码规范 | 静态类型 GDScript；标识符英文，注释与文档中文 |
 | 版本管理 | Git，私有远程 [WuYiWoYi/wodeqikan](https://github.com/WuYiWoYi/wodeqikan) |
 
-> 已确认规则与“暂定/待确认”规则的区分、冲突判断顺序见 [CLAUDE.md](../CLAUDE.md) 第 5 节。
+> 已确认规则与“暂定/待确认”规则的区分、冲突判断顺序见 [CLAUDE.md](../CLAUDE.md) 第 9 节。
 
 ## 3. 架构速览
 
@@ -54,7 +54,7 @@ WorldContext（一局游戏，跨场景常驻；持有全部世界管理器）
 
 | 文档 | 读取级别 | 职责 |
 |---|---|---|
-| [../CLAUDE.md](../CLAUDE.md) | 每次任务 | 核心记忆：硬约束、读取流程、冲突规则、文档更新规则 |
+| [../CLAUDE.md](../CLAUDE.md) | 每次任务 | 核心记忆：项目身份、硬约束、任务流程、最小读取、修改范围、代码/存档、UI、测试与记忆更新纪律 |
 | `00_Project_Index.md`（本文件） | 需要时 | 稳定基础决策、文档导航 |
 | [01_Core_Architecture.md](01_Core_Architecture.md) | 架构相关任务 | 分层、依赖方向、更新管线、数据权威、事件契约 |
 | [03_Design_Conventions.md](03_Design_Conventions.md) | 编写/修改代码或文档时 | 命名、GDScript、数据、场景、UI、AI、测试规范 |
@@ -85,17 +85,17 @@ WorldContext（一局游戏，跨场景常驻；持有全部世界管理器）
 
 ## 5. 每次开发的标准流程
 
-1. 读 [CLAUDE.md](../CLAUDE.md)；用第 4 节表格选 1–2 份专题文档。
+1. 读 [CLAUDE.md](../CLAUDE.md)；用第 5 节表格选 1–2 份专题文档。
 2. 若任务依赖当前进度，读 `Current_Status.md`；若涉及已知限制，读 `Known_Issues.md`。
 3. 只读直接相关代码 3–5 个，必要时做一轮精确符号搜索；确认改动范围后停止探索。
 4. 写出本次改动的接口、数据结构与验收方式，并按 L1–L4 说明将运行和明确不运行的测试。
 5. 实施后更新对应系统文档；状态变化覆盖更新 `Current_Status.md`，重要变更追加到 `04_Change_Log.md`；最后检查本索引与链接。
 
-规则：禁止不同 Markdown 文件长期保存互相矛盾的设计。冲突处理见 [CLAUDE.md](../CLAUDE.md) 第 5 节。
+规则：禁止不同 Markdown 文件长期保存互相矛盾的设计。冲突处理见 [CLAUDE.md](../CLAUDE.md) 第 9 节。
 
 ## 6. 当前状态
 
-- 当前阶段：村庄经济升级（2026-11-28：35 村特产、动态库存、每日补货、比例定价、猪/肉、宰杀、小数金币）已完成；此前的身份选择、雇佣兵、装备、玩家被俘与大地图重建保持有效；存档 Schema v11。
+- 当前阶段：玩家政治身份接入、收益分配与个人声望（2026-12-02：玩家参与家族税收/贡金分摊、身份精确替代预设 NPC、玩家/AI 独立声望、左上角玩家信息面板）已完成；此前的王国战争/外交/贡金经济、村庄经济、身份选择、雇佣兵、装备、玩家被俘与大地图重建保持有效；存档 Schema v13。
 - 已实现能力、明确未做项、当前风险与测试状态的**唯一权威位置**是 [Development/Current_Status.md](Development/Current_Status.md)；本索引不维护状态快照，避免与状态文档失同步。
 
 ## 7. 文档权威性
@@ -103,7 +103,7 @@ WorldContext（一局游戏，跨场景常驻；持有全部世界管理器）
 - `Docs/` 是唯一持续维护、作为开发依据的文档体系；`md/` 下的 V0.2 规划保持只读。
 - 当前实现状态以 `Docs/Development/Current_Status.md` 为准；历史细节以 `Docs/04_Change_Log.md` 与 `Docs/Archive/` 为准。
 - 如果源规划与 `Docs/` 冲突：先找出原设计意图，再在 `Technical_Decisions.md` 记录变更原因，最后同步修改相关文档与代码。
-- 文档之间的冲突判断顺序与状态标记见 [CLAUDE.md](../CLAUDE.md) 第 5 节。
+- 文档之间的冲突判断顺序与状态标记见 [CLAUDE.md](../CLAUDE.md) 第 9 节。
 
 ## 8. 常用命令
 
