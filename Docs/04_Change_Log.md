@@ -6,6 +6,44 @@
 
 ---
 
+## 2026-12-02 · 村庄/战场表现回退、保留编队系统与战斗镜头过渡
+
+### 变更
+
+- **村庄回退**：普通村庄入口恢复 `Scenes/Village/village.tscn` 与 `village_scene.gd`；`WorldInitializer.DEFAULT_VILLAGE_SCENE_PATH` 恢复旧路径，`WorldMap.enter_village()` 优先使用地点 `scene_path`，若旧存档保存的是横板村庄路径则重定向回原有村庄。普通流程恢复 WASD 移动、原有布局/地面/背景/NPC 呈现与越界 5 秒倒计时返回；长按 TAB 退出不再出现在普通流程。横板村庄场景/脚本保留，仍可被测试直接加载。
+- **战场回退**：新增 `Scenes/Battle/formation_battle.tscn` 与 `FormationBattleScene`（继承 `SideScrollBattleScene`）。关闭横板布局，恢复旧 `BattleScene` 的 1800×1024 战场、`_spawn_position()`、`_draw()` 与默认自动索敌范围；战斗推进、攻击判定、伤害、伤亡、结算、增援和战后写回继续走原实现。
+- **编队保留**：完整保留 8 个编队槽位、按兵种自动创建最小编队、真实士兵成员、人数滑动条、同兵种均匀重分配、混合编队独立步兵/远程分配、数字键 1–8、点击选择、点击旧战场左侧部署、合法位置校验、敌方按兵种自动布阵与编队标记。部署坐标直接使用旧战场世界坐标；开始后士兵从部署位置进入战斗，不会全部回到默认出生点。
+- **镜头过渡**：`SceneCameraRig` 新增 `begin_focus_transition()`；点击“开始战斗”后从战前镜头位置/倍率用 smoothstep 在约 1 秒内过渡到当前玩家控制角色与默认战斗缩放倍率。过渡期间忽略 `F` 自由镜头与滚轮缩放，不修改战斗逻辑；控制权转移后继续跟随最新控制目标。
+- **兼容**：不新增 Autoload/管理器/存档字段，Schema 不升级；横板场景文件与常量保留，仅从默认流程移除。
+
+### 验证
+
+- 新增并通过：`formation_battle_test`（旧战场尺寸、战前编队、成员唯一覆盖、旧战场左侧部署、镜头过渡不瞬移/按时间推进/结束缩放/聚焦玩家、控制权切换后继续跟随）。
+- 更新并通过：`milestone2_flow_test`（进入战前后部署全部编队再开战，原有战斗结算/写回/读档断言保留）、`village_flow_test`（原有村庄与越界返回）、`side_scroll_battle_integration_test`（默认战斗路由到编队场景、横板文件保留、默认村庄恢复旧场景、100 人部署与结算）、`world_map_milestone6_test`、`side_scroll_village_test`。
+- 实际运行并通过：`side_scroll_formation_model_test`、`side_scroll_battle_test`、`side_scroll_battle_ai_test`、`side_scroll_village_test`、`village_scene_test`、`battle_scene_test`、`small_scene_camera_test`、`ai_encounter_flow_test`、`player_battle_interaction_test`、`player_encounter_test`、`player_pursuit_encounter_test`。
+- 未做非 headless 视觉验收；旧战场观感、镜头过渡手感与大规模部署密度仍需人工确认。
+
+## 2026-12-02 · 横板卷轴改造第一阶段（村庄/战斗/编队/部署/AI）
+
+### 变更
+
+- **场景与入口**：新增 `Scenes/Village/side_scroll_village.tscn`、`Scenes/Battle/side_scroll_battle.tscn` 及对应控制器；`SceneManager` 增加 `SIDE_SCROLL_VILLAGE_SCENE` / `SIDE_SCROLL_BATTLE_SCENE`。普通村庄入口、旧存档旧村庄路径与全部大地图战斗入口改到横板场景；旧场景、旧常量与旧测试入口保留。`WorldInitializer` 默认村庄路径改为横板村庄。
+- **横板村庄**：3200×1080 世界、地面线 840；玩家只响应 A/D 并固定地面高度，镜头横向跟随。头人、冒险者候选人、贵族战马与标签按真实世界坐标落在地面；基类交互通过虚函数 `get_elder_position()` 读取实际位置。长按 TAB 1 秒离开，松开取消并显示进度，满时复用原有 `_request_exit()` 与暂停/返回流程。
+- **横板战斗**：继承 `BattleScene`，战场 3600×1080；`battlefield_size` 与 `camera_follow_offset` 改为运行时可配置，旧场景继续使用 1800×1024。战前生成全部单位但暂停战斗推进，WASD 自由镜头、滚轮缩放 0.5–2.5，点击“开始战斗”解除暂停。`SceneCameraRig` 新增用户缩放倍率。
+- **战前编队**：新增 `BattleFormationData` 与 `SideScrollFormationModel`。每侧 8 槽、按骑乘/远程/步兵自动创建最小编队并接管全部士兵；新增编队初始 0 人，滑动条在同兵种既有编队间按槽位顺序稳定分配，余数给靠前槽位；混合编队分别记录步兵/远程并拒绝骑兵；锁定后禁止编辑。成员只引用真实 `unit_id`，不复制士兵，不改装备/经验/HP。
+- **部署与标记**：数字键 1–8 或点击上方标记选择编队，点击己方半场部署；越界、越过中线或编队间距不足时保持原位置。所有有成员编队部署后才能开战。编队标记显示名称与存活/总数，友蓝敌红；战斗中只展示不可点击。
+- **横板 AI**：`UnitController` 新增可配置 `auto_acquire_range`（默认值不变）；横板场景按战场宽度扩大双方及增援单位的索敌范围，避免远处原地等待。敌方按兵种自动布阵（步兵前、远程后、骑兵侧翼）。左右推进、避让、近战有效帧、远程站定/后撤与箭矢方向继续复用原控制器。
+- **大规模表现**：同屏角色超过 55 名时，`_update_character_sorting()` 把排序名次均匀压缩到 55 个 z 波段，避免 55 名之后全部堆在最后一层；少量单位时行为不变。
+- **兼容**：不新增 Autoload/管理器/存档字段，Schema 不升级；伤害、攻击间隔、移动速度、战后结算与俘虏/伤兵规则不变。
+
+### 验证
+
+- 新增并通过：`side_scroll_formation_model_test`、`side_scroll_battle_test`、`side_scroll_battle_ai_test`、`side_scroll_battle_integration_test`、`side_scroll_village_test`。
+- 更新并通过：`village_flow_test`（村庄入口与 TAB 离开）。
+- 回归通过：`battle_scene_test`、`village_scene_test`、`small_scene_camera_test`、`battle_reinforcement_test`、`battle_result_delay_test`、`battle_retreat_test`、`player_control_test`、`battle_formation_test`、`battle_side_result_test`、`archer_scene_test`、`fief_adventurer_ui_test`、`noble_adventurer_recruitment_test`。
+- `world_map_milestone6_test` 仍失败于既有断言“主动点击目标部队后打开对话”；已在未修改的 HEAD worktree 复现，确认与本次改动无关，未修复。
+- 非 headless 横板观感、正式美术与 100 人以上实际手感尚未人工验收。
+
 ## 2026-12-02 · 左上角信息栏、食物/草料提示与追踪目标入建筑
 
 ### 变更

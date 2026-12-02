@@ -80,6 +80,10 @@ var unit_data: UnitData = null
 var state: BattleUnitState = null
 var battle_bounds: Rect2 = Rect2()
 
+## AI 自动索敌半径。默认与原战斗一致；横板大战场由场景按战场宽度扩大，
+## 避免双方初始距离超过索敌范围而原地不推进。
+var auto_acquire_range: float = AUTO_ACQUIRE_RANGE
+
 ## 由 BattleScene 周期刷新。
 var formation_slot: Vector2 = Vector2.ZERO
 var has_formation_slot: bool = false
@@ -873,7 +877,7 @@ func _find_best_enemy(enemies: Array[UnitController]) -> UnitController:
 		if enemy == null or not enemy.is_alive():
 			continue
 		var distance := state.battle_position.distance_to(enemy.get_position())
-		if distance > AUTO_ACQUIRE_RANGE:
+		if distance > auto_acquire_range:
 			continue
 		var claim_count: int = int(target_claim_counts.get(enemy.unit_id, 0))
 		# 自己当前目标不计入“其他友军占用”，减少无意义的来回切换。

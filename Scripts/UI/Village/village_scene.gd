@@ -582,7 +582,7 @@ func _update_interaction_hint() -> void:
 					<= INTERACT_DISTANCE:
 				near_candidate = true
 				break
-	var distance := _player_position.distance_to(ELDER_POSITION)
+	var distance := _player_position.distance_to(get_elder_position())
 	if distance <= INTERACT_DISTANCE:
 		_hint_label.text = "左键点击村庄头人交谈"
 	elif near_candidate:
@@ -635,7 +635,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		try_interact_with_candidate(candidate.candidate_id)
 		return
-	if mouse_world.distance_to(ELDER_POSITION) > ELDER_CLICK_RADIUS:
+	if mouse_world.distance_to(get_elder_position()) > ELDER_CLICK_RADIUS:
 		return
 	get_viewport().set_input_as_handled()
 	try_interact_with_elder()
@@ -751,7 +751,7 @@ func _open_candidate_dialogue(candidate: AdventurerCandidateData) -> bool:
 func try_interact_with_elder() -> bool:
 	if _returning or _dialogue_open or _is_market_open():
 		return false
-	if _player_position.distance_to(ELDER_POSITION) > INTERACT_DISTANCE:
+	if _player_position.distance_to(get_elder_position()) > INTERACT_DISTANCE:
 		_status_label.text = "距离太远，走近村庄头人后再交谈"
 		return false
 	return _open_dialogue()

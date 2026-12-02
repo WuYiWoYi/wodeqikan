@@ -47,6 +47,8 @@ func _run() -> void:
 	if village == null:
 		return
 	_village_id = village.settlement_id
+	# 横板阶段旧存档可能保存横板路径；普通入口应统一回到原有村庄。
+	village.scene_path = SceneManager.SIDE_SCROLL_VILLAGE_SCENE
 	# 模拟玩家已走到村庄入口后进入。
 	player.world_position = village.world_position
 	_member_ids = player.member_unit_ids.duplicate()
@@ -63,8 +65,11 @@ func _run() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
-	_check(get_tree().current_scene != null and get_tree().current_scene.name == "Village",
-		"切换到村庄场景")
+	_check(
+		get_tree().current_scene != null
+			and get_tree().current_scene.name == "Village",
+		"切换到原有村庄场景"
+	)
 	_check(GameManager.current_settlement_id == _village_id, "记录当前村庄 ID")
 	_check(TimeManager.has_pause_reason(GameManager.PAUSE_REASON_SMALL_SCENE),
 		"村庄场景保持世界暂停")
@@ -93,14 +98,14 @@ func _run() -> void:
 		await get_tree().process_frame
 	_check(not village_scene.is_dialogue_open(), "点击选项关闭对话")
 
-	# 连续越界 5 秒后自动返回。
+	# 原有越界倒计时：走出可活动区域并连续越界 5 秒后返回。
 	village_scene.set_player_position(Vector2(40.0, 900.0))
 	village_scene.advance_exit_countdown(5.1)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_check(get_tree().current_scene != null and get_tree().current_scene.name == "WorldMap",
-		"越界 5 秒后返回大地图")
+		"越界倒计时结束后返回大地图")
 	_check(not TimeManager.has_pause_reason(GameManager.PAUSE_REASON_SMALL_SCENE),
 		"返回后清理 small_scene 暂停")
 	_check(not TimeManager.has_pause_reason(GameManager.PAUSE_REASON_WORLD_DIALOGUE),

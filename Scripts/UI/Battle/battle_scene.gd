@@ -30,6 +30,11 @@ const SPAWN_SPACING_Y: float = 64.0
 ## 相机略向下偏移以显示底部地面。
 const BATTLE_CAMERA_Y_OFFSET: float = 30.0
 
+## 运行时可替换的战场尺寸与相机偏移。旧场景使用默认常量；
+## 横板场景在 _ready() 前覆盖，复用同一套战斗与结算逻辑。
+var battlefield_size: Vector2 = BATTLEFIELD_SIZE
+var camera_follow_offset: Vector2 = Vector2(0.0, BATTLE_CAMERA_Y_OFFSET)
+
 ## 玩家获胜后结算面板的展示延迟（物理时间）。结算数据立即计算，只延迟 UI 展示。
 const VICTORY_RESULT_DELAY: float = 3.0
 
@@ -174,8 +179,8 @@ func _ready() -> void:
 	_camera_rig = SceneCameraRig.new()
 	_camera_rig.setup(
 		camera,
-		Rect2(Vector2.ZERO, BATTLEFIELD_SIZE),
-		Vector2(0.0, BATTLE_CAMERA_Y_OFFSET)
+		Rect2(Vector2.ZERO, battlefield_size),
+		camera_follow_offset
 	)
 	_camera_rig.snap_to(_get_camera_follow_position())
 	camera.enabled = true
@@ -194,20 +199,20 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, BATTLEFIELD_SIZE), Color("#4b5f3a"), true)
+	draw_rect(Rect2(Vector2.ZERO, battlefield_size), Color("#4b5f3a"), true)
 	draw_rect(
-		Rect2(0.0, BATTLEFIELD_SIZE.y - 90.0, BATTLEFIELD_SIZE.x, 90.0),
+		Rect2(0.0, battlefield_size.y - 90.0, battlefield_size.x, 90.0),
 		Color("#5a4a35"),
 		true
 	)
 	var grid_color := Color(0.0, 0.0, 0.0, 0.08)
-	for x: int in range(0, int(BATTLEFIELD_SIZE.x) + 1, 80):
-		draw_line(Vector2(float(x), 0.0), Vector2(float(x), BATTLEFIELD_SIZE.y), grid_color, 1.0)
-	for y: int in range(0, int(BATTLEFIELD_SIZE.y) + 1, 80):
-		draw_line(Vector2(0.0, float(y)), Vector2(BATTLEFIELD_SIZE.x, float(y)), grid_color, 1.0)
+	for x: int in range(0, int(battlefield_size.x) + 1, 80):
+		draw_line(Vector2(float(x), 0.0), Vector2(float(x), battlefield_size.y), grid_color, 1.0)
+	for y: int in range(0, int(battlefield_size.y) + 1, 80):
+		draw_line(Vector2(0.0, float(y)), Vector2(battlefield_size.x, float(y)), grid_color, 1.0)
 	draw_line(
-		Vector2(BATTLEFIELD_SIZE.x * 0.5, 0.0),
-		Vector2(BATTLEFIELD_SIZE.x * 0.5, BATTLEFIELD_SIZE.y),
+		Vector2(battlefield_size.x * 0.5, 0.0),
+		Vector2(battlefield_size.x * 0.5, battlefield_size.y),
 		Color(1.0, 1.0, 1.0, 0.08),
 		2.0
 	)
@@ -274,7 +279,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var key_event := event as InputEventKey
 		if key_event.pressed and not key_event.echo and key_event.keycode == KEY_F:
-			toggle_camera_free_mode()
+			# 战斗开始镜头过渡期间禁止切换自由视角，避免打断动画。
+			if _camera_rig == null \
+					or not _camera_rig.is_focus_transition_active():
+				toggle_camera_free_mode()
 			get_viewport().set_input_as_handled()
 			return
 	# 观战允许自由视角，但不允许玩家攻击。
@@ -351,10 +359,7 @@ func set_test_free_camera_input(direction: Vector2, active: bool = true) -> void
 func _get_camera_follow_position() -> Vector2:
 	if _controlled_controller != null:
 		return _controlled_controller.get_position()
-	return Vector2(
-		BATTLEFIELD_SIZE.x * 0.5,
-		BATTLEFIELD_SIZE.y * 0.5
-	)
+	return battlefield_size * 0.5
 
 
 func _is_camera_follow_active() -> bool:
@@ -1218,7 +1223,7 @@ func _reinforcement_rear_position(side_index: int) -> Vector2:
 ## 只有动态新增、没有固定锚点的战斗侧才回退到当前质心差。
 func _reinforcement_away_direction(side_index: int) -> Vector2:
 	var anchor := _side_anchor(side_index)
-	var direction := anchor - BATTLEFIELD_SIZE * 0.5
+	var direction := anchor - battlefield_size * 0.5
 	if direction.length_squared() >= 0.0001:
 		return direction.normalized()
 
@@ -1228,7 +1233,7 @@ func _reinforcement_away_direction(side_index: int) -> Vector2:
 	var enemy := _alive_controllers_on_side(enemy_side) if enemy_side >= 0 \
 		else [] as Array[UnitController]
 	direction = own_center - (
-		_centroid(enemy) if not enemy.is_empty() else BATTLEFIELD_SIZE * 0.5
+		_centroid(enemy) if not enemy.is_empty() else battlefield_size * 0.5
 	)
 	if direction.length_squared() < 0.0001:
 		direction = Vector2.LEFT if side_index == 1 else Vector2.RIGHT
@@ -1242,7 +1247,7 @@ func _find_free_reinforcement_position(
 	# 后方基准点必须落在战场内；后续排数向战场中心方向展开。
 	var rear := (origin + away * REINFORCEMENT_REAR_DISTANCE).clamp(
 		Vector2(40.0, 60.0),
-		BATTLEFIELD_SIZE - Vector2(40.0, 60.0)
+		battlefield_size - Vector2(40.0, 60.0)
 	)
 	var inward := -away
 	var columns: int = 3
@@ -1253,10 +1258,10 @@ func _find_free_reinforcement_position(
 		var point: Vector2 = rear \
 			+ right * ((float(column) - 1.0) * SPAWN_SPACING_X) \
 			+ inward * float(row) * SPAWN_SPACING_Y
-		point.x = clampf(point.x, 40.0, BATTLEFIELD_SIZE.x - 40.0)
-		point.y = clampf(point.y, 60.0, BATTLEFIELD_SIZE.y - 60.0)
+		point.x = clampf(point.x, 40.0, battlefield_size.x - 40.0)
+		point.y = clampf(point.y, 60.0, battlefield_size.y - 60.0)
 		# 增援不得越过战场中心进入敌方半场，即使后方网格已经排满。
-		if (point - BATTLEFIELD_SIZE * 0.5).dot(away) < 0.0:
+		if (point - battlefield_size * 0.5).dot(away) < 0.0:
 			continue
 		if _is_spawn_point_free(point):
 			return point
@@ -1270,9 +1275,9 @@ func _find_free_reinforcement_position(
 ## 在背离战场中心的一侧扫描空闲点；优先满足最小间距，
 ## 全部被占满时返回间距最大的点，仍保证位于战场边界与己方半场。
 func _find_spare_reinforcement_point(away: Vector2, fallback: Vector2) -> Vector2:
-	var center := BATTLEFIELD_SIZE * 0.5
+	var center := battlefield_size * 0.5
 	var min_point := Vector2(40.0, 60.0)
-	var max_point := BATTLEFIELD_SIZE - Vector2(40.0, 60.0)
+	var max_point := battlefield_size - Vector2(40.0, 60.0)
 	var step := REINFORCEMENT_MIN_SPACING
 	var best := fallback
 	var best_clearance: float = -1.0
@@ -1394,7 +1399,7 @@ func _create_unit_controller(
 	)
 
 	var controller := UnitController.new()
-	controller.setup(unit, state, player_side, actor, Rect2(Vector2.ZERO, BATTLEFIELD_SIZE))
+	controller.setup(unit, state, player_side, actor, Rect2(Vector2.ZERO, battlefield_size))
 	controller.side_index = side_index
 	# 近战与箭矢共用同一经验回调；经验结算仍由 BattleManager/UnitManager 完成。
 	controller.experience_callback = _on_unit_combat_experience
@@ -1435,9 +1440,9 @@ func _spawn_position(
 	if side_count <= 2:
 		var is_attacker: bool = side_index == 0
 		var direction: float = 1.0 if is_attacker else -1.0
-		var base_x: float = SPAWN_MARGIN_X if is_attacker else BATTLEFIELD_SIZE.x - SPAWN_MARGIN_X
+		var base_x: float = SPAWN_MARGIN_X if is_attacker else battlefield_size.x - SPAWN_MARGIN_X
 		var x: float = base_x + direction * float(column) * SPAWN_SPACING_X
-		var y: float = BATTLEFIELD_SIZE.y * 0.5 \
+		var y: float = battlefield_size.y * 0.5 \
 			+ (float(row) - (float(rows) - 1.0) * 0.5) * SPAWN_SPACING_Y
 		return Vector2(x, y)
 
@@ -1449,16 +1454,16 @@ func _spawn_position(
 
 
 func _side_anchor(side_index: int) -> Vector2:
-	var center := BATTLEFIELD_SIZE * 0.5
+	var center := battlefield_size * 0.5
 	match side_index:
 		0:
 			return Vector2(SPAWN_MARGIN_X, center.y)
 		1:
-			return Vector2(BATTLEFIELD_SIZE.x - SPAWN_MARGIN_X, center.y)
+			return Vector2(battlefield_size.x - SPAWN_MARGIN_X, center.y)
 		2:
-			return Vector2(center.x, BATTLEFIELD_SIZE.y - BATTLEFIELD_SIZE.y * 0.22)
+			return Vector2(center.x, battlefield_size.y - battlefield_size.y * 0.22)
 		3:
-			return Vector2(center.x, BATTLEFIELD_SIZE.y * 0.22)
+			return Vector2(center.x, battlefield_size.y * 0.22)
 		_:
 			return center
 
@@ -1484,8 +1489,16 @@ func _update_character_sorting() -> void:
 	if actors.is_empty():
 		return
 	actors.sort_custom(_is_actor_sort_before)
+	# 名次上限固定为可用 z 波段数。超过上限时把名次均匀压缩到完整波段，
+	# 避免前 55 名之后全部堆在最后一层；单位数量较少时保持原名次不变。
+	var max_rank: int = UnitActor.SORT_Z_MAX_RANK
 	for index: int in range(actors.size()):
-		actors[index].apply_sort_rank(index)
+		var rank: int = index
+		if actors.size() > max_rank + 1:
+			rank = int(round(
+				float(index) * float(max_rank) / float(actors.size() - 1)
+			))
+		actors[index].apply_sort_rank(rank)
 
 
 func _is_actor_sort_before(a: UnitActor, b: UnitActor) -> bool:

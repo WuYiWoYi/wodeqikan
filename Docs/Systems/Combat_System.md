@@ -2,8 +2,8 @@
 
 **核心数据：** `Scripts/Systems/Combat/battle_session.gd`、`battle_unit_state.gd`
 **核心逻辑：** `Scripts/Systems/Combat/battle_manager.gd`
-**场景与表现：** `Scripts/UI/Battle/battle_scene.gd`、`Scripts/Systems/Combat/unit_actor.gd`、`unit_controller.gd`
-**状态：** 双方/多方实时战斗、多场 AI 离屏战斗并行、按游戏小时结算的离屏战斗、1800×1024 战场与参数化部署、增援加入既有会话与后方展开、增援提示、360°定向矩形攻击、玩家自由攻击、武器决定攻击距离、实体碰撞、统一攻击规则、多人围攻、控制权转移与观战、双方半场列阵/接敌放松/目标分流/局部避让、克制步态/待机动画、跃马式马腿动画、长矛前后摇与攻击后保持、长矛有效帧伤害结算、受击白闪/受击动作/短暂僵直、统一攻击/命中/僵直事件、骑乘战斗加速、左右手武器独立层级、人物头部/头盔分离、满血隐藏生命条、1920×1080 显示、统一 BattleResult、有效伤害/击杀经验与战后经验奖励、撤退、按 tier 负伤判定、俘虏池分配与玩家战后接收已实现；复杂战术指挥、显式攻击槽位、士气未实现
+**场景与表现：** `Scripts/UI/Battle/formation_battle_scene.gd`（普通入口，继承 `side_scroll_battle_scene.gd`）、`Scripts/Systems/Combat/unit_actor.gd`、`unit_controller.gd`
+**状态：** 普通战斗入口使用旧 1800×1024 战场 + 战前编队/部署 + 开始后镜头过渡；8 编队槽位、真实成员重分配、点击部署与按兵种 AI 布阵保留；横板卷轴战斗场景保留但不再默认；双方/多方实时战斗、多场 AI 离屏战斗并行、按游戏小时结算的离屏战斗、参数化部署、增援加入既有会话与后方展开、增援提示、360°定向矩形攻击、玩家自由攻击、武器决定攻击距离、实体碰撞、统一攻击规则、多人围攻、控制权转移与观战、双方半场列阵/接敌放松/目标分流/局部避让、克制步态/待机动画、跃马式马腿动画、长矛前后摇与攻击后保持、长矛有效帧伤害结算、受击白闪/受击动作/短暂僵直、统一攻击/命中/僵直事件、骑乘战斗加速、左右手武器独立层级、人物头部/头盔分离、满血隐藏生命条、1920×1080 显示、统一 BattleResult、有效伤害/击杀经验与战后经验奖励、撤退、按 tier 负伤判定、俘虏池分配与玩家战后接收已实现；复杂战术指挥、显式攻击槽位、士气未实现
 
 > 本文是项目实际的战斗系统文档。任务书中提到的 `Battle_System.md` 与本文对应，未另建重复文档。
 
@@ -865,3 +865,71 @@ share_i = floor(P * N_i / N)
 - 失败方、无俘虏或玩家无份额时不显示选择界面，直接返回大地图。
 - 玩家角色被胜利方接收后，`CaptivityManager.sync_player_capture()` 进入被俘状态：原部队禁用但保留，镜头跟随押送部队，后续按俘虏恢复/逃脱规则处理。详见 [Captivity_System.md](Captivity_System.md)。
 - 详细数据关系见 [Party_System.md](Party_System.md) 第 16 节与 [Wounded_Prisoner_System.md](Wounded_Prisoner_System.md)。
+
+## 18. 战前编队战斗与镜头过渡（当前普通入口）
+
+**入口场景：** `res://Scenes/Battle/formation_battle.tscn`
+**控制器：** `Scripts/UI/Battle/formation_battle_scene.gd`（`class_name FormationBattleScene extends SideScrollBattleScene`）
+**编队基类：** `Scripts/UI/Battle/side_scroll_battle_scene.gd`（`SideScrollBattleScene extends BattleScene`）
+**保留场景：** `res://Scenes/Battle/side_scroll_battle.tscn`（横板卷轴战斗，文件保留但不再默认进入）
+
+### 18.1 入口与复用边界
+
+- 普通战斗入口使用 `SceneManager.FORMATION_BATTLE_SCENE`；`BATTLE_SCENE` 与 `SIDE_SCROLL_BATTLE_SCENE` 常量保留。
+- `FormationBattleScene` 关闭横板布局，恢复旧 `BattleScene` 的 1800×1024 战场、`_spawn_position()`、`_draw()` 与默认自动索敌范围。
+- 继续使用同一 `BattleSession`、`BattleUnitState`、`BattleManager`、`UnitController`、`UnitActor`、`ProjectileManager` 与 `BattleResultData`。
+- 不复制 `UnitData`，不修改装备、经验、生命值、伤害、攻击间隔、移动速度、伤亡或结算规则。
+- 战前编队、部署、编队标记与锁定逻辑复用 `SideScrollBattleScene`，只通过可覆写布局接口切换坐标与边界。
+
+### 18.2 战场与战前镜头
+
+- 战场恢复 1800×1024；战前自由镜头中心位于战场左侧约 1/4 处，友方部署区仍为左半场。
+- 战前 `_scene_paused = true`：单位已生成但不推进 AI、箭矢、索敌或胜负判定。
+- 战前 WASD 只移动自由镜头，滚轮缩放 0.5–2.5；点击“开始战斗”后解除暂停并触发镜头过渡。
+- 战前数字键 1–8 或点击编队标记选择编队；左键点击战场左侧部署；`Escape` 取消选择。
+- 非法点击（超出旧战场边界、越过己方半场、与其他编队距离小于 170）保持原部署位置并给出状态提示。
+
+### 18.3 战前编队模型
+
+**数据：** `Scripts/Systems/Combat/battle_formation_data.gd`
+**模型：** `Scripts/Systems/Combat/side_scroll_formation_model.gd`
+
+- 每侧最多 8 个槽位；开始战斗时按兵种自动创建最少初始编队，初始编队拿走该兵种全部士兵。
+- 兵种派生规则：骑乘 → 骑兵；`UnitData.is_ranged_attacker()` → 远程；否则步兵。不通过名称或贴图推断。
+- 编队类型：步兵、远程、骑兵、混合。混合编队分别记录步兵与远程成员，拒绝骑兵。
+- 每个槽位保存真实 `unit_id` 列表；任一时刻每个士兵只属于一个编队，角色总数等于该侧该兵种实际人数。
+- 新编队初始 0 人；滑动条通过 `set_role_count(slot, role, target)` 从同角色既有编队转移士兵。
+- 重分配按槽位顺序把角色池切成连续片段；其余编队按槽位顺序均匀分摊剩余人数，余数优先给靠前槽位。相同输入重复调用结果稳定。
+- 空编队无需部署；所有有成员的编队必须部署后才能开始战斗。
+- 开始战斗时锁定模型：禁止新增编队、调整人数或重新部署。
+
+### 18.4 部署与战斗站位
+
+- 编队部署坐标直接写入旧战场世界坐标，无需缩放；成员按真实 `unit_id` 写入 `BattleUnitState.battle_position`；混合编队步兵在前、远程在后。
+- 战前部署约束读取旧战场边界：x 不越过己方半场，y 限制在战场上下留白内；开始战斗后士兵从部署位置进入原战斗流程，不会全部回到默认出生点。
+- 战斗中的 `_update_formations()` 以已部署编队中心与朝向计算 `FormationManager.compute_slots` 槽位，保留玩家部署位置。
+- 敌方编队按兵种自动部署：步兵在前、远程在后、骑兵在侧翼/后方；站位基于旧战场中线与地面高度。
+- 编队标记显示编队名称与 `存活/总数`；友方蓝色、敌方红色。战前可点击选择玩家编队，战斗中仅展示。
+- 旧战场沿用原有 `_spawn_position()`；增援仍按原有后方展开规则生成。
+
+### 18.5 AI
+
+- 编队战斗战斗阶段沿用旧战场默认自动索敌范围，不启用横板扩宽逻辑。
+- 左/右推进、目标分流、局部避让、实体最小间距与近战有效帧规则继续使用 `UnitController` 原实现。
+- 远程单位保持射程 82% 的站定距离，贴脸时后撤；箭矢目标方向由射手与目标地面坐标决定。
+- 骑乘单位使用既有骑乘战斗速度系数，不新增乘骑冲锋规则。
+- 横板保留场景仍使用扩大后的索敌范围；两种布局通过 `_uses_side_scroll_layout()` 区分。
+
+### 18.6 开始战斗镜头过渡
+
+- 点击“开始战斗”且编队/部署锁定后，`SceneCameraRig.begin_focus_transition(1.0, 1.0)` 启动过渡。
+- 镜头从当前战前位置与缩放倍率平滑插值到当前玩家控制角色与默认战斗缩放倍率；使用 smoothstep 缓动，总时长约 1 秒。
+- 过渡期间 `F` 自由镜头与滚轮缩放输入被忽略，不改变镜头起点，也不影响战斗逻辑。
+- 过渡结束后恢复普通跟随；控制权转移（玩家角色阵亡后切换到其他单位）时，镜头继续跟随最新控制目标。
+- 不重复触发：仅在正式战斗开始时启动一次；结束后按常规跟随更新。
+
+### 18.7 大规模与表现
+
+- 同屏角色超过排序名次上限时，`_update_character_sorting()` 把名次均匀压缩到 55 个 z 波段；小规模战斗名次保持不变。
+- 100 人规模验收覆盖：全部参战单位生成、编队成员唯一覆盖、战斗结束、结算写回、玩家部队不重复不丢兵。
+- 战场地形碰撞、更复杂阵型与冲锋仍未实现。

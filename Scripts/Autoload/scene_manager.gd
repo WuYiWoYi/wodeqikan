@@ -11,8 +11,15 @@ const MAIN_MENU_SCENE: String = "res://Scenes/MainMenu/main_menu.tscn"
 ## 新游戏身份选择的独立全屏场景。
 const IDENTITY_SELECT_SCENE: String = "res://Scenes/Identity/identity_select.tscn"
 const WORLD_MAP_SCENE: String = "res://Scenes/WorldMap/world_map.tscn"
+## 旧战斗场景保留，供旧流程与回归测试使用。
 const BATTLE_SCENE: String = "res://Scenes/Battle/battle.tscn"
+## 普通村庄入口（原有村庄场景）。
 const VILLAGE_SCENE: String = "res://Scenes/Village/village.tscn"
+## 普通战斗入口：旧战场表现 + 战前编队系统。
+const FORMATION_BATTLE_SCENE: String = "res://Scenes/Battle/formation_battle.tscn"
+## 横板卷轴场景保留，但不再作为默认入口。
+const SIDE_SCROLL_BATTLE_SCENE: String = "res://Scenes/Battle/side_scroll_battle.tscn"
+const SIDE_SCROLL_VILLAGE_SCENE: String = "res://Scenes/Village/side_scroll_village.tscn"
 const TOWN_SCENE: String = "res://Scenes/Town/town.tscn"
 const CASTLE_SCENE: String = "res://Scenes/Castle/castle.tscn"
 

@@ -2474,7 +2474,7 @@ func _start_battle_from_dialogue(opponent_party_id: String) -> void:
 		_battle_transition_started = false
 		_finish_encounter_dialogue()
 		return
-	var error: Error = SceneManager.change_scene(SceneManager.BATTLE_SCENE)
+	var error: Error = SceneManager.change_scene(SceneManager.FORMATION_BATTLE_SCENE)
 	if error != OK:
 		_context.battle_manager.abort_battle(session.battle_id)
 		_battle_transition_started = false
@@ -2528,7 +2528,7 @@ func _on_encounter_fight_pressed() -> void:
 		_encounter_status_label.text = "无法开始战斗"
 		return
 
-	var error: Error = SceneManager.change_scene(SceneManager.BATTLE_SCENE)
+	var error: Error = SceneManager.change_scene(SceneManager.FORMATION_BATTLE_SCENE)
 	if error != OK:
 		# 战斗场景加载失败：中止战斗，保留遭遇对话与暂停，允许玩家重试。
 		_context.battle_manager.abort_battle(session.battle_id)
@@ -4178,7 +4178,9 @@ func enter_village(settlement_id: String) -> bool:
 			or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
 		return false
 	var scene_path: String = settlement.scene_path
-	if scene_path.is_empty():
+	# 旧存档可能保存了横板村庄路径；普通入口统一回到原有村庄。
+	if scene_path.is_empty() \
+			or scene_path == SceneManager.SIDE_SCROLL_VILLAGE_SCENE:
 		scene_path = SceneManager.VILLAGE_SCENE
 	if not ResourceLoader.exists(scene_path):
 		push_error("村庄场景不存在: %s" % scene_path)
@@ -4387,7 +4389,7 @@ func _on_battle_join_pressed() -> void:
 		_battle_interaction_status_label.text = "无法加入该战斗"
 		return
 
-	var error: Error = SceneManager.change_scene(SceneManager.BATTLE_SCENE)
+	var error: Error = SceneManager.change_scene(SceneManager.FORMATION_BATTLE_SCENE)
 	if error != OK:
 		_context.battle_manager.abort_battle(battle_id)
 		_battle_transition_started = false
@@ -4551,7 +4553,7 @@ func _on_battle_started(battle_id: String) -> void:
 
 
 func _enter_battle_scene() -> void:
-	var error: Error = SceneManager.change_scene(SceneManager.BATTLE_SCENE)
+	var error: Error = SceneManager.change_scene(SceneManager.FORMATION_BATTLE_SCENE)
 	if error == OK:
 		return
 	if _context != null and _context.battle_manager.current_battle != null:
@@ -4869,7 +4871,7 @@ func _execute_party_fight() -> void:
 
 
 func _enter_battle_after_confirmed_attack(session: BattleSession) -> void:
-	var error: Error = SceneManager.change_scene(SceneManager.BATTLE_SCENE)
+	var error: Error = SceneManager.change_scene(SceneManager.FORMATION_BATTLE_SCENE)
 	if error != OK:
 		_context.battle_manager.finish_battle(
 			session.battle_id, BattleSession.BattleResult.ABORTED

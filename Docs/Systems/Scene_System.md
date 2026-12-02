@@ -1,7 +1,7 @@
 # 场景系统
 
 **核心脚本：** `Scripts/Autoload/scene_manager.gd`
-**状态：** MainMenu、WorldMap、Battle、Village 已实现；Town/Castle 仍为占位；村庄与战斗共用摄像机视野/跟随/自由视角
+**状态：** MainMenu、WorldMap、Battle、Village 已实现；Town/Castle 仍为占位；普通村庄入口恢复原有村庄，普通战斗入口使用“旧战场 + 战前编队”场景；横板卷轴村庄/战斗场景保留但不再作为默认入口；小场景共用摄像机视野/跟随/自由视角/滚轮缩放
 
 ---
 
@@ -12,8 +12,11 @@
 | MainMenu | `res://Scenes/MainMenu/main_menu.tscn` | 新游戏入口、读档、设置、退出 |
 | IdentitySelect | `res://Scenes/Identity/identity_select.tscn` | 新游戏身份选择（独立全屏） |
 | WorldMap | `res://Scenes/WorldMap/world_map.tscn` | 战略层世界模拟与部队操作 |
-| Battle | `res://Scenes/Battle/battle.tscn` | 实时战斗 |
-| Village | `res://Scenes/Village/village.tscn` | 村庄探索与交互 |
+| FormationBattle | `res://Scenes/Battle/formation_battle.tscn` | 普通战斗入口：旧 1800×1024 战场 + 战前编队 + 开始后镜头过渡 |
+| Battle（旧） | `res://Scenes/Battle/battle.tscn` | 旧实时战斗场景，保留给旧场景与回归测试 |
+| SideScrollBattle（保留） | `res://Scenes/Battle/side_scroll_battle.tscn` | 横板卷轴战斗，保留但不再作为默认入口 |
+| Village | `res://Scenes/Village/village.tscn` | 普通村庄入口（原有村庄探索） |
+| SideScrollVillage（保留） | `res://Scenes/Village/side_scroll_village.tscn` | 横板卷轴村庄，保留但不再作为默认入口 |
 | Town | `res://Scenes/Town/town.tscn` | 城镇探索与交互 |
 | Castle | `res://Scenes/Castle/castle.tscn` | 城堡探索与交互 |
 
@@ -72,6 +75,21 @@ Village (Node2D，village_scene.gd)
 
 村庄场景由 `WorldMap.enter_village()` 通过 `SettlementData.scene_path` 进入；离开时恢复大地图基础倍率并写入一次性地点交互锁。
 
+当前默认战斗入口实际结构：
+
+```text
+Battle (Node2D，formation_battle_scene.gd，继承 SideScrollBattleScene)
+├── World/Shadows
+├── World/Characters（士兵，Y 排序）
+├── Camera2D（SceneCameraRig）
+└── UI（战前编队槽位、开始按钮、编队标记、原有战斗 UI）
+```
+
+- `FormationBattleScene` 关闭横板布局，沿用旧 `BattleScene` 的 1800×1024 战场、生成位置、绘制与索敌范围。
+- 战前编队/部署逻辑继续复用 `SideScrollBattleScene`；确认开始后生成并放置双方士兵，镜头从战前视角平滑过渡到玩家控制角色。
+- 横板村庄 `side_scroll_village.tscn` 与横板战斗 `side_scroll_battle.tscn` 文件及脚本保留，仍可被测试直接实例化，但普通入口不再使用。
+- 旧场景文件不删除；横板场景复用旧场景的数据读取、单位生成、交互、战斗驱动与结算。
+
 ## 4. 生命周期
 
 ### 4.1 进入小场景
@@ -117,6 +135,8 @@ Milestone 1 已验证：
 
 详见 [Combat_System.md](Combat_System.md)。
 
+普通遭遇与战斗入口使用 `SceneManager.FORMATION_BATTLE_SCENE`；`BATTLE_SCENE` 与 `SIDE_SCROLL_BATTLE_SCENE` 常量保留。编队战斗场景在旧 1800×1024 战场基础上增加战前编队、自由镜头与部署阶段，开始战斗后镜头平滑聚焦玩家角色，规则见 [Combat_System.md](Combat_System.md) 第 18 节。
+
 ### 5.1 小场景摄像机（`SceneCameraRig`）
 
 村庄与战斗共用 `Scripts/Systems/Scene/scene_camera_rig.gd`：
@@ -128,7 +148,10 @@ Milestone 1 已验证：
 | 默认模式 | 平滑跟随当前玩家控制角色 |
 | 战斗控制权切换 | 自动跟随新控制单位；观战时保持当前位置 |
 | 自由视角 | `F` 切换；WASD / 方向键移动镜头，不移动角色 |
+| 滚轮缩放 | 用户缩放倍率 0.5–2.5，步长 1.1；与统一视野缩放相乘 |
 | 切回跟随 | 立即重新定位到当前跟随目标 |
+| 战斗开始过渡 | 从战前镜头位置/倍率平滑过渡到当前玩家控制角色与默认倍率（默认约 1 秒）；过渡期间忽略滚轮与自由镜头输入 |
+| 控制权切换 | 过渡结束后继续按最新控制目标跟随；玩家死亡后转移到新单位仍有效 |
 | 边界 | 跟随与自由模式均限制在场景/战场边界内；场景小于视野时居中 |
 
 - 每个小场景只有一个 `Camera2D`；`SceneCameraRig` 只操作它，不创建额外摄像机。
@@ -162,9 +185,11 @@ Milestone 1 已验证：
 | IdentitySelect | 已实现（全屏类别/身份/最终确认；最终确认前不建世界） |
 | WorldMap | 已实现（地图/图标/时间/交互/保存/追逐焦点/悬浮信息） |
 | Village | 已实现（玩家、村庄头人、对话、越界倒计时） |
+| SideScrollVillage | 已实现（A/D 移动、地面纵深、NPC 实际位置交互、长按 TAB 离开；普通入口） |
 | Town / Castle | 空场景占位 |
 | BattleScene | 已实现 |
-| 小场景统一摄像机 | 已实现（跟随 / 自由视角 / 边界 / 统一视野） |
+| SideScrollBattle | 已实现（3600×1080、战前自由镜头/缩放、8 编队槽位与部署；普通入口） |
+| 小场景统一摄像机 | 已实现（跟随 / 自由视角 / 边界 / 统一视野 / 滚轮缩放） |
 | 加载画面/过渡 | TODO |
 | 异步加载 | TODO |
 

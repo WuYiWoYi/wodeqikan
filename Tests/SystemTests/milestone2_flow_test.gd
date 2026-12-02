@@ -111,6 +111,17 @@ func _run() -> void:
 	var battle_scene := get_tree().current_scene as BattleScene
 	if battle_scene == null:
 		return
+	# 普通入口先进入战前编队；部署并确认开始后才进入正式战斗。
+	var formation_scene := battle_scene as FormationBattleScene
+	_check(formation_scene != null, "战斗场景保留战前编队")
+	if formation_scene == null:
+		return
+	_check(formation_scene.is_prebattle(), "进入战前编队阶段")
+	_deploy_player_formations(formation_scene)
+	_check(
+		formation_scene.start_battle_phase(),
+		"部署完成后开始正式战斗"
+	)
 	# 本测试在清空敌方后立即检查结果面板；关闭胜利展示延迟。
 	battle_scene.set_result_delay_enabled(false)
 
@@ -269,6 +280,40 @@ func _find_party_by_name(context: WorldContext, party_name: String) -> PartyData
 		if party.party_name == party_name:
 			return party
 	return null
+
+
+## 在旧战场左侧半场部署全部有成员编队，随后才能开始正式战斗。
+func _deploy_player_formations(scene: FormationBattleScene) -> void:
+	var model := scene.get_player_formation_model()
+	_check(model != null, "生成玩家编队模型")
+	if model == null:
+		return
+	var deploy_index: int = 0
+	for formation: BattleFormationData in model.get_active_formations():
+		if not formation.has_members():
+			continue
+		scene.select_slot(formation.slot_index)
+		_check(
+			scene.try_deploy_selected_at(_deployment_point(deploy_index)),
+			"部署编队 %d" % (formation.slot_index + 1)
+		)
+		deploy_index += 1
+	_check(model.all_member_formations_deployed(), "全部编队完成部署")
+
+
+## 旧战场左侧半场的 3 列部署网格。
+func _deployment_point(index: int) -> Vector2:
+	const COLUMNS: int = 3
+	const START_X: float = 250.0
+	const START_Y: float = 250.0
+	const STEP: float = 170.0
+	@warning_ignore("integer_division")
+	var row: int = index / COLUMNS
+	var column: int = index % COLUMNS
+	return Vector2(
+		START_X + float(column) * STEP,
+		START_Y + float(row) * STEP
+	)
 
 
 ## 伤害现在发生在长矛戳击的有效帧；测试直接推进动画，避免依赖真实帧率。

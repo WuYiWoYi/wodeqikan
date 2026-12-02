@@ -352,8 +352,10 @@ func _test_chase_suppression() -> void:
 			"SettlementEnterButton", true, false
 		) as Button
 		_check(enter_button != null and enter_button.visible, "村庄面板提供进入村庄入口")
-		_check(_village.scene_path == "res://Scenes/Village/village.tscn",
-			"村庄关联独立场景配置")
+		_check(
+			_village.scene_path == SceneManager.VILLAGE_SCENE,
+			"村庄关联原有独立场景配置"
+		)
 		_check(_castle.scene_path.is_empty(), "城堡暂不关联小场景")
 		var leave_button := _map.find_child(
 			"SettlementLeaveButton", true, false

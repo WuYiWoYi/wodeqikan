@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/UI/Village/side_scroll_village_scene.gd" id="1_side_scroll_village"]
+
+[node name="SideScrollVillage" type="Node2D"]
+script = ExtResource("1_side_scroll_village")

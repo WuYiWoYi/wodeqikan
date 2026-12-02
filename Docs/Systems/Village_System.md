@@ -1,8 +1,8 @@
 # 村庄小场景系统
 
-**场景：** `Scenes/Village/village.tscn`
-**控制器：** `Scripts/UI/Village/village_scene.gd`
-**状态：** 进入/离开、玩家表现、村庄头人、数据驱动对话、越界倒计时、普通/贵族冒险者候选人、采邑对话入口与共享日志面板已实现；商店、任务、城镇/城堡小场景未实现
+**场景：** `Scenes/Village/village.tscn`（普通入口）；横板 `Scenes/Village/side_scroll_village.tscn` 保留但不再默认使用
+**控制器：** `Scripts/UI/Village/village_scene.gd`；横板控制器 `side_scroll_village_scene.gd` 保留
+**状态：** 进入/离开、原有 WASD 移动与越界倒计时、玩家表现、村庄头人、数据驱动对话、普通/贵族冒险者候选人、采邑对话入口与共享日志面板已实现；横板村庄文件保留，不参与普通入口与长按 TAB 退出流程；商店、任务、城镇/城堡小场景未实现
 
 ---
 
@@ -22,8 +22,8 @@
 | 村庄 | `res://Scenes/Village/village.tscn` |
 | 城镇 / 城堡 | 空字符串（暂未实现小场景） |
 
-- 新游戏由 `WorldInitializer` 为三个村庄写入默认模板路径。
-- 旧存档缺少 `scene_path` 时默认为空；大地图对村庄回退到 `SceneManager.VILLAGE_SCENE`。
+- 新游戏由 `WorldInitializer` 为三个村庄写入原有村庄路径。
+- 旧存档缺少 `scene_path` 时回退到 `SceneManager.VILLAGE_SCENE`；若旧存档保存的是横板村庄路径，`WorldMap.enter_village()` 也会重定向到原有村庄。其他自定义地点路径仍优先使用。
 - 后续可逐村替换为不同布局/美术场景，不需要修改 `SettlementData` 结构。
 
 ## 3. 进入与返回
@@ -50,7 +50,8 @@
 ### 3.2 返回
 
 ```text
-玩家连续越界 5 秒
+普通村庄：玩家连续越界 5 秒
+横板村庄（保留场景，直接加载时）：长按 TAB 满 1 秒（松开立即取消）
   → VillageScene._request_exit()
       ├── 关闭对话（若有）
       ├── GameManager.pending_settlement_latch_id = 当前村庄
@@ -81,8 +82,10 @@
   - 只隐藏本次场景的武器 Sprite；
   - **不修改** `UnitData.equipment`，不删除武器，不影响存档；
   - 返回大地图或进入战斗后由正常表现流程重新显示。
-- 场景内移动使用 WASD，速度为 `UnitData.move_speed × 2.0`；倍率是村庄表现参数，不写回单位数据。
-- 玩家位置限制在整个 1920×1080 场景内；可活动区域另行定义。
+- 普通村庄（默认）：场景内移动使用 WASD，速度为 `UnitData.move_speed × 2.0`。
+- 横板村庄（保留场景）：只响应 A/D 水平移动，玩家固定在地面线 `GROUND_Y = 840`；速度同样为 `UnitData.move_speed × 2.0`。
+- 倍率/地面线是村庄表现参数，不写回单位数据。
+- 普通村庄玩家位置限制在 1920×1080 场景内；横板村庄限制在 3200×1080 世界的地面通行区间。
 
 ### 4.1 摄像机
 
@@ -142,6 +145,7 @@
 - 玩家回到可活动区域内 → 立即取消倒计时并隐藏提示。
 - 连续越界 5 秒 → 自动返回大地图。
 - 只根据玩家位置判断，不依赖物理碰撞；本阶段没有城门、出口或通道。
+- 普通村庄使用上述越界倒计时返回大地图；横板村庄保留场景直接加载时才使用长按 TAB 1 秒离开。普通入口不进入该流程。
 
 ## 8. 时间规则
 
@@ -180,12 +184,17 @@
 | `set_camera_free_mode(active)` | 切换跟随/自由视角 |
 | `set_test_free_camera_input(direction, active)` | 模拟自由视角移动 |
 | `get_camera_position()` | 查询镜头位置 |
+| `set_test_tab_hold(active)` | 横板保留场景：模拟按住/松开 TAB |
+| `get_tab_hold_progress()` | 横板保留场景：当前按住进度（0–1） |
+| `advance_tab_exit(delta)` | 横板保留场景：手动推进 TAB 离开计时 |
 
 ## 10. 实现状态
 
 | 项 | 状态 |
 |---|---|
 | 村庄独立场景与场景路径 | 已实现 |
+| 横板卷轴村庄（保留，不再默认） | 已实现但仅保留（A/D 移动、3200 宽世界、NPC 实际位置交互、长按 TAB 离开） |
+| 普通村庄（默认入口） | 已实现（WASD 移动、越界 5 秒返回） |
 | 大地图进入村庄 | 已实现（地点面板“进入村庄”） |
 | 返回大地图与地点交互锁 | 已实现 |
 | 玩家角色复用 UnitData/UnitVisual | 已实现 |
@@ -224,3 +233,17 @@
 - 再次进入村庄只显示仍为 `AVAILABLE` 的候选人，不会重复显示或重复招募。
 - 村庄右上角 `WorldLogPanel` 与大地图共享 `WorldLogManager`，可立即看到采邑/冒险者招募日志。
 - 日志面板只读，不改变候选人状态或世界数据。
+
+## 13. 横板卷轴村庄（保留，不再作为默认入口）
+
+**场景：** `Scenes/Village/side_scroll_village.tscn`
+**控制器：** `Scripts/UI/Village/side_scroll_village_scene.gd`（`class_name SideScrollVillageScene extends VillageScene`）
+
+- 普通村庄入口已恢复 `Scenes/Village/village.tscn`；横板场景文件与脚本保留，仍可被测试或后续内容直接实例化。
+- 世界 3200×1080，地面线 `GROUND_Y = 840`；玩家初始 x=360，可行走范围 80–3120。
+- 玩家只响应 A/D 水平移动，y 固定在地面线；镜头横向跟随，超出边界时停在地图边缘。
+- 头人、普通/贵族冒险者候选人、贵族战马与名称标签全部按真实世界坐标放在地面上；候选人 x 来自 `candidate.world_position`。
+- 交互复用 `VillageScene` 的点击半径与距离规则；基类通过虚函数 `get_elder_position()` 读取头人实际位置。
+- 直接加载该场景时仍支持长按 TAB 1 秒离开；普通入口不使用此退出方式，恢复原有越界倒计时。
+- 背景为程序绘制的横板远景（天空、丘陵、地面），正式美术未接入。
+- 本场景不修改 `SettlementData`、候选人数据、玩家部队或存档结构。
