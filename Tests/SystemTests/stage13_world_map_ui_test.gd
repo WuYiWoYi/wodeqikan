@@ -60,6 +60,8 @@ func _run() -> void:
 	add_child(_map)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	# 本测试验证建筑/战斗等基础可见性规则，先用 DEBUG 全图视野排除观测范围。
+	_map.call("set_full_vision_enabled", true)
 
 	_test_settlement_family_flag()
 	_test_background_and_alignment()

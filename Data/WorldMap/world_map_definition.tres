@@ -14,3 +14,4 @@ roads = [PackedStringArray("bafleborg", "bafle"), PackedStringArray("odester", "
 calibration_reference_distance = 86.2
 calibration_travel_hours = 5.8
 world_map_speed_scale = 0.08
+observation_radius = 300.0

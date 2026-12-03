@@ -33,6 +33,9 @@ const EncounterDialoguePanelScript = preload(
 const EncounterDialogueControllerScript = preload(
 	"res://Scripts/Systems/Dialogue/encounter_dialogue_controller.gd"
 )
+const WorldMapDebugPanelScript = preload(
+	"res://Scripts/UI/WorldMap/world_map_debug_panel.gd"
+)
 
 const PARTY_INTERACTION_RADIUS: float = 40.0
 const PARTY_INTERACTION_EXIT_RADIUS: float = 64.0
@@ -44,6 +47,11 @@ const SETTLEMENT_CLICK_RADIUS: float = 45.0
 const SETTLEMENT_INTERACTION_RADIUS: float = 40.0
 ## 鼠标悬浮部队图标的判定半径；略大于点击半径便于触发。
 const PARTY_HOVER_RADIUS: float = 30.0
+## 观测半径缺失或非法时使用的 UI 兜底值；正常配置位置为
+## Data/WorldMap/world_map_definition.tres 的 observation_radius。
+const PARTY_OBSERVATION_RADIUS_FALLBACK: float = 300.0
+## 部队图标淡入/淡出时长（秒）。使用 UI 表现时间，不推进世界时间。
+const PARTY_VISIBILITY_FADE_SECONDS: float = 0.28
 const HOVER_PANEL_WIDTH: float = 320.0
 const HOVER_PANEL_LINE_HEIGHT: float = 22.0
 ## 建筑信息面板驻扎部队：统一的正方形 Panel 与图标显示尺寸。
@@ -282,6 +290,14 @@ var _alt_detail_active: bool = false
 
 ## 同一场战斗只显示一个标记；参战部队图标暂时隐藏。
 var _party_icons: Dictionary = {}
+## 每支部队是否允许显示（战斗/停留/被俘等既有规则）；视野只在此基础上叠加。
+var _party_base_visible: Dictionary = {}
+## 每支部队当前淡入淡出透明度：{ party_id: float }。
+var _party_vision_alpha: Dictionary = {}
+## DEBUG 面板与运行时开关；不写入存档。
+var _debug_panel = null
+var _debug_full_vision: bool = false
+var _debug_teleport_enabled: bool = false
 ## 地点图标：{ settlement_id: SettlementIcon }，供悬浮描边统一切换。
 var _settlement_icons: Dictionary = {}
 ## 当前悬浮描边目标；同一时刻最多一个部队或一个建筑。
@@ -437,6 +453,8 @@ func _process(delta: float) -> void:
 	_update_kingdom_entry_state()
 	_update_captive_ui()
 	_update_battle_display()
+	# 战斗/停留规则先决定基础可见性，视野淡入淡出最后叠加。
+	_update_party_visibility(delta)
 	_update_focus_state()
 	_validate_battle_interaction()
 	_check_pending_settlement_interaction()
@@ -514,6 +532,12 @@ func _unhandled_input(event: InputEvent) -> void:
 						mouse_event.position
 					):
 				_world_log_panel.expand()
+				get_viewport().set_input_as_handled()
+				return
+			# DEBUG 瞬移优先于普通地图点击；非法目标同样消费本次点击，
+			# 避免瞬移失败后继续按普通移动处理。
+			if _debug_teleport_enabled and mouse_event.ctrl_pressed:
+				debug_teleport_player(get_global_mouse_position())
 				get_viewport().set_input_as_handled()
 				return
 			_queue_map_click(get_global_mouse_position())
@@ -790,6 +814,8 @@ func _build_world_entities() -> void:
 		world_entities.remove_child(child)
 		child.queue_free()
 	_party_icons.clear()
+	_party_base_visible.clear()
+	_party_vision_alpha.clear()
 	_settlement_icons.clear()
 	_hover_outline_party_id = ""
 	_hover_outline_settlement_id = ""
@@ -824,6 +850,8 @@ func _build_world_entities() -> void:
 		_settlement_icons[settlement.settlement_id] = settlement_icon
 
 	world_entities.y_sort_enabled = true
+	# 初始状态直接按当前观测范围落位，避免读档/进场瞬间闪现视野外部队。
+	_snap_party_visibility()
 
 
 ## 目标标记与虚线独立于 y 排序的部队/地点层，始终绘制在地图内容之上。
@@ -909,6 +937,142 @@ func _refresh_party_relations() -> void:
 		icon.set_player_relation(
 			_context.faction_manager.get_player_relation_for_party(str(party_id))
 		)
+
+
+## 观测范围与淡入淡出：只读写表现层，不影响 PartyData、AI 或世界模拟。
+## 基础可见性由战斗/停留/被俘规则决定；这里只在此基础上叠加玩家圆形观测范围。
+func _update_party_visibility(delta: float) -> void:
+	if _context == null or _player_party == null:
+		return
+	var step: float = 1.0
+	if PARTY_VISIBILITY_FADE_SECONDS > 0.0:
+		step = clampf(delta / PARTY_VISIBILITY_FADE_SECONDS, 0.0, 1.0)
+	for party_id_value: Variant in _party_icons.keys():
+		var party_id: String = str(party_id_value)
+		var icon := _party_icons.get(party_id) as PartyIcon
+		if icon == null or not is_instance_valid(icon):
+			_forget_party_visibility(party_id)
+			continue
+		# 基础不可见（参战/停留/被俘）：立即清理，不能留下半透明残影。
+		if not bool(_party_base_visible.get(party_id, true)):
+			_party_vision_alpha[party_id] = 0.0
+			icon.modulate.a = 0.0
+			icon.visible = false
+			continue
+		var alpha: float = float(_party_vision_alpha.get(party_id, 1.0))
+		if _is_party_in_observation(party_id):
+			alpha = minf(1.0, alpha + step)
+			icon.visible = true
+		else:
+			alpha = maxf(0.0, alpha - step)
+			icon.visible = alpha > 0.0
+		icon.modulate.a = alpha
+		_party_vision_alpha[party_id] = alpha
+
+
+## 初始化时确定起点：视野外直接隐藏；视野内 NPC 从透明开始淡入，
+## 玩家部队立即正常显示。避免读档/进场瞬间闪现视野外部队。
+func _snap_party_visibility() -> void:
+	for party_id_value: Variant in _party_icons.keys():
+		var party_id: String = str(party_id_value)
+		var icon := _party_icons.get(party_id) as PartyIcon
+		if icon == null or not is_instance_valid(icon):
+			continue
+		var in_range: bool = _is_party_in_observation(party_id)
+		var start_alpha: float = 1.0 if (
+			in_range and party_id == _context.player_party_id
+		) else 0.0
+		_party_vision_alpha[party_id] = start_alpha
+		icon.modulate.a = start_alpha
+		icon.visible = in_range
+
+
+## 判断部队是否处于玩家观测圆形内。玩家部队始终可见。
+## 只使用世界坐标，与摄像机位置、缩放和窗口分辨率无关。
+func _is_party_in_observation(party_id: String) -> bool:
+	if _context == null or _player_party == null:
+		return true
+	if party_id == _context.player_party_id:
+		return true
+	if _debug_full_vision:
+		return true
+	var party := _context.party_manager.get_party(party_id)
+	if party == null:
+		return false
+	var radius := get_observation_radius()
+	return _player_party.world_position.distance_squared_to(party.world_position) \
+		<= radius * radius
+
+
+func _forget_party_visibility(party_id: String) -> void:
+	_party_base_visible.erase(party_id)
+	_party_vision_alpha.erase(party_id)
+
+
+## 观测半径统一取自地图定义资源；资源缺失或配置非法时使用兜底值。
+func get_observation_radius() -> float:
+	if _context != null and _context.world_map_definition != null \
+			and _context.world_map_definition.observation_radius > 0.0:
+		return _context.world_map_definition.observation_radius
+	return PARTY_OBSERVATION_RADIUS_FALLBACK
+
+
+func get_party_visibility_alpha(party_id: String) -> float:
+	return float(_party_vision_alpha.get(party_id, 0.0))
+
+
+## DEBUG：临时显示全图 NPC 部队，不改变实际观测半径或任何世界数据。
+func set_full_vision_enabled(enabled: bool) -> void:
+	_debug_full_vision = enabled
+	if _debug_panel != null and is_instance_valid(_debug_panel):
+		_debug_panel.set_full_vision_enabled(enabled)
+
+
+func is_full_vision_enabled() -> bool:
+	return _debug_full_vision
+
+
+## DEBUG：Ctrl + 左键瞬移开关。关闭时原有地图点击行为完全不变。
+func set_debug_teleport_enabled(enabled: bool) -> void:
+	_debug_teleport_enabled = enabled
+	if _debug_panel != null and is_instance_valid(_debug_panel):
+		_debug_panel.set_teleport_enabled(enabled)
+
+
+func is_debug_teleport_enabled() -> bool:
+	return _debug_teleport_enabled
+
+
+## DEBUG 瞬移：直接放置玩家部队，不经过寻路、移动耗时或普通接敌流程。
+## 非法位置（地图外/水域/山脉）沿用 WorldMapManager 的可通行判定并拒绝；
+## 不改变当前时间倍率与任何暂停原因。
+func debug_teleport_player(world_position: Vector2) -> bool:
+	if _context == null or _player_party == null:
+		return false
+	if _battle_transition_started or _is_input_blocked():
+		return false
+	if not Rect2(Vector2.ZERO, _context.world_size).has_point(world_position):
+		return false
+	if not _context.world_map_manager.is_passable_position(world_position):
+		return false
+
+	# 丢弃尚未执行的单击判定，避免瞬移后补发一次普通移动。
+	_pending_map_click_timer = -1.0
+	_pending_map_click_position = Vector2.ZERO
+	_pending_settlement_interaction_id = ""
+	_player_party.world_position = world_position
+	_player_party.target_position = world_position
+	_player_party.movement_state = PartyData.MovementState.IDLE
+	_player_party.current_order = PartyData.OrderType.NONE
+	_player_party.current_target_id = ""
+	_player_party.focus_party_id = ""
+	_camera_mode = CameraMode.FOLLOW_PLAYER
+	if _player_icon != null and is_instance_valid(_player_icon):
+		_player_icon.position = world_position
+	camera.position = _clamp_camera_position(world_position)
+	_last_player_position = world_position
+	EventBus.party_position_changed.emit(_context.player_party_id)
+	return true
 
 
 func _refresh_settlement_relations() -> void:
@@ -1220,6 +1384,8 @@ func _build_ui() -> void:
 	# 顶部悬浮提示必须位于所有面板之上，避免被覆盖层遮住。
 	_build_top_info_tooltip()
 	_build_stationed_tooltip()
+	# DEBUG 面板独立挂在右侧底部，折叠时不占用正常 UI 空间。
+	_build_debug_panel()
 
 
 ## 覆盖层登记：显隐仍由各面板控制，这里统一输入阻塞与暂停计数。
@@ -1728,6 +1894,26 @@ func focus_settlement_on_map(settlement_id: String) -> bool:
 # ---------------------------------------------------------------------------
 # 右侧可操作事件框与详情弹窗
 # ---------------------------------------------------------------------------
+
+
+## 右侧底部独立 DEBUG 面板；默认折叠，不登记覆盖层、不暂停世界。
+func _build_debug_panel() -> void:
+	_debug_panel = WorldMapDebugPanelScript.new()
+	_debug_panel.name = "WorldMapDebugPanel"
+	_ui_root.add_child(_debug_panel)
+	_debug_panel.setup()
+	_debug_panel.full_vision_toggled.connect(_on_debug_full_vision_toggled)
+	_debug_panel.teleport_toggled.connect(_on_debug_teleport_toggled)
+	_debug_panel.set_full_vision_enabled(_debug_full_vision)
+	_debug_panel.set_teleport_enabled(_debug_teleport_enabled)
+
+
+func _on_debug_full_vision_toggled(enabled: bool) -> void:
+	_debug_full_vision = enabled
+
+
+func _on_debug_teleport_toggled(enabled: bool) -> void:
+	_debug_teleport_enabled = enabled
 
 
 func _build_event_feed() -> void:
@@ -3704,20 +3890,23 @@ func _update_battle_participant_icons(battles: Array[BattleSession]) -> void:
 			continue
 		# 部队被消灭/解散后清理遗留图标，避免继续显示已不存在的部队。
 		if _context.party_manager.get_party(party_id) == null:
+			_forget_party_visibility(party_id)
 			_party_icons.erase(party_id)
 			icon.queue_free()
 			continue
 		# 被俘期间玩家原部队不在地图上显示；逃脱后位置更新并自动恢复。
 		if party_id == _context.player_party_id \
 				and _context.captivity_manager.is_player_captive():
-			icon.visible = false
+			_party_base_visible[party_id] = false
 			continue
 		var involved_in_battle: bool = false
 		for battle: BattleSession in battles:
 			if battle.is_party_involved(party_id):
 				involved_in_battle = true
 				break
-		icon.visible = not involved_in_battle \
+		# 这里只记录战斗/停留决定的“基础可见性”；
+		# 实际 visible 与透明度由 _update_party_visibility 叠加观测范围后写入。
+		_party_base_visible[party_id] = not involved_in_battle \
 			and not _stationed_party_ids.has(party_id)
 
 

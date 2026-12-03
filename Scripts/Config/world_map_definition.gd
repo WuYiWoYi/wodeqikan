@@ -36,6 +36,10 @@ extends Resource
 ## 大地图统一移动系数。由标定计算得出，供 WorldMapManager 与文档引用。
 @export var world_map_speed_scale: float = 0.08
 
+## 玩家圆形观测半径（世界像素）。只控制大地图部队图标可见性，
+## 不影响 AI 视野、世界模拟或存档；<= 0 时使用 UI 默认值。
+@export var observation_radius: float = 300.0
+
 
 ## 世界坐标尺寸（由参考尺寸与比例计算，不单独保存，避免不一致）。
 func get_world_size() -> Vector2:

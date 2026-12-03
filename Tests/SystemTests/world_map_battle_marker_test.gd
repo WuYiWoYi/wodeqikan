@@ -66,6 +66,8 @@ func _run() -> void:
 	add_child(_map)
 	await get_tree().process_frame
 	await get_tree().process_frame
+	# 本测试验证战斗/停留图标规则，先用 DEBUG 全图视野排除观测范围。
+	_map.call("set_full_vision_enabled", true)
 	# 无显示器环境下鼠标位置固定，关闭自动悬浮以保证默认状态可验证。
 	_map.call("set_battle_mouse_hover_for_test", false)
 
