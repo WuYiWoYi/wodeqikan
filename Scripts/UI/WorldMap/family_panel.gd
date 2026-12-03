@@ -107,10 +107,11 @@ func _collect_troops() -> Array[Dictionary]:
 	var house := _get_player_house()
 	if house == null or _context == null:
 		return entries
+	# 玩家贵族本身就是家族成员；不因 is_player_lord 过滤，与 NPC 共用真实部队。
 	for noble: NobleData in _context.house_manager.get_house_nobles(
 		house.house_id, true
 	):
-		if noble == null or noble.is_player_lord:
+		if noble == null:
 			continue
 		entries.append(_build_troop_entry(noble))
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -138,12 +139,15 @@ func _build_troop_entry(noble: NobleData) -> Dictionary:
 
 	return {
 		"noble_id": noble.lord_id,
-		"name": noble.display_name,
+		# 玩家姓名是独立显示字段；不对 NPC 名称做任何推断。
+		"name": _context.get_player_name() if noble.is_player_lord \
+			else noble.display_name,
 		"rank_text": noble.get_rank_text(),
 		"status": status_text,
 		"party_text": party_text,
 		"captured": captured,
 		"alive": noble.alive,
+		"is_player": noble.is_player_lord,
 		"party_id": party.party_id if party != null else "",
 		"member_count": party.member_unit_ids.size() if party != null else 0,
 		# 人物美术与领队单位直接绑定；找不到单位时由肖像组件显示安全剪影。
@@ -156,6 +160,14 @@ func _build_troop_entry(noble: NobleData) -> Dictionary:
 func _find_noble_unit(noble: NobleData, party: PartyData) -> UnitData:
 	if noble == null or _context == null:
 		return null
+	# 玩家角色由 is_player_character 标记，不保证回填 UnitData.noble_id；
+	# 通过真实部队 leader_unit_id / 玩家角色入口取肖像，不使用姓名匹配。
+	if noble.is_player_lord:
+		if party != null and not party.leader_unit_id.is_empty():
+			var leader := _context.unit_manager.get_unit(party.leader_unit_id)
+			if leader != null:
+				return leader
+		return _context.get_player_unit()
 	var fallback: UnitData = null
 	for unit: UnitData in _context.unit_manager.get_all_units():
 		if unit == null or unit.noble_id != noble.lord_id:
@@ -180,7 +192,8 @@ func _is_noble_captive(unit: UnitData, party: PartyData) -> bool:
 
 func _build_party_text(noble: NobleData, party: PartyData) -> String:
 	var parts: Array[String] = [
-		"成员 %d 人" % party.member_unit_ids.size()
+		"成员 %d 人" % party.member_unit_ids.size(),
+		_class_composition_text(party),
 	]
 	var settlement_name: String = _nearest_settlement_name(party.world_position)
 	if not settlement_name.is_empty():
@@ -189,6 +202,28 @@ func _build_party_text(noble: NobleData, party: PartyData) -> String:
 	if not activity.is_empty():
 		parts.append(activity)
 	return " · ".join(parts)
+
+
+## 兵种构成只读 UnitConfig.unit_class，并以真实成员列表为唯一样本来源。
+func _class_composition_text(party: PartyData) -> String:
+	var counts: Dictionary = {"infantry": 0, "ranged": 0, "cavalry": 0}
+	if _context != null and _context.unit_manager != null:
+		for unit_id: String in party.member_unit_ids:
+			var unit := _context.unit_manager.get_unit(unit_id)
+			if unit == null:
+				continue
+			var key: String = "infantry"
+			var config := _context.unit_manager.get_unit_config(unit.config_id)
+			if config != null:
+				match config.unit_class:
+					UnitConfig.UnitClass.RANGED:
+						key = "ranged"
+					UnitConfig.UnitClass.CAVALRY:
+						key = "cavalry"
+			counts[key] = int(counts[key]) + 1
+	return "步兵 %d · 远程 %d · 骑兵 %d" % [
+		int(counts["infantry"]), int(counts["ranged"]), int(counts["cavalry"])
+	]
 
 
 func _activity_text(noble: NobleData, party: PartyData) -> String:

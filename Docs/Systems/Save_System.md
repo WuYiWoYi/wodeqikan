@@ -1,7 +1,7 @@
 # 存档系统
 
 **核心脚本：** `Scripts/Autoload/save_manager.gd`、`Scripts/Core/Save/save_data.gd`
-**状态：** 保存/读取闭环、成员关系校验、士兵五级战斗经验/等级折算/HP 成长、装备/骑乘/工资恢复、伤兵与俘虏归属、玩家档案与小数金币、地点场景路径、AI/跟随字段兼容、领主/封地/采邑/冒险者、贵族/家族/王国、村庄/城镇市场库存、马匹与猪实例、NPC 背包与金币、补给结算日与治疗结算小时、NPC 领主赎回/关押期赎买记录、雇佣兵池/雇佣兵身份/外观快照、玩家被俘与逃脱保护期、村庄特产/户数/经济状态/每日补货日期、王国外交双边指数/议和/贡金与家族税收结算日、玩家与 AI 贵族个人声望持久化已实现；Schema v13
+**状态：** 保存/读取闭环、成员关系校验、士兵五级战斗经验/等级折算/HP 成长、装备/骑乘/工资恢复、伤兵与俘虏归属、玩家档案与小数金币、地点场景路径、AI/跟随字段兼容、领主/封地/采邑/冒险者、贵族/家族/王国、村庄/城镇市场库存、马匹与猪实例、NPC 背包与金币、补给结算日与治疗结算小时、NPC 领主赎回/关押期赎买记录、雇佣兵池/雇佣兵身份/外观快照、玩家被俘与逃脱保护期、村庄特产/户数/经济状态/每日补货日期、王国外交双边指数/议和/贡金与家族税收结算日、玩家与 AI 贵族个人声望持久化、城堡人口/驻军初始化标记已实现；Schema v14
 
 ---
 
@@ -21,11 +21,11 @@ user://saves/<slot>.json
 
 Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录内。
 
-## 3. 当前 Schema 结构（v13）
+## 3. 当前 Schema 结构（v14）
 
 ```json
 {
-  "schema_version": 13,
+  "schema_version": 14,
   "project_version": "0.2.0",
   "saved_at": "2026-11-22T22:30:00",
   "world": {
@@ -166,6 +166,7 @@ Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录
 | `kingdoms` | 王国表 `{ kingdom_id: KingdomData }`；Schema v5 新增；v12 起含兜底财政 `treasury_gold` |
 | `diplomacy` | 王国外交容器 `{ last_settled_day, tax_last_settled_day, relations }`；v12 新增。`relations` 以 `make_key(a,b)` 为键，每对王国一条记录，双向和平/战争指数、议和请求与贡金协议字段彼此独立；旧存档缺失时以存档时刻作为结算起点 |
 | `factions` | 玩家个人宣战记录 `{ player_hostile_house_ids, player_hostile_kingdom_ids }`；2026-11-27 起使用，旧存档缺失时为空表，不升级 Schema |
+| `settlements` | 地点表；v14 起城堡含 `population_initialized` / `garrison_initialized` 与 `garrison_unit_ids`。缺标记时按人口是否大于 0、驻军列表是否非空推断 |
 | 各实体表 | `{ 实体 ID: 实体数据 }` |
 
 `units` 与 `parties` 以实体 ID 为键；`PartyData.member_unit_ids` 保存成员 ID 列表，`PartyData.prisoner_unit_ids` 保存本部队关押的俘虏 ID 列表（v7）。
@@ -318,7 +319,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 ## 9. 版本与迁移
 
 - `schema_version` 每次结构不兼容变更时加 1。
-- 当前版本 13；`SaveData.from_dict()` 接受 1..13。
+- 当前版本 14；`SaveData.from_dict()` 接受 1..14。
 - v3 → v4 新增 `lords` 与 `player.player_lord_id` / `player.player_unit_id`；旧存档缺失时由 `WorldContext` 补玩家领主身份，不伪造封地归属。
 - v4 → v5 新增 `nobles` / `houses` / `kingdoms` 与地点 `owner_house_id` / `owner_noble_id`；旧存档缺失时由 `lords`、`family_id` 与 `banner_id` 补建最小政治视图，并通过固定 ID 去重。
 - v5 → v6 新增马匹实例、NPC 背包与金币、市场马匹实例/`initialized_items`、`supply_last_settled_day`；读取 v5 及更早存档时执行一次补给初始化（只补完全没有任何补给记录的部队）与确定性马匹迁移。
@@ -329,6 +330,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 - v10 → v11 新增小数金币、`item_instances`（背包与市场）、地点 `map_key` / `economic_state` 与市场 `daily_production_day`（见第 25 节）；旧存档读取时补安全默认值，不重建世界、不重置已有库存。
 - v11 → v12 新增根级 `diplomacy`（双边外交、议和请求、贡金协议、结算日）与 `houses[].treasury_gold` / `kingdoms[].treasury_gold`（见第 26 节）；旧存档缺失时以存档时刻作为每日结算起点，已有战争/和平由 `KingdomManager` 继承，不伪造指数或贡金。
 - v12 → v13 新增玩家 `player.prestige` 与 `nobles[].prestige`（见第 27 节）；旧存档缺失时实体解析保留 `-1` 哨兵，由 `WorldContext` 按 `Data/Prestige/prestige_config.tres` 补齐一次，之后按存档值恢复，不会重复发放或重置已有声望。
+- v13 → v14 新增城堡 `population_initialized` / `garrison_initialized`（见第 28 节）；旧存档缺失标记时按 `population > 0` 与 `garrison_unit_ids` 是否非空推断，随后由 `GarrisonManager` 为新档/旧档一次性补齐人口与驻军，已初始化后不会重复生成。
 - 身份字段 `identity_id` / `identity_category_id` / `culture_id` / `identity_name` 与 `player_house_id` 为兼容性可选追加字段，不提升 Schema；旧存档缺失时为空，平民读档不会被补成贵族。
 - 2026-11-27：领地所有权改为只认 `owner_house_id`，`SettlementData` 不再写出 `owner_noble_id` / `owner_lord_id`。旧存档读取时把个人所有者解析为贵族所属家族并清空原字段；若仍为空则回退视觉家族 `family_id` → `banner_id` 映射。当时结构仍兼容 v10、不提升 Schema；该字段现随 v11 一起保留。
 - 读取旧版本时执行迁移；`SaveData.from_dict()` 已保留 v1 → v2 入口，但完整字段迁移尚未完成。
@@ -377,7 +379,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 
 | 项 | 状态 |
 |---|---|
-| `SaveData` Schema v13 | 已实现 |
+| `SaveData` Schema v14 | 已实现 |
 | JSON 写入/读取 | 已实现 |
 | 临时文件 + 备份替换 | 已实现 |
 | 槽位列表/删除 | 已实现 |
@@ -800,7 +802,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 
 ### 27.2 迁移规则
 
-1. `SaveData.from_dict()` 接受 1..13；v12 及更早存档缺少声望字段。
+1. `SaveData.from_dict()` 按当前版本入口读取旧档；v12 及更早存档缺少声望字段。
 2. 玩家与每名 AI 贵族各自独立补齐一次；已存在的值（包括 0）原样保留，不因读档重复加值。
 3. 新游戏由 `WorldInitializer` 从 `Data/Prestige/prestige_config.tres` 初始化玩家与 NPC 声望；读档不经过新游戏初始化。
 4. 本次不保存家族/王国公共声望，也不保存声望消耗或上限状态。
@@ -809,3 +811,26 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 
 - 声望初始值属于静态资源 `PrestigeConfig`，不进入存档。
 - 左上角玩家信息面板的显示节点、图标尺寸与刷新状态均为运行时 UI。
+
+## 28. Schema v14：城堡人口与驻军初始化（2026-12-03）
+
+### 28.1 结构变化
+
+| 位置 | 字段 | 默认值 / 旧存档处理 |
+|---|---|---|
+| `settlements[settlement_id]` | `population_initialized` | 城堡人口是否已完成一次性初始化；缺失时按 `population > 0` 推断 |
+| `settlements[settlement_id]` | `garrison_initialized` | 城堡驻军是否已完成一次性初始化；缺失时按 `garrison_unit_ids` 是否非空推断 |
+| `settlements[settlement_id]` | `garrison_unit_ids` | 驻军成员 ID；驻军单位仍在 `units` 表中，`current_party_id` 为空 |
+
+### 28.2 迁移规则
+
+1. `SaveData.from_dict()` 接受 1..14；v13 及更早存档缺少两个初始化标记。
+2. 标记缺失时只做推断，不立即生成数据；`WorldContext.load_from_save_data()` 在政治与地点数据装配完成后调用 `GarrisonManager.initialize_for_world()`。
+3. 未初始化城堡补一次 80–120 人口与 15–25 名驻军，并写入标记；已有标记的城堡不重复随机、不重复创建单位。
+4. 读取已升级存档时，`last_settled_day` 同步为当前游戏日，避免读档当天重复扣驻军工资。
+5. 旧存档中被清空但已标记初始化的驻军保持为空，不会被误判为缺失数据。
+
+### 28.3 不持久化
+
+- 驻军兵种配置、人口范围、工资规则与构成比例来自代码/`Data/Units`，不进入存档。
+- 驻军管理界面的选中项、滚动位置与工资预览文本均为运行时 UI。

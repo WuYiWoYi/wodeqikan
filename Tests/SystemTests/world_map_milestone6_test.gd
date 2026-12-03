@@ -67,12 +67,14 @@ func _run() -> void:
 func _test_time_ui() -> void:
 	var label := _map.find_child("TopBar", true, false)
 	_check(label != null, "大地图顶栏存在")
-	var time_label := _find_label_with_prefix(_map, "世界时间")
-	_check(time_label != null, "顶栏显示世界时间")
+	var time_label := _map.find_child("WorldTimeLabel", true, false) as Label
+	var period_label := _map.find_child("DayNightPeriodLabel", true, false) as Label
+	_check(time_label != null, "顶栏显示日期")
 	if time_label == null:
 		return
+	_check(not time_label.text.contains("世界时间"), "日期区域不再显示世界时间前缀")
 	_check(time_label.text.contains("1103 年 1 月 1 日"), "新游戏日期 1103 年 1 月 1 日")
-	_check(time_label.text.contains("深夜"), "新游戏时间段为深夜")
+	_check(period_label != null and period_label.text == "深夜", "昼夜状态显示在贴图右侧")
 	_check(not time_label.text.contains("00:00"), "大地图不显示小时和分钟")
 	_check(time_label.text.contains("倍率：暂停"), "显示暂停倍率")
 
@@ -138,6 +140,32 @@ func _test_settlement_name_tags() -> void:
 			"徽章读取地点实际家族而不是名称"
 		)
 
+	# 马匹特产必须使用部件合成的整马图标，而不是单独的“马身体”贴图。
+	var horse_village := _find_horse_specialty_village()
+	_check(horse_village != null, "找到马匹特产村庄")
+	if horse_village != null:
+		var horse_tag := _map.call(
+			"get_settlement_name_tag", horse_village.settlement_id
+		) as SettlementNameTag
+		var horse_icon: TextureRect = horse_tag.get_specialty_icon() \
+			if horse_tag != null else null
+		_check(
+			horse_icon != null and horse_icon.texture != null,
+			"马匹特产显示组合图标"
+		)
+		if horse_icon != null:
+			var body_path: String = _context.market_manager.get_item_icon_path(
+				horse_village.village_specialty_item_ids[0]
+			)
+			var body_texture: Texture2D = null
+			if not body_path.is_empty() and ResourceLoader.exists(body_path):
+				body_texture = load(body_path) as Texture2D
+			_check(
+				body_texture == null \
+					or horse_icon.texture != body_texture,
+				"马匹特产不再直接使用单独马身体贴图"
+			)
+
 	# 无家族地点不显示徽章（回退为纯名称）。
 	var castle_tag := _map.call(
 		"get_settlement_name_tag", _castle.settlement_id
@@ -198,12 +226,17 @@ func _test_hover_panel() -> void:
 	_check(_map.call("is_hover_panel_visible") == true, "悬浮部队图标显示信息面板")
 	var text: String = str(_map.call("get_hover_panel_text"))
 	_check(text.contains(_merchant.party_name), "悬浮面板默认显示部队名称")
+	_check(text.contains("按住 ALT 查看详细信息"), "部队悬浮默认显示 ALT 操作说明")
 	_check(not text.contains("民兵（3）"), "默认模式不显示兵种构成")
 	_check(not text.contains("总人数"), "默认模式不显示总人数")
 
 	# 按住左 Alt：鼠标不动也立即展开详细构成。
 	_map.call("set_alt_detail_active", true)
 	text = str(_map.call("get_hover_panel_text"))
+	_check(
+		not text.contains("按住 ALT 查看详细信息"),
+		"ALT 部队提示隐藏操作说明"
+	)
 	_check(text.contains("总人数：%d" % _merchant.member_unit_ids.size()),
 		"按住左 Alt 显示总人数")
 	_check(text.contains("民兵（3）"), "详细模式合并显示民兵数量")
@@ -417,6 +450,17 @@ func _find_party(party_name: String) -> PartyData:
 	for party: PartyData in _context.party_manager.get_all_parties():
 		if party.party_name == party_name:
 			return party
+	return null
+
+
+func _find_horse_specialty_village() -> SettlementData:
+	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
+		if settlement == null \
+				or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+			continue
+		for item_id: String in settlement.village_specialty_item_ids:
+			if _context.market_manager.is_mount_item(item_id):
+				return settlement
 	return null
 
 

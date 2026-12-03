@@ -283,6 +283,7 @@
 - `Data/Settlements/village_specialties.tres`（`VillageSpecialtyConfig`）按大地图稳定 `map_key` 配置 35 个村庄的特产：马、面包、草料、猪、鱼、铁、盐、木材中的一种。
 - 三个平行数组 `settlement_keys` / `display_names` / `specialty_item_ids` 一一对应；`households` 为可选户数覆盖，当前为空，村庄户数仍沿用 `SettlementData.households`（旧数据以 `population` 占位）。
 - 当前配置覆盖 35 个村庄；现有地图中未列入配置的村庄（奥林）不产特产，只出售基础面包/草料。
+- 大地图村庄名称旁的特产图标：马匹使用 `MountThumbnail.build_icon_texture()` 复用现有马身/马腿/马头/马鞍部件合成整马图标（棕马 + 1 号马鞍），不直接显示 `mount_horse_01_goods.tres` 中仅作回退的“马身体”路径；其他特产继续使用 `icon_texture_path` / `ItemConfig`。
 - 新游戏：`WorldInitializer` 创建地点时通过 `apply_to_settlement(settlement, map_key)` 写入特产与可选户数。
 - 旧存档：`WorldContext.load_from_save_data()` 在恢复地点后调用 `apply_defaults()`；`map_key` 缺失时按建筑显示名回退，已有特产列表视为权威，不覆盖。
 - 村庄商品范围 = 所有 `base_floor_per_100_households > 0` 的基础物资 + 本村特产 + 特产的 `associated_item_id`。因此特产为猪的村庄同时出售肉；商品自身的 `scope` 不限制村庄（马配置为 `TOWN_ONLY` 仍可作为村庄特产）。
@@ -410,7 +411,7 @@
 | `houses[].treasury_gold` / `kingdoms[].treasury_gold` | 缺失时为 0；旧档不补发历史税收/贡金 |
 | `SaveData.diplomacy` | 缺失时以存档时刻作为外交/税收结算起点；已有战争/和平关系保持不变 |
 
-当前存档 Schema 为 v13（v12 新增外交容器、家族/王国财政；v13 新增玩家/AI 贵族个人声望；金币仍为小数、市场含 `item_instances`、地点含 `map_key` / `economic_state`）；v12 及更早存档读取时补安全默认值，不重建世界、不重置已有库存或既有战争状态（详见 `Save_System.md`）。
+当前存档 Schema 为 v14（v12 新增外交容器、家族/王国财政；v13 新增玩家/AI 贵族个人声望；v14 新增城堡人口/驻军初始化标记；金币仍为小数、市场含 `item_instances`、地点含 `map_key` / `economic_state`）；v13 及更早存档读取时补安全默认值，不重建世界、不重置已有库存或既有战争状态（详见 `Save_System.md`）。
 
 ## 6. 实现状态
 

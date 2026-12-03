@@ -155,14 +155,15 @@ func _test_entry_and_empty_state() -> void:
 		_panel.get_family_name() == WorldInitializer.PLAYER_HOUSE_NAME,
 		"面板标题显示玩家家族名"
 	)
+	var player_only_entries: Array[Dictionary] = _panel.get_troop_entries()
 	_check(
-		_panel.get_troop_entries().is_empty(),
-		"玩家之外的家族 NPC 为空时不伪造成员"
+		player_only_entries.size() == 1
+			and bool(player_only_entries[0].get("is_player", false)),
+		"只有玩家贵族时部队页显示玩家部队，不伪造其他成员"
 	)
-	var empty_label := _map.find_child("FamilyEmptyLabel", true, false) as Label
 	_check(
-		empty_label != null and empty_label.text.contains("暂无可管理"),
-		"家族部队为空时显示空状态"
+		_map.find_child("FamilyEmptyLabel", true, false) == null,
+		"存在玩家部队时不显示空状态"
 	)
 
 	var close_button := _map.find_child(
@@ -231,35 +232,81 @@ func _test_troop_page() -> void:
 	_map.call("open_family_panel")
 	await get_tree().process_frame
 	var entries: Array[Dictionary] = _panel.get_troop_entries()
-	_check(entries.size() == 1, "部队页列出家族 NPC 贵族")
+	_check(entries.size() == 2, "部队页同时列出家族 NPC 贵族与玩家部队")
 	if entries.is_empty():
 		return
-	var entry: Dictionary = entries[0]
+	var entry: Dictionary = _find_troop_by_party(
+		entries, _party.party_id
+	)
+	_check(not entry.is_empty(), "部队页包含 NPC 贵族部队")
+	if entry.is_empty():
+		return
 	_check(str(entry.get("name", "")) == "测试家族贵族", "部队页显示贵族姓名")
 	_check(str(entry.get("status", "")) == "正常", "正常贵族状态正确")
 	_check(str(entry.get("party_text", "")).contains("成员 1 人"),
 		"部队摘要显示真实成员数量")
+	_check(
+		str(entry.get("party_text", "")).contains("步兵 1"),
+		"部队摘要按真实 UnitConfig 显示兵种构成"
+	)
 	_check(
 		str(entry.get("party_text", "")).contains(
 			TEST_VILLAGE_NAME
 		),
 		"部队摘要显示附近地点"
 	)
-	_check(
-		not _context.get_player_lord().lord_id == str(entry.get("noble_id", "")),
-		"部队页排除玩家本人"
+
+	# 玩家贵族是真实家族成员：不使用 UI 临时记录，人数与领袖单位来自 PartyData。
+	var player_party := _context.get_player_party()
+	var player_entry: Dictionary = _find_troop_by_party(
+		entries, _context.player_party_id
 	)
-	var player_entry := _map.find_child(
+	_check(not player_entry.is_empty(), "玩家属于该家族时列出玩家部队")
+	if not player_entry.is_empty():
+		_check(
+			bool(player_entry.get("is_player", false)),
+			"玩家部队条目标记为玩家"
+		)
+		_check(
+			str(player_entry.get("noble_id", "")) \
+				== _context.get_player_lord().lord_id,
+			"玩家部队使用真实玩家贵族 ID"
+		)
+		_check(
+			int(player_entry.get("member_count", 0)) \
+				== player_party.member_unit_ids.size(),
+			"玩家部队人数来自真实 PartyData"
+		)
+		_check(
+			str(player_entry.get("party_id", "")) == _context.player_party_id,
+			"玩家部队使用真实 party_id"
+		)
+		_check(
+			not str(player_entry.get("unit_id", "")).is_empty(),
+			"玩家部队领袖单位用于肖像"
+		)
+		_check(
+			str(player_entry.get("party_text", "")).contains("成员 %d 人" \
+				% player_party.member_unit_ids.size()),
+			"玩家部队摘要显示真实成员数量"
+		)
+	var player_node := _map.find_child(
 		"FamilyTroopEntry_%s" % _context.get_player_lord().lord_id,
 		true, false
 	)
-	_check(player_entry == null, "部队页没有玩家条目节点")
+	_check(player_node != null, "部队页存在玩家条目节点")
+	var player_portrait := _map.find_child(
+		"FamilyTroopPortrait_%s" % _context.get_player_lord().lord_id,
+		true, false
+	)
+	_check(player_portrait != null, "玩家部队条目生成人物肖像节点")
 
 	# 战斗中：状态读取实时 BattleState。
 	_party.battle_state = PartyData.BattleState.IN_BATTLE
 	_panel.call("refresh", true)
 	entries = _panel.get_troop_entries()
-	_check(str(entries[0].get("status", "")) == "战斗中", "战斗状态实时显示")
+	entry = _find_troop_by_party(entries, _party.party_id)
+	_check(str(entry.get("status", "")) == "战斗中", "战斗状态实时显示")
 	_party.battle_state = PartyData.BattleState.AVAILABLE
 	_panel.call("refresh", true)
 
@@ -273,8 +320,8 @@ func _test_troop_page() -> void:
 		captive_unit.mark_prisoner("CAPTIVE_OWNER_PARTY")
 	_panel.call("refresh", true)
 	entries = _panel.get_troop_entries()
-	_check(entries.size() == 1, "被俘贵族仍列在家族部队页")
-	entry = entries[0]
+	_check(entries.size() == 2, "被俘贵族与玩家部队仍列在家族部队页")
+	entry = _find_troop_by_party(entries, _party.party_id)
 	_check(str(entry.get("status", "")) == "被俘", "被俘状态实时显示")
 	_check(str(entry.get("party_text", "")) == "暂无部队",
 		"被俘时不显示过期的部队信息")
@@ -283,8 +330,9 @@ func _test_troop_page() -> void:
 	_noble.is_alive = false
 	_panel.call("refresh", true)
 	entries = _panel.get_troop_entries()
-	_check(entries.size() == 1, "阵亡贵族仍保留在家族列表")
-	_check(str(entries[0].get("status", "")) == "已阵亡", "阵亡状态实时显示")
+	_check(entries.size() == 2, "阵亡贵族仍保留在家族列表")
+	entry = _find_troop_by_party(entries, _party.party_id)
+	_check(str(entry.get("status", "")) == "已阵亡", "阵亡状态实时显示")
 	_noble.is_alive = true
 	_panel.call("refresh", true)
 
@@ -374,6 +422,15 @@ func _test_fief_page_and_locate() -> void:
 		player_village.owner_house_id == owner_house_before,
 		"点击封地不修改地点归属"
 	)
+
+
+func _find_troop_by_party(
+	entries: Array[Dictionary], party_id: String
+) -> Dictionary:
+	for entry: Dictionary in entries:
+		if str(entry.get("party_id", "")) == party_id:
+			return entry
+	return {}
 
 
 func _contains_settlement(entries: Array[Dictionary], settlement_id: String) -> bool:

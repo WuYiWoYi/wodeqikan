@@ -194,6 +194,9 @@ func _test_world_map_panel() -> void:
 	var family_label := _map.find_child(
 		"SettlementFamilyLabel", true, false
 	) as Label
+	var stationed_box := _map.find_child(
+		"SettlementStationedBox", true, false
+	) as Control
 	var population_label := _map.find_child(
 		"SettlementPopulationLabel", true, false
 	) as Label
@@ -201,15 +204,9 @@ func _test_world_map_panel() -> void:
 		"SettlementProsperityLabel", true, false
 	) as Label
 	var tax_label := _map.find_child("SettlementTaxLabel", true, false) as Label
-	_check(
-		owner_label != null and owner_label.text.contains("所有者")
-			and owner_label.text.contains(WorldInitializer.PLAYER_HOUSE_NAME),
-		"面板显示封地所有者家族"
-	)
-	_check(
-		family_label != null and family_label.text.contains("玩家家族"),
-		"面板显示地点家族"
-	)
+	_check(owner_label == null, "建筑面板不再显示所有者")
+	_check(family_label == null, "建筑面板不再显示所属家族")
+	_check(stationed_box != null, "建筑面板顶部存在驻扎部队区域")
 	_check(
 		population_label != null
 		and population_label.text.contains(str(_player_village.population)),

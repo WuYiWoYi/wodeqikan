@@ -6,6 +6,57 @@
 
 ---
 
+## 2026-12-03 · UI 细节修复（驻扎贴图/马匹特产/家族玩家部队/顶栏状态）
+
+### 变更
+
+- **城堡信息面板驻扎部队**：`STATIONED_PANEL_SIZE` 64→96、`STATIONED_ICON_SIZE` 48→80；图标继续等比居中，人数仍固定在 Panel 右下角，横向流式换行与悬浮/ALT 提示不变。
+- **村庄马匹特产**：`SettlementNameTag` 支持传入运行时组合纹理；`WorldMap._get_specialty_icon_texture()` 对 `is_mount_item()` 特产复用 `MountThumbnail.build_icon_texture()`（棕马 + 1 号马鞍）生成整马图标，不再直接加载 `棕马马身体.png`。其他特产仍走原 `MarketGoodsConfig` 图标路径。
+- **家族部队页**：`FamilyPanel._collect_troops()` 不再跳过 `is_player_lord`；玩家与 NPC 贵族同源于 `HouseManager.get_house_nobles()`，按真实 `PartyData` 显示人数与兵种构成。玩家姓名走 `WorldContext.get_player_name()`，肖像走真实 `leader_unit_id` / `get_player_unit()`，不使用名称推断。
+- **王国系统家族兵力**：删除 UI 层额外插入的玩家条目，玩家是否出现完全由真实家族成员与 `party_id` 决定，避免重复统计或虚构记录。
+- **大地图左上角**：删除顶栏下方独立 `PlayerInfoPanel`；生命值、声望、金币、移速、食物、草料、部队人数全部回到 `TopBarLeft` 单一横行。宽度 ≥1700 时 40×40 图标，窄屏自动压缩为 30×30 并缩小字号/间距，1280 宽度仍保持单行且不重叠。
+- **顶栏状态垂直偏移修复**：`TopBarLeft` 曾同时设置 `anchor_bottom = 1.0`，`reset_size()` 又把 `offset_bottom` 改写为内容高度，导致容器高度变成“顶栏内容高度 + 条目高度”，条目被垂直居中后下移约 18px、顶部出现大空隙且底部伸出顶栏。改为不设底部锚点、由内容高度决定容器尺寸后，七项状态回到顶栏内并紧贴顶部内容区。
+
+### 验证
+
+- 更新断言：`family_panel_ui_test` 改为玩家与 NPC 同时出现、人数/party_id/领袖单位来自真实数据；`main_map_info_test` 检查七项状态均位于顶栏同一横行且无 `PlayerInfoPanel`，并新增每个条目完整落在顶栏高度内的断言；`world_map_milestone6_test` 增加马匹特产组合图标检查；`castle_garrison_system_test` 检查 96×96 Panel 与 ≥80 图标区；`kingdom_system_test` 使用条目 `party_id` 校验玩家部队只计一次。
+- 实际运行（Godot 4.6.1 headless）：`family_panel_ui_test`、`main_map_info_test`、`castle_garrison_system_test`、`kingdom_system_test` 全部通过；`world_map_milestone6_test` 中本次相关的马匹特产/顶栏/ALT 断言通过，既有“主动点击目标部队后打开对话”仍失败（见 `Current_Status.md` 已记录的领主对话路由差异，本次未改动该流程）。未做非 headless 视觉验收。
+
+## 2026-12-03 · 驻军/驻扎 UI 与家族玩家部队优化
+
+### 变更
+
+- **驻军管理界面**：左右总览改为只显示步兵/远程/骑兵三类人数（来自 `UnitConfig.unit_class`，为 0 仍显示）；每个士兵条目左侧复用 `PartyUnitThumbnail` 真实角色美术，点击缩略图与勾选框等价，领袖仍不可调动；调动后总览与列表即时刷新。
+- **建筑面板驻扎部队**：改为统一 64×64 独立 Panel，图标统一 48×48；城堡驻军改用所属家族旗帜（缺失时回退通用家族旗帜，不再使用城堡建筑美术）；普通悬浮显示名称/类型/人数，ALT 显示步兵/远程/骑兵构成，ALT 切换与鼠标离开实时生效。`WorldContext.get_stationed_troop_entries()` 补充领袖、家族与兵种构成，UI 不自行计数。
+- **家族兵力**：王国系统家族详情在玩家真实所属家族匹配时补充玩家自己的 `PartyData` 条目并计入总兵力；按 `party_id` 去重，不使用名称判断；NPC 领主部队与城堡驻军仍分别统计。
+- **统一 ALT 提示**：顶部金币/移速/部队/食物/草料提示与地图部队悬浮面板在普通状态底部显示弱化小字“按住 ALT 查看详细信息”，ALT 状态隐藏，松开立即恢复。复用同一 ALT 状态与提示构件。
+- **大地图底部**：移除横贯底部的玩家信息栏（`BottomBar` / `_player_info_label` / `_update_player_info()`），父容器不保留占位高度；左下角世界日志与时间控制不受影响。
+
+### 验证
+
+- 更新测试断言：`main_map_info_test` 与 `world_map_milestone6_test` 增加 ALT 操作提示显隐检查；`castle_garrison_system_test` 增加三类总览、士兵缩略图与驻扎 Tooltip 普通/ALT 切换检查；`kingdom_system_test` 增加玩家部队条目与总兵力检查。
+- 本次环境未找到 Godot 可执行文件，未实际运行 headless 测试或非 headless 视觉验收；上述断言与静态诊断均未发现新增语法错误。
+
+## 2026-12-03 · 城堡人口/驻军系统与大地图 UI 优化
+
+### 变更
+
+- **城堡人口/驻军**：新增 `Scripts/Core/World/garrison_manager.gd`，由 `WorldContext` 装配，作为城堡人口与驻军成员列表的唯一写入者。新世界与旧存档加载后，缺少数据的城堡一次性补 80–120 人口与 15–25 名驻军；构成为步兵 55–65%、弓手 30–40%、骑兵不超过总人数 5%。驻军单位仍是 `UnitManager` 中的真实 `UnitData`，`current_party_id` 为空，不创建普通 `Party`。城堡采邑容量与储备为 0，不生成冒险者候选人。
+- **驻军管理**：新增 `Scripts/UI/WorldMap/garrison_management_panel.gd` 与建筑面板“管理驻军”入口。只有 `owner_house_id == player_house_id` 的城堡可见；左右双栏列出真实驻军与玩家部队，双向调动只改成员关系与 `faction_id`，保留等级、经验、生命、装备、外观，不复制不删除；拒绝部队领袖、俘虏、非玩家部队与空选择。
+- **驻军工资**：`FamilyEconomyManager.collect_house_expense()` 按家族有效经济成员平均分摊，成员不足时依次使用家族金库、王国金库；短缺写世界日志。`GarrisonManager.update_daily()` 每游戏日结算一次，读档同步结算日，调兵当天不重复收取或返还。
+- **建筑信息面板**：移除所有者/所属家族文本，数据与关系不变；地点名称上方新增驻扎部队图标行（城堡驻军、玩家/NPC 个人部队、封锁/战斗状态过滤），人数右下角，零人隐藏，实时刷新。`WorldContext.get_stationed_troop_entries()` 提供只读数据，城堡驻军不伪装成领主部队。
+- **顶栏日期/昼夜**：日期去掉“世界时间”前缀并右移，昼夜状态文本放到昼夜贴图右侧，同一水平中线；时间与昼夜规则不变。
+- **金币提示**：普通悬停显示金币，按住左 Alt 实时追加预计每日收入/支出/净收支与分项，松开立即恢复，无需重新移入；复用 `PlayerProfile` 与 `get_daily_balance_preview()`。
+- **王国家族详情**：封地增加真实 `SettlementData` 建筑图标；部队行增加图标（NPC 领主头像、城堡驻军家族旗帜、其他个人部队标记），文本与人数保留，不按名称/关键字推断类型。
+- **存档**：`SaveData.CURRENT_SCHEMA_VERSION = 14`；`SettlementData` 新增持久化 `population_initialized` / `garrison_initialized`，旧档缺失时按人口与驻军列表推断，升级后只初始化一次。
+
+### 验证
+
+- 新增并通过：`castle_garrison_system_test`（城堡人口/驻军初始化与构成、采邑隔离、家族权限、驻扎条目、双向调动数据保留、领袖/空选择拒绝、工资分摊与同日防重、存档往返、旧档一次性初始化、驻军管理双栏 UI 与调入）。
+- 更新并通过：`fief_adventurer_ui_test`（建筑面板不再显示所有者/家族、驻扎区域存在）、`main_map_info_test`（金币普通/ALT 明细与实时恢复）、`kingdom_system_test`（封地与部队图标位于文本左侧）。
+- 实际运行并通过：`settlement_interaction_test`、`kingdom_system_test`、`fief_adventurer_ui_test`、`fief_adventurer_system_test`、`main_map_info_test`。
+- 更新 `world_map_milestone6_test` 的顶栏日期/昼夜断言，相关检查通过；该测试仍有一项“主动点击目标部队后打开对话”失败，已在 HEAD 复现，属于现有领主对话路由与该测试旧断言的差异，非本次改动引入。
+
 ## 2026-12-02 · 村庄/战场表现回退、保留编队系统与战斗镜头过渡
 
 ### 变更

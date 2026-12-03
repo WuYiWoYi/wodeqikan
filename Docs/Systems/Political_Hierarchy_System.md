@@ -2,7 +2,7 @@
 
 **状态：** 阶段 8 已交付；2026-11-27 补全为六方势力（统治家族 + 附庸家族 + 民族），并改为家族独占领地所有权、17 家族 51 名指定贵族；2026-11-30 新增王国系统界面（家族/政策/外交）、政策静态配置与结盟关系，并完成家族整行点击、政策/外交双栏布局与系统窗口放大
 **相关代码：** `Scripts/Entities/Noble/`、`Scripts/Entities/House/`、`Scripts/Entities/Kingdom/`、`Scripts/Core/World/noble_manager.gd`、`house_manager.gd`、`kingdom_manager.gd`、`faction_manager.gd`、`world_initializer.gd`
-**存档：** Schema v13（政治字段自 v5 起为 `nobles` / `houses` / `kingdoms`，保留 `lords` 兼容副本；v10 追加 `people_name` 等可选字段；v11 为金币与村庄经济字段；v12 新增 `diplomacy` 双边关系、议和/贡金与家族/王国财政；v13 新增玩家/AI 贵族 `prestige`）
+**存档：** Schema v14（政治字段自 v5 起为 `nobles` / `houses` / `kingdoms`，保留 `lords` 兼容副本；v10 追加 `people_name` 等可选字段；v11 为金币与村庄经济字段；v12 新增 `diplomacy` 双边关系、议和/贡金与家族/王国财政；v13 新增玩家/AI 贵族 `prestige`；v14 新增城堡人口/驻军初始化标记）
 
 ---
 
@@ -189,7 +189,7 @@
 - 玩家声望保存在 `PlayerProfile.prestige`（与玩家金币/背包同一持久化入口）；AI 贵族声望保存在 `NobleData.prestige`。二者不互相写入。
 - 初始值来自静态资源 `Data/Prestige/prestige_config.tres`：`player_starting_prestige`、`npc_lord_starting_prestige`；代码不写第二套数值。
 - 新游戏只初始化一次；旧存档缺少字段时由 `WorldContext` 按配置补齐一次，再次读档不会重复发放。本次不实现声望消耗、上限或获取规则。
-- 左上角 `PlayerInfoPanel` 以现有声望/生命值美术展示玩家个人声望与生命值；数值每帧读取真实数据，变化后立即刷新。
+- 左上角 `TopBarLeft` 横向状态区以现有美术展示生命值、个人声望、金币、移速、食物与草料；数值每帧读取真实数据，变化后立即刷新，不再另建下方独立面板。
 
 ## 9. 持久化
 
@@ -218,7 +218,7 @@ Schema v5 新增：
 
 主界面为独立覆盖层 `KingdomPanel`，顶部展示王国名称、统治家族旗帜、国王与成员家族数量；板块为「家族 / 王国政策 / 外交」，默认家族，切换不关闭面板。窗口尺寸按视口宽高的 86% 计算并保留边距（`MapUiKit.fit_panel_size()`），内容仍由容器与滚动区域排布。
 
-- **家族板块**：左侧列表由 `KingdomManager.get_all_houses_of_kingdom()` 动态生成（旗帜、名称、领袖、统治/附庸身份），默认优先选中玩家家族，否则统治家族；右侧基本信息、封地（`HouseManager.get_house_settlements()`）、兵力（贵族 `party_id` → 真实 `PartyData`）与综合信息预留区均实时读取，不保存副本。空封地/空部队显示空状态，查看不修改任何数据。家族旗帜作为条目按钮自身的图标，点击旗帜、名称、空白处或简略信息均命中同一按钮，不存在独立旗帜点击逻辑。
+- **家族板块**：左侧列表由 `KingdomManager.get_all_houses_of_kingdom()` 动态生成（旗帜、名称、领袖、统治/附庸身份），默认优先选中玩家家族，否则统治家族；右侧基本信息、封地（`HouseManager.get_house_settlements()`）、兵力（贵族 `party_id` → 真实 `PartyData`）与综合信息预留区均实时读取，不保存副本。空封地/空部队显示空状态，查看不修改任何数据。家族旗帜作为条目按钮自身的图标，点击旗帜、名称、空白处或简略信息均命中同一按钮，不存在独立旗帜点击逻辑。玩家真实家族归属等于当前家族时，玩家自己的 `PartyData` 也会作为独立条目展示并计入总兵力；按 `party_id` 去重，不通过名称字符串判断玩家身份，NPC 领主部队与城堡驻军仍分别统计。
 - **政策板块**：左侧为政策列表（图标、名称、启用状态），右侧为选中政策详情（图标、名称、完整描述、效果描述、当前状态与启用/禁用按钮）。配置来自 `Data/Kingdoms/Policies/*.tres`（`KingdomPolicyConfig`），启用状态存入 `KingdomData.policy_states`；读取时缺失键回退到 `default_enabled`，旧存档无需迁移。启用/禁用唯一写入口是 `KingdomManager.set_policy_enabled()`，成功后广播 `EventBus.kingdom_policy_changed`，不在此结算效果；状态切换后保持当前选中政策。
 - **外交板块**：左侧为其他有效王国列表（旗帜、名称、统治家族、和平/战争/结盟状态），右侧为选中王国详情。详情左列为玩家所属王国，右列为目标王国，各显示旗帜、名称、统治家族与国王；中间为总兵力/总封地双向对比条，两侧数值始终以文本展示，长条只做相对比例表现。下方显示统一外交状态（和平 / 战争 / 和平协议（贡金中））、双向和平指数、双向战争指数，以及贡金协议的支付方、接收方、每日金额、剩余天数与上次支付日。状态统一由 `DiplomacyManager.get_diplomacy_status_text()` / `KingdomManager.get_diplomatic_status()` 解释；列表不展示玩家自己的王国，也不展示失效王国。当前只读展示，无宣战/议和/结盟操作 UI。
 

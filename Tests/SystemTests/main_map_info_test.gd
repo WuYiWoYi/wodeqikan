@@ -150,6 +150,16 @@ func _test_time_centered() -> void:
 		right.get_global_rect().size.x >= 500.0,
 		"1280 宽度下右侧入口保持可容纳的宽度"
 	)
+	var compact_icon := _map.find_child(
+		"PlayerHpLabelIcon", true, false
+	) as TextureRect
+	_check(
+		compact_icon != null
+			and compact_icon.custom_minimum_size.is_equal_approx(
+				Vector2(30.0, 30.0)
+			),
+		"1280 宽度下顶栏状态图标自动压缩为 30×30"
+	)
 	get_window().size = Vector2i(1920, 1080)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -157,9 +167,10 @@ func _test_time_centered() -> void:
 
 func _test_top_info_icon_scale() -> void:
 	var top_bar := _map.find_child("TopBar", true, false) as Control
-	var info_panel := _map.find_child("PlayerInfoPanel", true, false) as Control
 	for icon_name: String in [
-		"MoneyLabelIcon", "PartySpeedLabelIcon", "PartySizeLabelIcon"
+		"PlayerHpLabelIcon", "PlayerPrestigeLabelIcon", "MoneyLabelIcon",
+		"PartySpeedLabelIcon", "FoodLabelIcon", "FodderLabelIcon",
+		"PartySizeLabelIcon",
 	]:
 		var icon := _map.find_child(icon_name, true, false) as TextureRect
 		_check(icon != null, "%s 存在" % icon_name)
@@ -167,7 +178,7 @@ func _test_top_info_icon_scale() -> void:
 			continue
 		_check(
 			icon.custom_minimum_size.is_equal_approx(Vector2(40.0, 40.0)),
-			"%s 美术尺寸为 40×40（放大 2 倍）" % icon_name
+			"%s 宽屏美术尺寸为 40×40" % icon_name
 		)
 		_check(
 			icon.size.x >= 40.0 and icon.size.y >= 40.0,
@@ -181,34 +192,50 @@ func _test_top_info_icon_scale() -> void:
 			icon.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST,
 			"%s 保持最近邻采样" % icon_name
 		)
-		# 金币/移速已并入左上角横向信息栏；部队人数仍留在顶栏。
-		var parent_control: Control = info_panel \
-			if icon_name != "PartySizeLabelIcon" else top_bar
-		if parent_control != null:
+		# 七项状态全部位于同一个顶栏横向信息区，不再有独立第二列。
+		if top_bar != null:
 			_check(
-				parent_control.get_global_rect().encloses(icon.get_global_rect()),
-				"%s 完整位于所属信息栏内，不被裁切" % icon_name
+				top_bar.get_global_rect().encloses(icon.get_global_rect()),
+				"%s 完整位于顶栏内，不被裁切" % icon_name
 			)
 
 
-## 左上角玩家信息面板：生命值与声望均使用真实数据与现有美术，
-## 数值变化后即时刷新，面板不接收鼠标事件、不遮挡地图点击。
+## 左上角玩家状态：生命值、声望等七项全部位于顶栏同一横行，
+## 不再另建下方独立面板/列；数值仍读取真实数据并即时刷新。
 func _test_player_info_panel() -> void:
-	var panel := _map.find_child("PlayerInfoPanel", true, false) as PanelContainer
-	_check(panel != null, "左上角玩家信息面板存在")
-	if panel == null:
+	var panel := _map.find_child("PlayerInfoPanel", true, false) as Control
+	_check(panel == null, "不再存在顶栏下方的独立玩家信息面板")
+	var left := _map.find_child("TopBarLeft", true, false) as Control
+	var top_bar := _map.find_child("TopBar", true, false) as Control
+	_check(left != null and top_bar != null, "顶栏左侧横向状态区存在")
+	if left == null or top_bar == null:
 		return
 	_check(
-		panel.mouse_filter == Control.MOUSE_FILTER_IGNORE,
-		"玩家信息面板不拦截地图点击"
+		left.get_global_rect().position.y >= top_bar.get_global_rect().position.y
+			and left.get_global_rect().end.y <= top_bar.get_global_rect().end.y,
+		"状态条目与顶栏同高，不单独形成第二行"
 	)
-	var top_bar := _map.find_child("TopBar", true, false) as Control
-	if top_bar != null:
-		_check(
-			panel.get_global_rect().position.y
-				>= top_bar.get_global_rect().end.y,
-			"玩家信息面板位于顶栏下方且不重叠"
-		)
+	for entry_name: String in [
+		"PlayerHpLabelEntry", "PlayerPrestigeLabelEntry", "MoneyLabelEntry",
+		"PartySpeedLabelEntry", "FoodLabelEntry", "FodderLabelEntry",
+		"PartySizeLabelEntry",
+	]:
+		var entry := _map.find_child(entry_name, true, false) as Control
+		_check(entry != null, "%s 存在" % entry_name)
+		if entry != null:
+			_check(
+				entry.get_parent() == left,
+				"%s 直接位于同一横向状态容器" % entry_name
+			)
+			# 条目必须完整落在顶栏内：防止容器高度被锚点+reset_size 撑高，
+			# 导致整行被垂直居中推离顶部、底部伸出顶栏。
+			var entry_rect := entry.get_global_rect()
+			var bar_rect := top_bar.get_global_rect()
+			_check(
+				entry_rect.position.y >= bar_rect.position.y - 0.5
+					and entry_rect.end.y <= bar_rect.end.y + 0.5,
+				"%s 完整位于顶栏高度内，不被推离顶部" % entry_name
+			)
 
 	for icon_name: String in ["PlayerHpLabelIcon", "PlayerPrestigeLabelIcon"]:
 		var icon := _map.find_child(icon_name, true, false) as TextureRect
@@ -372,21 +399,33 @@ func _test_money_display_and_tooltip() -> void:
 	_context.player_profile.gold = gold
 	await get_tree().process_frame
 
-	# 金币保留悬浮交互入口，但本期提示内容留空。
+	# 普通悬浮显示当前金币；ALT 切换为每日收支明细。
 	_map.call("set_top_info_hover_for_test", "MoneyLabel", true)
+	var normal_text := str(_map.call("get_top_info_tooltip_text"))
+	_check(normal_text.contains("金币："), "金币悬浮显示当前余额")
 	_check(
-		str(_map.call("get_top_info_tooltip_text")).is_empty(),
-		"金币悬浮入口存在但内容留空"
+		normal_text.contains("按住 ALT 查看详细信息"),
+		"金币普通提示显示 ALT 操作说明"
 	)
-	_check(not bool(_map.call("is_top_info_tooltip_visible")), "空白金币提示不显示")
+	_check(bool(_map.call("is_top_info_tooltip_visible")), "金币提示正常显示")
 	_map.call("set_alt_detail_active", true)
 	await get_tree().process_frame
+	var alt_text := str(_map.call("get_top_info_tooltip_text"))
 	_check(
-		str(_map.call("get_top_info_tooltip_text")).is_empty(),
-		"ALT 下金币提示仍为预留空内容"
+		not alt_text.contains("按住 ALT 查看详细信息"),
+		"ALT 金币提示隐藏操作说明"
 	)
+	_check(alt_text.contains("预计每日收入"), "ALT 金币提示显示每日收入")
+	_check(alt_text.contains("预计每日支出"), "ALT 金币提示显示每日支出")
+	_check(alt_text.contains("预计净收支"), "ALT 金币提示显示净收支")
 	_map.call("set_alt_detail_active", false)
 	await get_tree().process_frame
+	var restored_text := str(_map.call("get_top_info_tooltip_text"))
+	_check(
+		restored_text.contains("金币：")
+		and not restored_text.contains("预计每日收入"),
+		"松开 ALT 立即恢复普通金币提示"
+	)
 	_map.call("set_top_info_hover_for_test", "MoneyLabel", false)
 	_check(not bool(_map.call("is_top_info_tooltip_visible")), "移出金币后关闭提示")
 

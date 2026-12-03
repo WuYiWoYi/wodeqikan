@@ -152,17 +152,19 @@ func _ready() -> void:
 	size = Vector2(TAG_WIDTH, TAG_HEIGHT)
 
 
+## specialty_icon_texture 用于没有可复用路径的运行时组合图标（如马匹）。
 func setup(
 	data: SettlementData,
 	family: FamilyConfig = null,
-	specialty_icon_path: String = ""
+	specialty_icon_path: String = "",
+	specialty_icon_texture: Texture2D = null
 ) -> void:
 	settlement = data
 	_bound_family_id = family.family_id if family != null else (
 		data.family_id if data != null else ""
 	)
 	_specialty_icon_path = specialty_icon_path
-	_create_contents(family, specialty_icon_path)
+	_create_contents(family, specialty_icon_path, specialty_icon_texture)
 	queue_redraw()
 	# 同步计算一次底板尺寸；WorldMap 每帧还会调用 update_background_layout()
 	# 以覆盖字体/文本布局延迟变化的情况。
@@ -222,6 +224,11 @@ func get_specialty_icon_path() -> String:
 	return _specialty_icon_path
 
 
+## 特产图标实际使用的纹理；马匹等组合图标没有可复用路径时仍可读取。
+func get_specialty_icon_texture() -> Texture2D:
+	return _specialty_icon.texture if _specialty_icon != null else null
+
+
 ## 名称行容器；用于验证底板与内容的绘制顺序。
 func get_row_control() -> HBoxContainer:
 	return _row
@@ -262,7 +269,8 @@ func _resolve_background_color() -> Color:
 
 func _create_contents(
 	family: FamilyConfig,
-	specialty_icon_path: String = ""
+	specialty_icon_path: String = "",
+	specialty_icon_texture: Texture2D = null
 ) -> void:
 	for child: Node in get_children():
 		remove_child(child)
@@ -273,8 +281,8 @@ func _create_contents(
 	_name_label = null
 	_specialty_icon = null
 
-	var specialty_texture: Texture2D = null
-	if not specialty_icon_path.is_empty() \
+	var specialty_texture: Texture2D = specialty_icon_texture
+	if specialty_texture == null and not specialty_icon_path.is_empty() \
 			and ResourceLoader.exists(specialty_icon_path):
 		specialty_texture = load(specialty_icon_path) as Texture2D
 

@@ -90,6 +90,8 @@ var adventurer_recruitment_manager: AdventurerRecruitmentManager = \
 	AdventurerRecruitmentManager.new()
 ## 全地图雇佣兵池的唯一所有者：生成、酒馆分配、流动、玩家/NPC 招募与存档。
 var mercenary_manager: MercenaryManager = MercenaryManager.new()
+## 城堡人口与驻军的唯一写入接口；驻军工资由世界每日结算驱动。
+var garrison_manager: GarrisonManager = GarrisonManager.new()
 ## 俘虏恢复与玩家被俘/逃脱：世界 tick 驱动的唯一结算入口。
 var captivity_manager: CaptivityManager = CaptivityManager.new()
 var vision_manager: VisionManager = VisionManager.new()
@@ -368,6 +370,138 @@ func get_player_owned_settlements() -> Array[SettlementData]:
 		if fief_recruitment_manager.is_authorized_owner(settlement, noble.lord_id):
 			result.append(settlement)
 	return result
+
+
+## 地点当前驻扎部队的只读视图：先列城堡驻军，再按 party_id 稳定排序列普通部队。
+## 人数只取真实成员列表，不包含俘虏；UI 不自行维护部队列表或人数。
+func get_stationed_troop_entries(settlement_id: String) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	var settlement := settlement_manager.get_settlement(settlement_id)
+	if settlement == null:
+		return entries
+
+	if settlement.settlement_type == SettlementData.SettlementType.CASTLE \
+			and garrison_manager != null:
+		var garrison_units: Array[UnitData] = garrison_manager.get_garrison_units(
+			settlement_id
+		)
+		var garrison_count: int = garrison_units.size()
+		if garrison_count > 0:
+			entries.append({
+				"kind": "garrison",
+				"party_id": "",
+				"settlement_id": settlement_id,
+				"name": "城堡驻军",
+				"count": garrison_count,
+				"unit_id": "",
+				"family_id": settlement.family_id,
+				"house_id": settlement.owner_house_id,
+				"is_player": false,
+				"type_text": "城堡驻军",
+				"leader_name": settlement.display_name,
+				"settlement_name": settlement.display_name,
+				"family_name": _stationed_family_name(
+					settlement.owner_house_id, settlement.family_id
+				),
+				"composition": _unit_class_composition(garrison_units),
+			})
+
+	var parties: Array[PartyData] = []
+	for party: PartyData in party_manager.get_all_parties():
+		if party == null or party.member_unit_ids.is_empty():
+			continue
+		if party.movement_state == PartyData.MovementState.MOVING:
+			continue
+		if not party.is_available_for_world():
+			continue
+		if battle_manager.get_battle_for_party(party.party_id) != null:
+			continue
+		if world_map_manager.get_party_settlement_id(party) != settlement_id:
+			continue
+		parties.append(party)
+	parties.sort_custom(func(a: PartyData, b: PartyData) -> bool:
+		return a.party_id < b.party_id
+	)
+
+	for party: PartyData in parties:
+		var leader_noble: NobleData = noble_manager.get_noble_by_party_id(
+			party.party_id
+		) if noble_manager != null else null
+		var is_player: bool = party.is_player_controlled() \
+			or party.party_id == player_party_id
+		var leader_unit: UnitData = null
+		if unit_manager != null and not party.leader_unit_id.is_empty():
+			leader_unit = unit_manager.get_unit(party.leader_unit_id)
+		var leader_name: String = ""
+		if leader_unit != null and not leader_unit.display_name.is_empty():
+			leader_name = leader_unit.display_name
+		elif is_player:
+			leader_name = get_player_name()
+		elif leader_noble != null:
+			leader_name = leader_noble.display_name
+		var house_id: String = leader_noble.house_id if leader_noble != null else ""
+		var member_units: Array[UnitData] = []
+		if unit_manager != null:
+			for unit_id: String in party.member_unit_ids:
+				var unit := unit_manager.get_unit(unit_id)
+				if unit != null:
+					member_units.append(unit)
+		entries.append({
+			"kind": "party",
+			"party_id": party.party_id,
+			"name": party.party_name if not party.party_name.is_empty() \
+				else "无名部队",
+			"count": party.member_unit_ids.size(),
+			"unit_id": party.leader_unit_id,
+			"family_id": party.family_id,
+			"house_id": house_id,
+			"is_player": is_player,
+			"type_text": "玩家部队" if is_player \
+				else ("领主部队" if leader_noble != null else "个人部队"),
+			"leader_name": leader_name,
+			"settlement_name": settlement.display_name,
+			"family_name": _stationed_family_name(house_id, party.family_id),
+			"composition": _unit_class_composition(member_units),
+		})
+	return entries
+
+
+## 驻扎部队的家族显示名：优先真实家族名，其次家族视觉配置名。
+func _stationed_family_name(house_id: String, family_id: String) -> String:
+	if house_manager != null and not house_id.is_empty():
+		var house := house_manager.get_house(house_id)
+		if house != null and not house.house_name.is_empty():
+			return house.house_name
+	if family_registry != null and not family_id.is_empty():
+		var family := family_registry.get_config(family_id)
+		if family != null:
+			return family.display_name
+	return ""
+
+
+## 按 UnitConfig.unit_class 汇总步兵/远程/骑兵，供驻扎部队 ALT 详情使用。
+func _unit_class_composition(units: Array[UnitData]) -> Dictionary:
+	var counts: Dictionary = {
+		"infantry": 0,
+		"ranged": 0,
+		"cavalry": 0,
+	}
+	for unit: UnitData in units:
+		if unit == null or unit.is_dead():
+			continue
+		var key: String = "infantry"
+		var config: UnitConfig = unit_manager.get_unit_config(unit.config_id) \
+			if unit_manager != null else null
+		if config != null:
+			match config.unit_class:
+				UnitConfig.UnitClass.RANGED:
+					key = "ranged"
+				UnitConfig.UnitClass.CAVALRY:
+					key = "cavalry"
+				_:
+					key = "infantry"
+		counts[key] = int(counts[key]) + 1
+	return counts
 
 
 ## 下一游戏日的预计收支预览。只复用现有税收缓存与工资统计，不执行结算。
@@ -766,6 +900,11 @@ func load_from_save_data(save: SaveData) -> bool:
 		fief_recruitment_manager.initialize_settlement(settlement)
 		adventurer_recruitment_manager.initialize_settlement(settlement, false)
 
+	# 旧存档缺少城堡人口/驻军标记时只补一次；已有数据原样保留。
+	if not garrison_manager.initialize_for_world():
+		push_error("[WorldContext] 城堡人口/驻军初始化失败")
+		return false
+
 	# 读档以当前静态配置、持久化等级与装备为准重算最终属性；
 	# 无效装备引用会在 UnitManager 中报告并清理，不会静默生成错误属性。
 	# 先校正五级制经验/等级，确保旧存档不会卡在无效等级。
@@ -1150,6 +1289,18 @@ func _wire_managers() -> void:
 		noble_manager,
 		player_profile
 	)
+	# 驻军只写 SettlementData.garrison_unit_ids；工资复用家族经济成员规则。
+	garrison_manager.setup(
+		unit_manager,
+		party_manager,
+		settlement_manager,
+		house_manager,
+		kingdom_manager,
+		family_registry,
+		appearance_config,
+		family_economy_manager,
+		world_log_manager
+	)
 	diplomacy_manager.setup(
 		kingdom_manager,
 		house_manager,
@@ -1225,6 +1376,7 @@ func _wire_managers() -> void:
 		mercenary_manager,
 		captivity_manager,
 		market_manager,
-		diplomacy_manager
+		diplomacy_manager,
+		garrison_manager
 	)
 	event_center.setup(self)

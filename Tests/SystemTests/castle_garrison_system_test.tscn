@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Tests/SystemTests/castle_garrison_system_test.gd" id="1_garrison"]
+
+[node name="CastleGarrisonSystemTest" type="Node"]
+script = ExtResource("1_garrison")

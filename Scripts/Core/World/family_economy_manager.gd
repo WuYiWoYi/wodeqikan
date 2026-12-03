@@ -146,6 +146,75 @@ func collect_tribute_from_kingdom(kingdom_id: String, total: int) -> Dictionary:
 	return result
 
 
+## 家族公共支出（例如城堡驻军工资）：由家族有效经济成员平均分摊。
+## 返回 { paid, shortfall }；某成员金币不足时最多扣到 0，短缺如实返回。
+## 没有有效成员时进入家族财政兜底，家族不足再由所属王国财政补足。
+func collect_house_expense(house_id: String, total: int) -> Dictionary:
+	var result := {"paid": 0, "shortfall": 0}
+	if total <= 0:
+		return result
+	if house_id.is_empty():
+		result["shortfall"] = total
+		return result
+
+	var lords: Array[NobleData] = get_valid_economic_lords_of_house(house_id)
+	if lords.is_empty():
+		return _collect_house_expense_from_treasury(house_id, total)
+
+	var shares: Array[int] = _split_evenly(total, lords.size())
+	var paid_total: int = 0
+	for index: int in range(lords.size()):
+		var share: int = shares[index]
+		if share <= 0:
+			continue
+		paid_total += _take_gold_from_lord(lords[index], share)
+	var remaining: int = total - paid_total
+	if remaining > 0:
+		# 成员金币不足时再由家族金库、所属王国金库补足，仍不足才记为短缺。
+		var fallback: Dictionary = _collect_house_expense_from_treasury(
+			house_id, remaining
+		)
+		paid_total += int(fallback.get("paid", 0))
+		remaining = int(fallback.get("shortfall", remaining))
+	result["paid"] = paid_total
+	result["shortfall"] = remaining
+	return result
+
+
+## 无有效经济成员时的兜底：先扣家族金库，再扣所属王国金库。
+func _collect_house_expense_from_treasury(
+	house_id: String, total: int
+) -> Dictionary:
+	var result := {"paid": 0, "shortfall": total}
+	var remaining: int = total
+	var house := _house_manager.get_house(house_id) if _house_manager != null else null
+	if house != null:
+		var house_paid: int = int(floor(minf(
+			maxf(0.0, house.treasury_gold), float(remaining)
+		)))
+		if house_paid > 0:
+			house.treasury_gold = GoldUtils.normalize(
+				house.treasury_gold - float(house_paid)
+			)
+			remaining -= house_paid
+			result["paid"] = int(result["paid"]) + house_paid
+	if remaining > 0 and house != null and not house.kingdom_id.is_empty() \
+			and _kingdom_manager != null:
+		var kingdom := _kingdom_manager.get_kingdom(house.kingdom_id)
+		if kingdom != null:
+			var kingdom_paid: int = int(floor(minf(
+				maxf(0.0, kingdom.treasury_gold), float(remaining)
+			)))
+			if kingdom_paid > 0:
+				kingdom.treasury_gold = GoldUtils.normalize(
+					kingdom.treasury_gold - float(kingdom_paid)
+				)
+				remaining -= kingdom_paid
+				result["paid"] = int(result["paid"]) + kingdom_paid
+	result["shortfall"] = remaining
+	return result
+
+
 ## 有效 AI 领主：存活、非玩家、拥有可用的个人部队。
 ## 玩家角色部队、空部队、已被俘虏/出售的领袖排除在分摊之外。
 func get_valid_ai_lords_of_house(house_id: String) -> Array[NobleData]:

@@ -64,6 +64,7 @@ GameManager (Autoload)
     ├── AdventurerRecruitmentManager（候选人）     │
     ├── FactionManager（阵营关系）                 │
     ├── FamilyRegistry（家族视觉配置，只读）        │
+    ├── GarrisonManager（城堡人口/驻军）            │
     ├── SettlementEconomyConfig（经济参数，只读）   │
     ├── VisionManager（视野查询）                  │
     ├── WorldMapManager（移动/跟随）               │
@@ -126,6 +127,7 @@ GameManager (Autoload)
 | `KingdomManager` | `KingdomData` 增删查、统治家族/国王/附庸、对称战争/结盟关系、战争传播 | 和平/战争指数、贡金结算、外交 UI、战役指挥 |
 | `DiplomacyManager` | 每对王国一条双边记录、双向和平/战争指数、道路接壤判定、每日自动宣战/议和、贡金协议与战争指数损失 | 修改 `KingdomManager` 的战争权威字段（除 `declare_war/end_war` 接口外）、UI |
 | `FamilyEconomyManager` | 家族税收每日发放、贡金按有效 AI 领主分摊/收取、家族/王国财政兜底 | 决定税率、修改封地税收缓存、UI |
+| `GarrisonManager` | 城堡人口/驻军一次性初始化、驻军成员关系、玩家↔驻军双向调动、每日驻军工资结算 | 普通部队 AI、采邑征召、UI、战斗结算 |
 | `FactionManager` | 阵营与政治身份的统一关系查询（敌对/友好/中立）、玩家关系接口、玩家主动宣战记录与存档 | 修改家族/王国静态数据 |
 | `FiefRecruitmentManager` | 封地归属校验、采邑储备/补充、成组征召、资源成本、税收缓存 | UI、场景节点、世界日志 |
 | `AdventurerRecruitmentManager` | 村庄候选人池、刷新、按 tier 定价招募、离开清理 | UI、场景节点、AI |
@@ -233,7 +235,7 @@ Manager → EventBus（只发事实）
 | `MercenaryData.appearance` | `MercenaryManager` | 酒馆预览与招募单位只读复制，不重新随机 |
 | 玩家被俘标记、押送部队、恢复/逃脱计时、保护期 | `CaptivityManager` | 大地图 UI、AI/遭遇只读查询；俘虏归属仍以 `PartyManager` 为权威 |
 | 封地征召/候选人招募权限 | `FiefRecruitmentManager` / `AdventurerRecruitmentManager` | 场景与 UI 只调用接口 |
-| `SettlementData` 驻军 | `SettlementManager` / 未来的战斗系统 | 地点交互只读 |
+| `SettlementData.garrison_unit_ids` / `population_initialized` / `garrison_initialized` | `GarrisonManager` | 地点交互、UI 与家族面板只读；驻军单位仍由 `UnitManager` 持有 |
 | 世界时间、倍率 | `TimeManager` | 其他系统只能请求 |
 | `UnitData.status`（ACTIVE/WOUNDED 等） | `UnitManager`（战斗结算时由 `BattleManager`） | 伤兵保留身份，治疗/结算走管理器接口 |
 | `UnitData.prisoner_owner_party_id` / `sold_to_settlement_id` | `PartyManager` / `PrisonerTradeManager` | 成员与俘虏互斥；售出单位退出玩家控制 |

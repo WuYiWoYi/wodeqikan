@@ -70,7 +70,15 @@ var adventurer_refresh_elapsed: float = 0.0
 var noble_adventurer_candidate: AdventurerCandidateData = null
 var noble_adventurer_spawned: bool = false
 
+## 城堡驻军单位 ID；驻军单位仍由 UnitManager 持有，current_party_id 为空。
+## 这是驻军成员关系的唯一权威列表，只能通过 GarrisonManager 修改。
 var garrison_unit_ids: Array[String] = []
+## 城堡人口是否已经初始化一次。旧存档缺失时为 false，由 GarrisonManager
+## 补一次人口后置位，避免每次读档重新随机。
+var population_initialized: bool = false
+## 城堡驻军是否已经初始化一次。旧存档缺失时为 false；驻军被全部调走
+## 后仍保持 true，不会因空列表重新生成。
+var garrison_initialized: bool = false
 var is_under_siege: bool = false
 
 
@@ -160,6 +168,8 @@ func to_dict() -> Dictionary:
 		),
 		"noble_adventurer_spawned": noble_adventurer_spawned,
 		"garrison_unit_ids": garrison_unit_ids.duplicate(),
+		"population_initialized": population_initialized,
+		"garrison_initialized": garrison_initialized,
 		"is_under_siege": is_under_siege,
 	}
 
@@ -248,6 +258,15 @@ static func from_dict(data: Dictionary) -> SettlementData:
 	if garrison_values is Array:
 		for value: Variant in garrison_values:
 			settlement.garrison_unit_ids.append(str(value))
+
+	# 旧存档没有初始化标记：只要已经有人口/驻军数据就视为已初始化，
+	# 避免升级时重复随机人口或重复生成驻军。
+	settlement.population_initialized = bool(data.get(
+		"population_initialized", settlement.population > 0
+	))
+	settlement.garrison_initialized = bool(data.get(
+		"garrison_initialized", not settlement.garrison_unit_ids.is_empty()
+	))
 
 	return settlement
 

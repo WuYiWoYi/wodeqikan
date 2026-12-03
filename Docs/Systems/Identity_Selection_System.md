@@ -273,7 +273,7 @@ IdentitySelect (Control，全屏)
 
 - `WorldContext.to_save_data().player` 追加可选字段 `identity_id`、`identity_category_id`、`culture_id`、`identity_name`。
 - 读档恢复上述字段；旧存档缺少这些字段时保持为空，不影响加载。
-- 这些身份字段为可选追加，接入时未单独提升 Schema；当前 Schema 为 v13，字段随档保存。
+- 这些身份字段为可选追加，接入时未单独提升 Schema；当前 Schema 为 v14，字段随档保存。
 - 读档只恢复存档中的家族成员，不重新执行 `replaces_noble_name` 替代；新游戏每次从静态成员表重新生成，不继承上一局结果。
 
 ## 9. 瓦伊拉家族美术资源

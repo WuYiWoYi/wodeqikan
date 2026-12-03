@@ -193,6 +193,25 @@ func _test_family_tab() -> void:
 		_find_label("KingdomFiefEmptyLabel") != null,
 		"空封地显示明确空状态"
 	)
+	var player_troops: Array = player_detail.get("troops", []) as Array
+	var player_party_entry_count: int = 0
+	var summed_troops: int = 0
+	for value: Variant in player_troops:
+		var troop := value as Dictionary
+		summed_troops += int(troop.get("member_count", 0))
+		if bool(troop.get("is_player", false)) \
+				and str(troop.get("party_id", "")) == _context.player_party_id:
+			player_party_entry_count += 1
+	_check(player_party_entry_count == 1, "玩家部队作为独立条目只出现一次")
+	_check(
+		int(player_detail.get("total_troops", 0)) \
+			>= _context.get_player_party().member_unit_ids.size(),
+		"家族总兵力包含玩家部队"
+	)
+	_check(
+		int(player_detail.get("total_troops", 0)) == summed_troops,
+		"家族总兵力等于各部队条目之和，不重复统计"
+	)
 
 	# 切换到统治家族：封地与兵力都来自实时数据。
 	_panel.select_house(WorldInitializer.HOUSE_BURKNANIA_ID)
@@ -238,6 +257,34 @@ func _test_family_tab() -> void:
 			not str(troop.get("status_text", "")).is_empty(),
 			"每支部队显示状态"
 		)
+
+	# 封地与部队行左侧都有独立图标；图标来自真实地点/单位/家族数据。
+	var fief_rows: Array[Node] = _map.find_children(
+		"KingdomFief_*", "PanelContainer", true, false
+	)
+	var troop_rows: Array[Node] = _map.find_children(
+		"KingdomTroop_*", "PanelContainer", true, false
+	)
+	_check(
+		fief_rows.size() == fiefs.size(),
+		"每处封地生成一行带图标条目"
+	)
+	_check(
+		troop_rows.size() == troops.size(),
+		"每支部队生成一行带图标条目"
+	)
+	var fief_icons_ok: bool = true
+	for row: Node in fief_rows:
+		var line := row.get_child(0).get_child(0) as HBoxContainer
+		if line == null or line.get_child_count() < 2:
+			fief_icons_ok = false
+	_check(fief_icons_ok, "封地建筑图标位于文本左侧")
+	var troop_icons_ok: bool = true
+	for row: Node in troop_rows:
+		var line := row.get_child(0).get_child(0) as HBoxContainer
+		if line == null or line.get_child_count() < 2:
+			troop_icons_ok = false
+	_check(troop_icons_ok, "部队头像/驻军旗帜图标位于文本左侧")
 
 	# 左侧条目节点来自数据，可点击切换；旗帜是按钮内部图标而非独立点击对象。
 	var ruling_button := _find_button(

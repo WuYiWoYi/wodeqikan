@@ -13,6 +13,12 @@ const EventFeedScript = preload("res://Scripts/UI/WorldMap/event_feed.gd")
 const EventDetailDialogScript = preload("res://Scripts/UI/WorldMap/event_detail_dialog.gd")
 const EventReminderScript = preload("res://Scripts/UI/WorldMap/event_reminder.gd")
 const DayNightClockScript = preload("res://Scripts/UI/WorldMap/day_night_clock.gd")
+const GarrisonManagementPanelScript = preload(
+	"res://Scripts/UI/WorldMap/garrison_management_panel.gd"
+)
+const EncounterPortraitScript = preload(
+	"res://Scripts/UI/WorldMap/encounter_portrait.gd"
+)
 const MapOverlayRegistryScript = preload("res://Scripts/UI/WorldMap/map_overlay_registry.gd")
 const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
 const WorldMapSavePanelScript = preload(
@@ -40,6 +46,14 @@ const SETTLEMENT_INTERACTION_RADIUS: float = 40.0
 const PARTY_HOVER_RADIUS: float = 30.0
 const HOVER_PANEL_WIDTH: float = 320.0
 const HOVER_PANEL_LINE_HEIGHT: float = 22.0
+## 建筑信息面板驻扎部队：统一的正方形 Panel 与图标显示尺寸。
+const STATIONED_PANEL_SIZE := Vector2(96.0, 96.0)
+const STATIONED_ICON_SIZE := Vector2(80.0, 80.0)
+const STATIONED_TOOLTIP_WIDTH: float = 320.0
+## 所有支持 ALT 详细信息的 Tooltip 共用同一行底部操作提示。
+const ALT_HINT_TEXT: String = "按住 ALT 查看详细信息"
+const ALT_HINT_FONT_SIZE: int = 12
+const ALT_HINT_HEIGHT: float = 18.0
 const BATTLE_SUMMARY_WIDTH: float = 360.0
 ## 每个战斗侧一列；出现第三侧时面板横向扩展。
 const BATTLE_SUMMARY_COLUMN_WIDTH: float = 168.0
@@ -83,9 +97,17 @@ const TOP_INFO_ICON_PRESTIGE_PATH: String = \
 	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_声望.png"
 const TOP_INFO_ICON_HP_PATH: String = \
 	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_玩家角色生命值.png"
-## 金币/移速/人数图标统一放大到 2 倍（20→40）；文本字号与数值不变。
+## 宽屏保持 40×40；窄屏压缩为 30×30，保证七项状态仍在同一横行内。
 const TOP_INFO_ICON_SIZE := Vector2(40.0, 40.0)
-const TOP_INFO_ICON_TEXT_GAP: int = 6
+const TOP_INFO_ICON_SIZE_COMPACT := Vector2(30.0, 30.0)
+const TOP_INFO_FONT_SIZE: int = 15
+const TOP_INFO_FONT_SIZE_COMPACT: int = 12
+const TOP_INFO_ICON_TEXT_GAP: int = 4
+const TOP_INFO_ICON_TEXT_GAP_COMPACT: int = 2
+const TOP_INFO_ENTRY_SEPARATION: int = 8
+const TOP_INFO_ENTRY_SEPARATION_COMPACT: int = 4
+## 低于该宽度改用 30×30 紧凑图标，避免七项状态挤占居中的世界时间。
+const TOP_INFO_WIDE_MIN_WIDTH: float = 1700.0
 ## 顶栏正中的昼夜窗口边长；取顶栏内容高度（48 - 上下 6 边距）以保持正方形。
 const TOP_BAR_CLOCK_SIZE: float = 36.0
 ## 昼夜窗口与世界时间文本之间的间距。
@@ -121,13 +143,16 @@ var _overlays = MapOverlayRegistryScript.new()
 var _world_time_label: Label = null
 ## 顶栏正中的昼夜窗口；位置只由 TimeManager 的世界累计时间换算。
 var _day_night_clock = null
+## 昼夜窗口右侧的时间段文本（清晨/深夜等），只读 TimeManager。
+var _day_night_period_label: Label = null
 ## 世界时间为 0（基础暂停或任意 UI 暂停）时显示的琥珀色提示。
 var _pause_tip_label: Label = null
 var _money_label: Label = null
 var _party_speed_label: Label = null
+## 顶栏左侧横向状态区；七项状态共用同一行，不另建独立列。
+var _top_bar_left: HBoxContainer = null
 ## 顶栏部队人数；与底部部队对话面板的 `_party_troop_label` 相互独立。
 var _top_party_troop_label: Label = null
-var _player_info_label: Label = null
 var _pause_button: Button = null
 var _speed_one_button: Button = null
 var _speed_two_button: Button = null
@@ -138,6 +163,12 @@ var _top_info_tooltip: PanelContainer = null
 var _top_info_content: VBoxContainer = null
 var _top_info_hover_kind: String = ""
 var _top_info_signature: String = ""
+
+## 建筑信息面板中驻扎部队的自定义悬浮提示；Alt 按住时展示兵种构成。
+var _stationed_tooltip: PanelContainer = null
+var _stationed_tooltip_content: VBoxContainer = null
+var _stationed_hover_entry: Dictionary = {}
+var _stationed_signature: String = ""
 
 ## 主界面事件中心：只读聚合任务/待处理事项。
 var _event_center_panel = null
@@ -156,15 +187,18 @@ var _settlement_panel: PanelContainer = null
 ## 地点面板内部的两种内容视图：城镇信息与酒馆内容在同一窗口内切换。
 var _settlement_info_view: VBoxContainer = null
 var _settlement_tavern_host: Control = null
+## 地点名称上方的驻扎部队图标行；内容来自 WorldContext 只读查询。
+var _settlement_stationed_box: HFlowContainer = null
+var _settlement_stationed_signature: String = ""
 var _settlement_name_label: Label = null
 var _settlement_type_label: Label = null
-var _settlement_owner_label: Label = null
-var _settlement_family_label: Label = null
 var _settlement_population_label: Label = null
 var _settlement_prosperity_label: Label = null
 var _settlement_tax_label: Label = null
 var _settlement_fief_label: Label = null
 var _settlement_recruit_button: Button = null
+var _settlement_garrison_button: Button = null
+var _settlement_garrison_panel = null
 var _settlement_recruit_status_label: Label = null
 var _settlement_enter_button: Button = null
 var _settlement_market_button: Button = null
@@ -355,7 +389,6 @@ func _ready() -> void:
 	_set_camera_zoom(CAMERA_DEFAULT_ZOOM)
 	_last_player_position = _player_party.world_position
 	_update_time_ui()
-	_update_player_info()
 	_rebuild_world_log()
 
 	# 若世界 tick 在大地图加载前已产生待处理遭遇，补一次 UI 呈现。
@@ -399,7 +432,7 @@ func _process(delta: float) -> void:
 	_update_settlement_name_tags()
 	# 先计算停留部队，再更新战斗/图标显示，保证同一支部队不会同时出现在两处。
 	_update_stationed_parties()
-	_update_player_info()
+	_refresh_settlement_stationed_if_needed()
 	_update_top_info()
 	_update_kingdom_entry_state()
 	_update_captive_ui()
@@ -936,7 +969,8 @@ func _build_settlement_name_tags() -> void:
 		tag.setup(
 			settlement,
 			_get_family_config(settlement.family_id),
-			_get_specialty_icon_path(settlement)
+			_get_specialty_icon_path(settlement),
+			_get_specialty_icon_texture(settlement)
 		)
 		_settlement_name_tags[settlement.settlement_id] = tag
 
@@ -970,7 +1004,8 @@ func _update_settlement_name_tags() -> void:
 			tag.setup(
 				settlement,
 				_get_family_config(settlement.family_id),
-				specialty_icon_path
+				specialty_icon_path,
+				_get_specialty_icon_texture(settlement)
 			)
 		# 名称文本/徽章尺寸变化后同步半透明底板。
 		tag.update_background_layout()
@@ -1002,6 +1037,29 @@ func _get_specialty_icon_path(settlement: SettlementData) -> String:
 		if not path.is_empty() and ResourceLoader.exists(path):
 			return path
 	return ""
+
+
+## 村庄特产实际图标：马匹使用现有部件合成图标，其他特产沿用商品贴图路径。
+## 组合只在 UI 内存中生成并缓存，不新增美术资源，也不改动商品数据。
+func _get_specialty_icon_texture(settlement: SettlementData) -> Texture2D:
+	if settlement == null or _context == null \
+			or _context.market_manager == null:
+		return null
+	if settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+		return null
+	for item_id: String in settlement.village_specialty_item_ids:
+		if _context.market_manager.is_mount_item(item_id):
+			var mount_icon: Texture2D = MountThumbnail.build_icon_texture(
+				MountInstanceData.DEFAULT_COAT,
+				MountInstanceData.DEFAULT_SADDLE,
+				int(SettlementNameTag.SPECIALTY_ICON_SIZE)
+			)
+			if mount_icon != null:
+				return mount_icon
+		var path: String = _context.market_manager.get_item_icon_path(item_id)
+		if not path.is_empty() and ResourceLoader.exists(path):
+			return load(path) as Texture2D
+	return null
 
 
 ## 每帧重新计算“停留在地点上”的部队。
@@ -1133,11 +1191,10 @@ func _build_ui() -> void:
 	canvas.add_child(_ui_root)
 
 	_build_top_bar()
-	_build_player_info_panel()
 	_build_pause_tip()
-	_build_bottom_bar()
 	_build_captive_panel()
 	_build_settlement_panel()
+	_build_garrison_panel()
 	_build_party_dialogue_panel()
 	_build_attack_confirm_panel()
 	_build_player_encounter_panel()
@@ -1162,6 +1219,7 @@ func _build_ui() -> void:
 	_build_event_detail_dialog()
 	# 顶部悬浮提示必须位于所有面板之上，避免被覆盖层遮住。
 	_build_top_info_tooltip()
+	_build_stationed_tooltip()
 
 
 ## 覆盖层登记：显隐仍由各面板控制，这里统一输入阻塞与暂停计数。
@@ -1172,6 +1230,10 @@ func _register_overlays() -> void:
 	)
 	_overlays.register_overlay(
 		"settlement", _settlement_panel, GameManager.PAUSE_REASON_UI_PANEL, true
+	)
+	# 驻军管理沿用地点面板持有的 settlement 暂停，不重复压入暂停原因。
+	_overlays.register_overlay(
+		"garrison", _settlement_garrison_panel, &""
 	)
 	_overlays.register_overlay(
 		"party_dialogue", _party_panel, GameManager.PAUSE_REASON_UI_PANEL
@@ -1265,20 +1327,47 @@ func _build_top_bar() -> void:
 
 	var left := HBoxContainer.new()
 	left.name = "TopBarLeft"
-	left.anchor_bottom = 1.0
-	# 金币/移速已移入左上角横向信息栏，这里只保留部队人数。
-	left.offset_right = 120.0
+	# 不使用底部锚点：_apply_top_info_layout() 的 reset_size() 会把
+	# offset_bottom 改写为内容高度，与 anchor_bottom=1 叠加会使容器高度
+	# 变成“顶栏内容高度 + 条目高度”，条目被垂直居中后整体下移。
+	left.anchor_top = 0.0
+	left.anchor_bottom = 0.0
+	left.offset_top = 0.0
+	left.offset_bottom = 0.0
+	left.offset_right = 0.0
 	left.alignment = BoxContainer.ALIGNMENT_BEGIN
-	left.add_theme_constant_override("separation", 12)
+	left.add_theme_constant_override("separation", TOP_INFO_ENTRY_SEPARATION)
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content.add_child(left)
+	_top_bar_left = left
 
+	# 生命值、声望、金币、移速、食物、草料、部队人数全部位于同一横行；
+	# 窄屏由 _apply_top_info_layout() 统一压缩尺寸，不另建第二列。
+	_player_hp_label = _add_top_info_entry(
+		left, TOP_INFO_ICON_HP_PATH, "PlayerHpLabel", "—"
+	)
+	_player_prestige_label = _add_top_info_entry(
+		left, TOP_INFO_ICON_PRESTIGE_PATH, "PlayerPrestigeLabel", "0"
+	)
+	_money_label = _add_top_info_entry(
+		left, TOP_INFO_ICON_GOLD_PATH, "MoneyLabel", "0"
+	)
+	_party_speed_label = _add_top_info_entry(
+		left, TOP_INFO_ICON_SPEED_PATH, "PartySpeedLabel", "0.0"
+	)
+	_food_label = _add_top_info_entry(
+		left, _get_item_icon_path(SupplyManager.BREAD_ID), "FoodLabel", "0"
+	)
+	_fodder_label = _add_top_info_entry(
+		left, _get_item_icon_path(SupplyManager.FODDER_ID), "FodderLabel", "0"
+	)
 	_top_party_troop_label = _add_top_info_entry(
 		left, TOP_INFO_ICON_TROOP_PATH, "PartySizeLabel", "0"
 	)
+	_apply_top_info_layout()
 
-	# 昼夜窗口占据屏幕水平中心；世界时间文本改为紧贴其左侧，
-	# 保证正方形窗口本身精确居中，同时不与其他顶栏元素重叠。
+	# 昼夜窗口保持屏幕水平中心；日期区紧贴其左侧，昼夜状态区紧贴其右侧。
+	# 左右两侧都使用容器承载文本，避免为单个文本写死屏幕坐标。
 	var center := HBoxContainer.new()
 	center.name = "TopBarCenter"
 	center.anchor_left = 0.5
@@ -1290,10 +1379,11 @@ func _build_top_bar() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	content.add_child(center)
 
-	_world_time_label = _make_label("世界时间", 15)
+	_world_time_label = _make_label("", 15)
 	_world_time_label.name = "WorldTimeLabel"
 	_world_time_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_world_time_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_world_time_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	center.add_child(_world_time_label)
 
 	_day_night_clock = DayNightClockScript.new()
@@ -1307,6 +1397,28 @@ func _build_top_bar() -> void:
 	_day_night_clock.offset_top = -TOP_BAR_CLOCK_SIZE * 0.5
 	_day_night_clock.offset_bottom = TOP_BAR_CLOCK_SIZE * 0.5
 	content.add_child(_day_night_clock)
+
+	# 状态区只在贴图右侧占用固定宽度，内部文本左对齐，保持与日期同一水平中线。
+	var period_box := HBoxContainer.new()
+	period_box.name = "DayNightPeriodBox"
+	period_box.anchor_left = 0.5
+	period_box.anchor_right = 0.5
+	period_box.anchor_top = 0.5
+	period_box.anchor_bottom = 0.5
+	period_box.offset_left = TOP_BAR_CLOCK_SIZE * 0.5 + TOP_BAR_CLOCK_TEXT_GAP
+	period_box.offset_right = TOP_BAR_CLOCK_SIZE * 0.5 + TOP_BAR_CLOCK_TEXT_GAP + 120.0
+	period_box.offset_top = -12.0
+	period_box.offset_bottom = 12.0
+	period_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	period_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	content.add_child(period_box)
+
+	_day_night_period_label = _make_label("", 15)
+	_day_night_period_label.name = "DayNightPeriodLabel"
+	_day_night_period_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_day_night_period_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_day_night_period_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	period_box.add_child(_day_night_period_label)
 
 	var right := HBoxContainer.new()
 	right.name = "TopBarRight"
@@ -1379,55 +1491,39 @@ func _build_top_bar() -> void:
 	right.add_child(menu_button)
 
 
-## 左上角横向信息栏：生命值、荣誉、金币、移速、食物、草料在同一行。
-## 面板只展示现有 UnitData / PlayerProfile / SupplyManager 数据；
-## 背景不拦截地图点击，各信息条目保留自己的悬浮交互入口。
-func _build_player_info_panel() -> void:
-	var panel := PanelContainer.new()
-	panel.name = "PlayerInfoPanel"
-	panel.anchor_left = 0.0
-	panel.anchor_top = 0.0
-	panel.offset_left = 12.0
-	panel.offset_top = 54.0
-	panel.offset_right = 760.0
-	panel.offset_bottom = 106.0
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui_root.add_child(panel)
-
-	var margin := MarginContainer.new()
-	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_theme_constant_override("margin_left", 10)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_top", 6)
-	margin.add_theme_constant_override("margin_bottom", 6)
-	panel.add_child(margin)
-
-	var row := HBoxContainer.new()
-	row.name = "PlayerInfoRow"
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.alignment = BoxContainer.ALIGNMENT_BEGIN
-	row.add_theme_constant_override("separation", 12)
-	margin.add_child(row)
-
-	# 顺序与需求一致：生命值、荣誉、金币、移速、食物、草料。
-	_player_hp_label = _add_top_info_entry(
-		row, TOP_INFO_ICON_HP_PATH, "PlayerHpLabel", "—"
-	)
-	_player_prestige_label = _add_top_info_entry(
-		row, TOP_INFO_ICON_PRESTIGE_PATH, "PlayerPrestigeLabel", "0"
-	)
-	_money_label = _add_top_info_entry(
-		row, TOP_INFO_ICON_GOLD_PATH, "MoneyLabel", "0"
-	)
-	_party_speed_label = _add_top_info_entry(
-		row, TOP_INFO_ICON_SPEED_PATH, "PartySpeedLabel", "0.0"
-	)
-	_food_label = _add_top_info_entry(
-		row, _get_item_icon_path(SupplyManager.BREAD_ID), "FoodLabel", "0"
-	)
-	_fodder_label = _add_top_info_entry(
-		row, _get_item_icon_path(SupplyManager.FODDER_ID), "FodderLabel", "0"
-	)
+## 顶栏状态项按视口宽度统一切换尺寸：宽屏保持 40×40，窄屏压缩为 30×30。
+## 只调整图标/字号/间距，不改节点层级、数值来源或悬浮交互。
+func _apply_top_info_layout() -> void:
+	if _top_bar_left == null:
+		return
+	var wide_layout: bool = true
+	if is_inside_tree():
+		wide_layout = get_viewport_rect().size.x >= TOP_INFO_WIDE_MIN_WIDTH
+	var icon_size: Vector2 = TOP_INFO_ICON_SIZE if wide_layout \
+		else TOP_INFO_ICON_SIZE_COMPACT
+	var font_size: int = TOP_INFO_FONT_SIZE if wide_layout \
+		else TOP_INFO_FONT_SIZE_COMPACT
+	var icon_gap: int = TOP_INFO_ICON_TEXT_GAP if wide_layout \
+		else TOP_INFO_ICON_TEXT_GAP_COMPACT
+	var entry_separation: int = TOP_INFO_ENTRY_SEPARATION if wide_layout \
+		else TOP_INFO_ENTRY_SEPARATION_COMPACT
+	_top_bar_left.add_theme_constant_override("separation", entry_separation)
+	for child: Node in _top_bar_left.get_children():
+		var entry := child as HBoxContainer
+		if entry == null:
+			continue
+		entry.add_theme_constant_override("separation", icon_gap)
+		var icon := entry.get_child(0) as TextureRect \
+			if entry.get_child_count() > 0 else null
+		if icon != null:
+			icon.custom_minimum_size = icon_size
+			icon.size = icon_size
+		var label := entry.get_child(1) as Label \
+			if entry.get_child_count() > 1 else null
+		if label != null:
+			label.add_theme_font_size_override("font_size", font_size)
+	# 左侧区宽度贴合实际内容，避免固定宽度在窄屏挤压时间或在宽屏留下空白。
+	_top_bar_left.reset_size()
 
 
 ## 物品图标路径来自 Data/Items 的 ItemConfig；缺失时返回空字符串使用占位。
@@ -1716,26 +1812,6 @@ func _refresh_event_feed_if_needed() -> void:
 		_event_detail_dialog.refresh_if_needed()
 
 
-func _build_bottom_bar() -> void:
-	var bottom_bar := PanelContainer.new()
-	bottom_bar.name = "BottomBar"
-	bottom_bar.anchor_top = 1.0
-	bottom_bar.anchor_right = 1.0
-	bottom_bar.anchor_bottom = 1.0
-	bottom_bar.offset_top = -38.0
-	_ui_root.add_child(bottom_bar)
-
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 12)
-	margin.add_theme_constant_override("margin_right", 12)
-	margin.add_theme_constant_override("margin_top", 4)
-	margin.add_theme_constant_override("margin_bottom", 4)
-	bottom_bar.add_child(margin)
-
-	_player_info_label = _make_label("玩家部队", 14)
-	margin.add_child(_player_info_label)
-
-
 ## 左侧被俘状态栏：只展示 CaptivityManager/UnitData 的只读状态。
 ## 不属于模态面板，不暂停世界，时间倍率切换仍然可用。
 func _build_captive_panel() -> void:
@@ -1796,6 +1872,9 @@ func _build_settlement_panel() -> void:
 	_settlement_panel.offset_top = -250.0
 	_settlement_panel.offset_right = 380.0
 	_settlement_panel.offset_bottom = 250.0
+	_settlement_panel.visibility_changed.connect(
+		_on_settlement_panel_visibility_changed
+	)
 	_ui_root.add_child(_settlement_panel)
 
 	var margin := MarginContainer.new()
@@ -1819,6 +1898,15 @@ func _build_settlement_panel() -> void:
 	_settlement_tavern_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(_settlement_tavern_host)
 
+	# 驻扎部队位于地点名称上方，使用流式布局自动换行，不覆盖名称。
+	_settlement_stationed_box = HFlowContainer.new()
+	_settlement_stationed_box.name = "SettlementStationedBox"
+	_settlement_stationed_box.alignment = FlowContainer.ALIGNMENT_CENTER
+	_settlement_stationed_box.add_theme_constant_override("h_separation", 8)
+	_settlement_stationed_box.add_theme_constant_override("v_separation", 6)
+	_settlement_stationed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(_settlement_stationed_box)
+
 	_settlement_name_label = _make_label("", 24)
 	_settlement_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	column.add_child(_settlement_name_label)
@@ -1828,14 +1916,6 @@ func _build_settlement_panel() -> void:
 	column.add_child(_settlement_type_label)
 
 	column.add_child(HSeparator.new())
-
-	_settlement_owner_label = _make_label("", 15)
-	_settlement_owner_label.name = "SettlementOwnerLabel"
-	column.add_child(_settlement_owner_label)
-
-	_settlement_family_label = _make_label("", 15)
-	_settlement_family_label.name = "SettlementFamilyLabel"
-	column.add_child(_settlement_family_label)
 
 	_settlement_population_label = _make_label("", 15)
 	_settlement_population_label.name = "SettlementPopulationLabel"
@@ -1871,6 +1951,14 @@ func _build_settlement_panel() -> void:
 	_settlement_recruit_button.pressed.connect(_on_settlement_recruit_pressed)
 	column.add_child(_settlement_recruit_button)
 
+	_settlement_garrison_button = _make_button(
+		"管理驻军", "SettlementGarrisonButton"
+	)
+	_settlement_garrison_button.visible = false
+	_settlement_garrison_button.custom_minimum_size = Vector2(0.0, 36.0)
+	_settlement_garrison_button.pressed.connect(_on_settlement_garrison_pressed)
+	column.add_child(_settlement_garrison_button)
+
 	_settlement_market_button = _make_button("交易市场", "SettlementMarketButton")
 	_settlement_market_button.custom_minimum_size = Vector2(0.0, 36.0)
 	_settlement_market_button.visible = false
@@ -1893,6 +1981,63 @@ func _build_settlement_panel() -> void:
 	leave_button.custom_minimum_size = Vector2(0.0, 36.0)
 	leave_button.pressed.connect(_on_settlement_leave_pressed)
 	column.add_child(leave_button)
+
+
+func _on_settlement_panel_visibility_changed() -> void:
+	if _settlement_panel != null and not _settlement_panel.visible:
+		_hide_stationed_tooltip()
+
+
+func _build_garrison_panel() -> void:
+	_settlement_garrison_panel = GarrisonManagementPanelScript.new()
+	_settlement_garrison_panel.name = "GarrisonManagementOverlay"
+	_settlement_garrison_panel.visible = false
+	_settlement_garrison_panel.closed.connect(_on_garrison_closed)
+	_settlement_garrison_panel.changed.connect(_on_garrison_changed)
+	_ui_root.add_child(_settlement_garrison_panel)
+	_settlement_garrison_panel.setup(_context)
+
+
+## 只有城堡所属家族成员能看到“管理驻军”；权限由 GarrisonManager 统一判断。
+func _on_settlement_garrison_pressed() -> void:
+	if _context == null or _settlement_garrison_panel == null:
+		return
+	var settlement := _context.settlement_manager.get_settlement(
+		_settlement_latch_id
+	)
+	if settlement == null:
+		return
+	if not _context.garrison_manager.can_manage_garrison(
+		settlement, _context.player_house_id
+	):
+		return
+	if not _settlement_garrison_panel.open(settlement):
+		return
+	_settlement_panel.visible = false
+	_set_time_buttons_enabled(false)
+	_update_time_ui()
+
+
+func _on_garrison_closed() -> void:
+	if _context == null:
+		return
+	var settlement := _context.settlement_manager.get_settlement(
+		_settlement_latch_id
+	)
+	if settlement == null:
+		_overlays.release_pause("settlement")
+		_refresh_time_buttons()
+		_update_time_ui()
+		return
+	_settlement_panel.visible = true
+	_refresh_settlement_info(settlement)
+	_set_time_buttons_enabled(false)
+	_update_time_ui()
+
+
+func _on_garrison_changed() -> void:
+	# 调动由 GarrisonManager 原子完成；这里只触发下一帧只读显示刷新。
+	_update_top_info()
 
 
 func _build_party_dialogue_panel() -> void:
@@ -3119,9 +3264,15 @@ func set_alt_detail_active(active: bool) -> void:
 	if _alt_detail_active == active:
 		return
 	_alt_detail_active = active
-	# 顶部金钱/移速悬浮提示与部队图标悬浮共用同一个 Alt 状态。
+	# 顶部信息与驻扎部队提示共用同一个 Alt 状态，鼠标不动也立即切换。
 	if not _top_info_hover_kind.is_empty():
 		_refresh_top_info_tooltip()
+		if _top_info_tooltip != null and _top_info_tooltip.visible:
+			_position_top_info_tooltip(get_viewport().get_mouse_position())
+	if not _stationed_hover_entry.is_empty():
+		_refresh_stationed_tooltip()
+		if _stationed_tooltip != null and _stationed_tooltip.visible:
+			_position_stationed_tooltip(get_viewport().get_mouse_position())
 	if _hover_party_id.is_empty() or _context == null:
 		return
 	var party := _context.party_manager.get_party(_hover_party_id)
@@ -3346,6 +3497,9 @@ func _rebuild_party_hover(party: PartyData) -> void:
 			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_hover_content.add_child(label)
 		height += float(lines.size() + 1) * HOVER_PANEL_LINE_HEIGHT
+	else:
+		_hover_content.add_child(_make_alt_hint_label())
+		height += ALT_HINT_HEIGHT
 
 	_hover_panel.custom_minimum_size = Vector2(HOVER_PANEL_WIDTH, height)
 	_hover_panel.size = Vector2(HOVER_PANEL_WIDTH, height)
@@ -4031,6 +4185,8 @@ func _open_settlement(settlement: SettlementData) -> void:
 	_context.world_map_manager.stop_party(_context.player_party_id)
 	TimeManager.set_base_world_speed(TimeManager.SPEED_PAUSED)
 	_overlays.acquire_pause("settlement")
+	if _settlement_garrison_panel != null:
+		_settlement_garrison_panel.reset()
 
 	_settlement_name_label.text = settlement.display_name
 	_settlement_type_label.text = _settlement_type_text(settlement.settlement_type)
@@ -4069,24 +4225,7 @@ func _open_settlement(settlement: SettlementData) -> void:
 func _refresh_settlement_info(settlement: SettlementData) -> void:
 	if settlement == null:
 		return
-	# 领地所有权属于家族：面板只显示家族名称，不显示个人贵族。
-	var owner_house := _context.house_manager.get_house(
-		settlement.owner_house_id
-	) if _context.house_manager != null else null
-	var owner_name: String = owner_house.house_name if owner_house != null else "无主"
-	_settlement_owner_label.text = "所有者：%s" % owner_name
-	var family_name: String = "无"
-	if owner_house != null:
-		family_name = owner_house.house_name
-		var kingdom := _context.kingdom_manager.get_kingdom_for_house(
-			owner_house.house_id
-		)
-		if kingdom != null:
-			family_name += "（%s）" % kingdom.kingdom_name
-	elif not settlement.family_id.is_empty():
-		var family := _context.family_registry.get_config(settlement.family_id)
-		family_name = family.display_name if family != null else settlement.family_id
-	_settlement_family_label.text = "家族：%s" % family_name
+	# 建筑信息面板不再展示所有者与所属家族；数据归属保持不变。
 	_settlement_population_label.text = "人口：%d" % settlement.population
 	_settlement_prosperity_label.text = "繁荣度：%d" % settlement.prosperity
 	_settlement_tax_label.text = "预计每日税收：%d" % settlement.tax_income_per_day
@@ -4122,6 +4261,388 @@ func _refresh_settlement_info(settlement: SettlementData) -> void:
 	_settlement_recruit_button.text = "征召 1 组采邑（6 人，剩 %d 组）" \
 		% settlement.fief_recruitment_stock
 
+	# 驻军管理只对“城堡 + 玩家真实所属家族”开放，不使用关系度推断。
+	var can_manage_garrison: bool = _context.garrison_manager.can_manage_garrison(
+		settlement, _context.player_house_id
+	)
+	if _settlement_garrison_button != null:
+		_settlement_garrison_button.visible = can_manage_garrison
+		_settlement_garrison_button.disabled = not can_manage_garrison
+
+	_refresh_settlement_stationed(settlement)
+
+
+## 地点面板打开期间持续刷新驻扎部队；签名未变化时不重建控件。
+func _refresh_settlement_stationed_if_needed() -> void:
+	if _settlement_panel == null or not _settlement_panel.visible or _context == null:
+		return
+	var settlement := _context.settlement_manager.get_settlement(
+		_settlement_latch_id
+	)
+	if settlement != null:
+		_refresh_settlement_stationed(settlement)
+
+
+func _refresh_settlement_stationed(settlement: SettlementData) -> void:
+	if settlement == null or _context == null or _settlement_stationed_box == null:
+		return
+	var entries: Array[Dictionary] = _context.get_stationed_troop_entries(
+		settlement.settlement_id
+	)
+	var signature_parts: Array[String] = [settlement.settlement_id]
+	for entry: Dictionary in entries:
+		var composition: Dictionary = entry.get("composition", {}) as Dictionary
+		signature_parts.append("%s|%s|%d|%s|%s|%s|%s|%d|%d|%d" % [
+			str(entry.get("kind", "")),
+			str(entry.get("party_id", "")),
+			int(entry.get("count", 0)),
+			str(entry.get("unit_id", "")),
+			str(entry.get("name", "")),
+			str(entry.get("family_id", "")),
+			str(entry.get("house_id", "")),
+			int(composition.get("infantry", 0)),
+			int(composition.get("ranged", 0)),
+			int(composition.get("cavalry", 0)),
+		])
+	var signature: String = ";".join(signature_parts)
+	if signature == _settlement_stationed_signature:
+		return
+	_settlement_stationed_signature = signature
+	# 列表重建后旧 Panel 会被释放，先关闭可能仍指向旧条目的悬浮提示。
+	_hide_stationed_tooltip()
+
+	for child: Node in _settlement_stationed_box.get_children():
+		_settlement_stationed_box.remove_child(child)
+		child.queue_free()
+	for entry: Dictionary in entries:
+		_settlement_stationed_box.add_child(_make_stationed_entry(entry))
+	_settlement_stationed_box.visible = not entries.is_empty()
+
+
+## 单支驻扎部队：独立的近似正方形 Panel，图标与人数固定在 Panel 内。
+## 普通悬浮显示名称/类型/人数，按住 ALT 切换为兵种构成。
+func _make_stationed_entry(entry: Dictionary) -> Control:
+	var panel := PanelContainer.new()
+	panel.name = "Stationed_%s" % _stationed_entry_key(entry).replace("|", "_")
+	panel.custom_minimum_size = STATIONED_PANEL_SIZE
+	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	panel.add_theme_stylebox_override("panel", _make_stationed_panel_style())
+	panel.mouse_entered.connect(_on_stationed_hover.bind(entry, true))
+	panel.mouse_exited.connect(_on_stationed_hover.bind(entry, false))
+
+	var content := Control.new()
+	content.name = "StationedContent"
+	content.custom_minimum_size = STATIONED_PANEL_SIZE
+	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(content)
+
+	var icon := _make_stationed_icon(entry)
+	if icon != null:
+		icon.custom_minimum_size = STATIONED_ICON_SIZE
+		icon.size = STATIONED_ICON_SIZE
+		icon.position = (STATIONED_PANEL_SIZE - STATIONED_ICON_SIZE) * 0.5
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		content.add_child(icon)
+
+	var count_label := Label.new()
+	count_label.name = "StationedCount"
+	count_label.text = str(int(entry.get("count", 0)))
+	count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	count_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	count_label.add_theme_font_size_override("font_size", 13)
+	count_label.add_theme_color_override("font_color", Color.WHITE)
+	count_label.add_theme_color_override(
+		"font_outline_color", Color(0.0, 0.0, 0.0, 0.95)
+	)
+	count_label.add_theme_constant_override("outline_size", 4)
+	count_label.anchor_left = 1.0
+	count_label.anchor_top = 1.0
+	count_label.anchor_right = 1.0
+	count_label.anchor_bottom = 1.0
+	count_label.offset_left = -34.0
+	count_label.offset_top = -20.0
+	count_label.offset_right = -4.0
+	count_label.offset_bottom = -2.0
+	content.add_child(count_label)
+	return panel
+
+
+func _make_stationed_panel_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.10, 0.10, 0.12, 0.72)
+	style.border_color = Color(0.68, 0.62, 0.48, 0.65)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	style.set_content_margin_all(0.0)
+	return style
+
+
+func _stationed_entry_key(entry: Dictionary) -> String:
+	return "%s|%s|%s" % [
+		str(entry.get("kind", "")),
+		str(entry.get("party_id", "")),
+		str(entry.get("settlement_id", "")),
+	]
+
+
+func _make_stationed_icon(entry: Dictionary) -> Control:
+	# 城堡驻军使用所属家族旗帜，绝对不回退到城堡建筑贴图。
+	if str(entry.get("kind", "")) == "garrison":
+		var garrison_banner := _stationed_banner_texture(entry)
+		if garrison_banner != null:
+			return _make_texture_icon(garrison_banner)
+	var unit_id: String = str(entry.get("unit_id", ""))
+	if not unit_id.is_empty() and _context != null:
+		var unit := _context.unit_manager.get_unit(unit_id)
+		if unit != null and unit.is_alive():
+			var portrait = EncounterPortraitScript.new()
+			portrait.name = "StationedPortrait"
+			portrait.configure_preview(STATIONED_ICON_SIZE)
+			portrait.setup(_context.unit_manager)
+			portrait.show_leader(unit)
+			portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			return portrait
+	# 其他部队同样优先使用家族旗帜，最后才回退到通用部队图标。
+	var banner := _stationed_banner_texture(entry)
+	if banner != null:
+		return _make_texture_icon(banner)
+	var fallback := _load_texture(TOP_INFO_ICON_TROOP_PATH)
+	return _make_texture_icon(fallback) if fallback != null else null
+
+
+## 唯一旗帜来源：驻军所属家族旗帜；缺失时使用通用家族旗帜回退。
+func _stationed_banner_texture(entry: Dictionary) -> Texture2D:
+	# 先取真实所属家族的旗帜，再回退到地点视觉家族旗帜。
+	var house_id: String = str(entry.get("house_id", ""))
+	if not house_id.is_empty() and _context != null \
+			and _context.house_manager != null:
+		var house := _context.house_manager.get_house(house_id)
+		if house != null:
+			var house_banner := _load_family_banner(house.banner_id)
+			if house_banner != null:
+				return house_banner
+	var family_id: String = str(entry.get("family_id", ""))
+	var banner := _load_family_banner(family_id)
+	if banner != null:
+		return banner
+	# 通用回退：按 family_id 稳定排序后取第一个存在的家族旗帜资源。
+	if _context == null or _context.family_registry == null:
+		return null
+	var configs: Array[FamilyConfig] = _context.family_registry.get_all_configs()
+	configs.sort_custom(func(a: FamilyConfig, b: FamilyConfig) -> bool:
+		return a.family_id < b.family_id
+	)
+	for config: FamilyConfig in configs:
+		if config == null or config.banner_texture_path.is_empty():
+			continue
+		banner = _load_family_banner(config.family_id)
+		if banner != null:
+			return banner
+	return null
+
+
+func _load_family_banner(family_id: String) -> Texture2D:
+	var family := _get_family_config(family_id)
+	if family == null or family.banner_texture_path.is_empty():
+		return null
+	var texture := _load_texture(family.banner_texture_path)
+	if texture == null:
+		return null
+	var trimmed: Texture2D = TextureRegion.get_trimmed_texture(texture)
+	return trimmed if trimmed != null else texture
+
+
+func _make_texture_icon(texture: Texture2D) -> TextureRect:
+	var icon := TextureRect.new()
+	icon.texture = texture
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return icon
+
+
+# ---------------------------------------------------------------------------
+# 驻扎部队悬浮提示（普通 / ALT 详情）
+# ---------------------------------------------------------------------------
+
+
+func _build_stationed_tooltip() -> void:
+	_stationed_tooltip = PanelContainer.new()
+	_stationed_tooltip.name = "StationedTooltip"
+	_stationed_tooltip.visible = false
+	_stationed_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stationed_tooltip.custom_minimum_size = Vector2(
+		STATIONED_TOOLTIP_WIDTH, 0.0
+	)
+	_ui_root.add_child(_stationed_tooltip)
+
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	_stationed_tooltip.add_child(margin)
+
+	_stationed_tooltip_content = VBoxContainer.new()
+	_stationed_tooltip_content.name = "StationedTooltipContent"
+	_stationed_tooltip_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stationed_tooltip_content.add_theme_constant_override("separation", 3)
+	margin.add_child(_stationed_tooltip_content)
+
+
+func _on_stationed_hover(entry: Dictionary, entered: bool) -> void:
+	if entered:
+		_stationed_hover_entry = entry.duplicate(true)
+		_stationed_signature = ""
+		_refresh_stationed_tooltip()
+		_position_stationed_tooltip(get_viewport().get_mouse_position())
+		return
+	if _stationed_entry_key(entry) == _stationed_entry_key(
+		_stationed_hover_entry
+	):
+		_hide_stationed_tooltip()
+
+
+func _hide_stationed_tooltip() -> void:
+	_stationed_hover_entry = {}
+	_stationed_signature = ""
+	if _stationed_tooltip != null:
+		_stationed_tooltip.visible = false
+	if _stationed_tooltip_content != null:
+		for child: Node in _stationed_tooltip_content.get_children():
+			_stationed_tooltip_content.remove_child(child)
+			child.queue_free()
+
+
+func _refresh_stationed_tooltip() -> void:
+	if _stationed_tooltip == null or _stationed_tooltip_content == null:
+		return
+	if _stationed_hover_entry.is_empty() or _context == null:
+		_hide_stationed_tooltip()
+		return
+	var lines: Array[String] = _stationed_tooltip_lines()
+	if lines.is_empty():
+		_hide_stationed_tooltip()
+		return
+	var signature: String = "%s|%s|%s" % [
+		"ALT" if _alt_detail_active else "NORMAL",
+		_stationed_entry_key(_stationed_hover_entry),
+		"\n".join(PackedStringArray(lines)),
+	]
+	if signature == _stationed_signature:
+		_stationed_tooltip.visible = true
+		return
+	_stationed_signature = signature
+
+	for child: Node in _stationed_tooltip_content.get_children():
+		_stationed_tooltip_content.remove_child(child)
+		child.queue_free()
+	for line: String in lines:
+		var label := _make_label(line, 14)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_stationed_tooltip_content.add_child(label)
+	var hint_height: float = 0.0
+	if not _alt_detail_active:
+		_stationed_tooltip_content.add_child(_make_alt_hint_label())
+		hint_height = ALT_HINT_HEIGHT
+
+	var height: float = maxf(
+		72.0, float(lines.size()) * 21.0 + 20.0 + hint_height
+	)
+	_stationed_tooltip.custom_minimum_size = Vector2(
+		STATIONED_TOOLTIP_WIDTH, height
+	)
+	_stationed_tooltip.size = Vector2(STATIONED_TOOLTIP_WIDTH, height)
+	_stationed_tooltip.visible = true
+
+
+func _stationed_tooltip_lines() -> Array[String]:
+	var lines: Array[String] = []
+	var entry: Dictionary = _stationed_hover_entry
+	var count: int = int(entry.get("count", 0))
+	if str(entry.get("kind", "")) == "garrison":
+		lines.append("城堡驻军")
+		lines.append("类型：城堡驻军")
+		var settlement_name: String = str(entry.get("settlement_name", ""))
+		var family_name: String = str(entry.get("family_name", ""))
+		if not settlement_name.is_empty() or not family_name.is_empty():
+			lines.append("所属：%s · %s" % [
+				settlement_name if not settlement_name.is_empty() else "未知城堡",
+				family_name if not family_name.is_empty() else "未知家族",
+			])
+		lines.append("驻军人数：%d" % count)
+	else:
+		lines.append(str(entry.get("name", "部队")))
+		lines.append("类型：%s" % str(entry.get("type_text", "个人部队")))
+		var leader_name: String = str(entry.get("leader_name", ""))
+		if not leader_name.is_empty():
+			lines.append("领袖：%s" % leader_name)
+		lines.append("人数：%d" % count)
+
+	if _alt_detail_active:
+		var composition: Dictionary = entry.get("composition", {}) as Dictionary
+		lines.append("────────")
+		lines.append("步兵：%d    远程：%d    骑兵：%d" % [
+			int(composition.get("infantry", 0)),
+			int(composition.get("ranged", 0)),
+			int(composition.get("cavalry", 0)),
+		])
+	return lines
+
+
+func _position_stationed_tooltip(screen_position: Vector2) -> void:
+	if _stationed_tooltip == null:
+		return
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(
+		STATIONED_TOOLTIP_WIDTH,
+		maxf(_stationed_tooltip.custom_minimum_size.y, 72.0)
+	)
+	var desired := screen_position + Vector2(18.0, 22.0)
+	desired.x = clampf(
+		desired.x, 8.0, maxf(8.0, viewport_size.x - panel_size.x - 8.0)
+	)
+	desired.y = clampf(
+		desired.y, 8.0, maxf(8.0, viewport_size.y - panel_size.y - 8.0)
+	)
+	_stationed_tooltip.position = desired
+
+
+## 测试接口：返回驻扎部队悬浮提示当前文本。
+func get_stationed_tooltip_text() -> String:
+	if _stationed_tooltip_content == null:
+		return ""
+	var lines: Array[String] = []
+	for child: Node in _stationed_tooltip_content.get_children():
+		var label := child as Label
+		if label != null:
+			lines.append(label.text)
+	return "\n".join(PackedStringArray(lines))
+
+
+func is_stationed_tooltip_visible() -> bool:
+	return _stationed_tooltip != null and _stationed_tooltip.visible
+
+
+func set_stationed_hover_for_test(entry: Dictionary, entered: bool) -> void:
+	_on_stationed_hover(entry, entered)
+
+
+## 所有 ALT Tooltip 的普通状态共用同一行弱化操作提示。
+func _make_alt_hint_label() -> Label:
+	var label := _make_label(ALT_HINT_TEXT, ALT_HINT_FONT_SIZE)
+	label.name = "AltDetailHint"
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.modulate = Color(1.0, 1.0, 1.0, 0.55)
+	return label
+
 
 func _on_settlement_recruit_pressed() -> void:
 	var settlement := _context.settlement_manager.get_settlement(
@@ -4149,6 +4670,8 @@ func _on_settlement_leave_pressed() -> void:
 	# 市场打开时正常流程不可见地点面板；这里兜底，避免残留覆盖层。
 	if _market_panel != null and _market_panel.visible:
 		_market_panel.close()
+	if _settlement_garrison_panel != null:
+		_settlement_garrison_panel.reset()
 	if _tavern_panel != null:
 		_tavern_panel.reset()
 	if _prisoner_sale_panel != null and _prisoner_sale_panel.visible:
@@ -4194,6 +4717,8 @@ func enter_village(settlement_id: String) -> bool:
 	# 先压入 small_scene 暂停，再释放地点面板暂停，保证切换期间世界不恢复运行。
 	TimeManager.set_base_world_speed(TimeManager.SPEED_PAUSED)
 	TimeManager.push_pause(GameManager.PAUSE_REASON_SMALL_SCENE)
+	if _settlement_garrison_panel != null:
+		_settlement_garrison_panel.reset()
 	if _tavern_panel != null:
 		_tavern_panel.reset()
 	if _prisoner_sale_panel != null and _prisoner_sale_panel.visible:
@@ -4975,10 +5500,17 @@ func _update_time_ui() -> void:
 	var wide_layout: bool = true
 	if is_inside_tree():
 		wide_layout = get_viewport_rect().size.x >= 1400.0
+	_apply_top_info_layout()
 	_world_time_label.add_theme_font_size_override("font_size", 15 if wide_layout else 11)
-	_world_time_label.text = "世界时间：%s    倍率：%s" % [
-		TimeManager.get_world_time_text(), speed_text
+	# 日期区域不再显示“世界时间：”前缀；日期本身略微右移贴近昼夜窗口。
+	_world_time_label.text = "%s    倍率：%s" % [
+		TimeManager.get_date_text(), speed_text
 	]
+	if _day_night_period_label != null:
+		_day_night_period_label.add_theme_font_size_override(
+			"font_size", 15 if wide_layout else 11
+		)
+		_day_night_period_label.text = TimeManager.get_time_period()
 
 	if _pause_tip_label != null:
 		_pause_tip_label.visible = is_zero_approx(effective)
@@ -4995,39 +5527,6 @@ func _get_party_speed(party: PartyData) -> float:
 	if party == null or _context == null or _context.world_map_manager == null:
 		return 0.0
 	return _context.world_map_manager.get_effective_movement_speed(party)
-
-
-func _update_player_info() -> void:
-	if _player_info_label == null or _player_party == null:
-		return
-	var state_text: String = "待命"
-	if _context.captivity_manager.is_player_captive():
-		state_text = "被俘中"
-	elif _player_party.current_order == PartyData.OrderType.FOLLOW_PARTY:
-		var target := _context.party_manager.get_party(_player_party.current_target_id)
-		state_text = "跟随中：%s" % (target.party_name if target != null else "目标消失")
-	elif _player_party.movement_state == PartyData.MovementState.MOVING:
-		state_text = "移动中"
-	var identity_text: String = ""
-	var player_noble := _context.get_player_noble() if _context != null else null
-	if player_noble != null:
-		var house_name: String = "独立"
-		if _context.house_manager != null:
-			var house := _context.house_manager.get_house(player_noble.house_id)
-			if house != null:
-				house_name = house.house_name
-		identity_text = "    身份：%s · %s" % [house_name, player_noble.get_rank_text()]
-	elif _context != null and not _context.player_identity_name.is_empty():
-		# 平民身份没有家族，但身份选择结果仍需在大地图可见。
-		identity_text = "    身份：%s（无家族）" % _context.player_identity_name
-	_player_info_label.text = "%s    移动速度：%.1f    坐标 (%d, %d)    状态：%s%s" % [
-		_context.get_player_name(),
-		_get_party_speed(_player_party),
-		int(round(_player_party.world_position.x)),
-		int(round(_player_party.world_position.y)),
-		state_text,
-		identity_text,
-	]
 
 
 ## 左侧被俘栏只展示状态：押送部队、玩家角色 HP 与恢复说明。
@@ -5104,7 +5603,7 @@ func _add_top_info_entry(
 		icon.texture = load(icon_path) as Texture2D
 	entry.add_child(icon)
 
-	var label := _make_label(initial_text, 15)
+	var label := _make_label(initial_text, TOP_INFO_FONT_SIZE)
 	label.name = node_name
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -5182,8 +5681,10 @@ func _refresh_top_info_tooltip() -> void:
 
 	var lines: Array[String] = []
 	match _top_info_hover_kind:
-		"MoneyLabel", "PlayerHpLabel":
-			# 需求要求保留悬浮交互入口，但本期提示内容留空，供后续扩展。
+		"MoneyLabel":
+			lines = _top_info_money_lines()
+		"PlayerHpLabel":
+			# 生命值条目的悬浮入口保留，具体内容后续扩展。
 			lines.clear()
 		"PartySpeedLabel":
 			lines = _top_info_speed_lines()
@@ -5217,13 +5718,52 @@ func _refresh_top_info_tooltip() -> void:
 		var label := _make_label(line, 14)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_top_info_content.add_child(label)
+	var hint_height: float = 0.0
+	if not _alt_detail_active:
+		_top_info_content.add_child(_make_alt_hint_label())
+		hint_height = ALT_HINT_HEIGHT
 
 	var height: float = maxf(
-		60.0, float(lines.size()) * 21.0 + 20.0
+		60.0, float(lines.size()) * 21.0 + 20.0 + hint_height
 	)
 	_top_info_tooltip.custom_minimum_size = Vector2(340.0, height)
 	_top_info_tooltip.size = Vector2(340.0, height)
 	_top_info_tooltip.visible = true
+
+
+## 金币提示只读取玩家唯一金币账户与既有每日收支预览。
+## 普通悬浮显示余额；按住 ALT 追加收入、支出、净额与明细。
+func _top_info_money_lines() -> Array[String]:
+	var lines: Array[String] = []
+	if _context == null:
+		return lines
+	var gold: float = float(_context.player_profile.gold)
+	lines.append("金币：%s" % GoldUtils.format(gold))
+	if not _alt_detail_active:
+		return lines
+
+	var preview: Dictionary = _context.get_daily_balance_preview()
+	var income: int = int(preview.get("income_total", 0))
+	var expense: int = int(preview.get("expense_total", 0))
+	var net: int = int(preview.get("net", 0))
+	lines.append("────────────────")
+	lines.append("预计每日收入：+%d" % income)
+	lines.append("预计每日支出：-%d" % expense)
+	lines.append("预计净收支：%s%d" % ["+" if net >= 0 else "", net])
+	var items: Array = preview.get("items", []) as Array
+	if not items.is_empty():
+		lines.append("────────────────")
+		for value: Variant in items:
+			if not value is Dictionary:
+				continue
+			var item: Dictionary = value
+			var amount: int = int(item.get("amount", 0))
+			lines.append("%s：%s%d" % [
+				str(item.get("label", "项目")),
+				"+" if amount >= 0 else "",
+				amount,
+			])
+	return lines
 
 
 ## 食物提示只读取 SupplyManager 的消耗规则与玩家真实库存。

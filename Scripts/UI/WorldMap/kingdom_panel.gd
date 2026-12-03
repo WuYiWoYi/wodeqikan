@@ -11,6 +11,12 @@ signal closed
 
 const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
 const TextureRegion = preload("res://Scripts/Core/World/texture_region_utils.gd")
+const SettlementBuildingPreviewScript = preload(
+	"res://Scripts/UI/WorldMap/settlement_building_preview.gd"
+)
+const EncounterPortraitScript = preload(
+	"res://Scripts/UI/WorldMap/encounter_portrait.gd"
+)
 
 ## 系统窗口占视口宽高的比例；同时受最小/最大尺寸约束，避免小窗口溢出。
 const WINDOW_RATIO := Vector2(0.86, 0.86)
@@ -368,7 +374,7 @@ func _collect_house_detail(house_id: String) -> Dictionary:
 	var kingdom := _context.kingdom_manager.get_kingdom_for_house(house_id)
 	var leader := _context.house_manager.get_house_leader(house_id)
 	var nobles := _context.house_manager.get_house_nobles(house_id, true)
-	var troops := _collect_house_troops(nobles)
+	var troops := _collect_house_troops(nobles, house_id)
 	var total_troops: int = 0
 	for troop: Dictionary in troops:
 		total_troops += int(troop.get("member_count", 0))
@@ -438,8 +444,12 @@ func _settlement_status_text(settlement: SettlementData) -> String:
 	return "正常"
 
 
-func _collect_house_troops(nobles: Array[NobleData]) -> Array[Dictionary]:
+func _collect_house_troops(
+	nobles: Array[NobleData], house_id: String
+) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
+	# 玩家贵族与 NPC 一样来自 HouseManager 的家族成员列表；这里不额外插入
+	# UI 虚构条目，玩家部队是否出现完全由真实 family membership 决定。
 	for noble: NobleData in nobles:
 		if noble == null or noble.party_id.is_empty():
 			continue
@@ -448,13 +458,44 @@ func _collect_house_troops(nobles: Array[NobleData]) -> Array[Dictionary]:
 			continue
 		entries.append({
 			"noble_id": noble.lord_id,
+			"party_id": party.party_id,
 			"leader_name": noble.display_name,
 			"party_name": party.party_name if not party.party_name.is_empty() \
 				else "无名部队",
 			"member_count": party.member_unit_ids.size(),
 			"status_text": _troop_status_text(noble, party),
 			"is_player": noble.is_player_lord,
+			"is_garrison": false,
+			"unit_id": party.leader_unit_id,
+			"house_id": house_id,
 		})
+
+	# 城堡驻军是建筑自身的守军，不与任何领主个人部队合并统计。
+	if _context.garrison_manager != null:
+		for settlement: SettlementData in _context.house_manager.get_house_settlements(
+			house_id
+		):
+			if settlement == null \
+					or settlement.settlement_type != SettlementData.SettlementType.CASTLE:
+				continue
+			var count: int = _context.garrison_manager.get_garrison_count(
+				settlement.settlement_id
+			)
+			if count <= 0:
+				continue
+			entries.append({
+				"noble_id": "garrison_%s" % settlement.settlement_id,
+				"leader_name": settlement.display_name,
+				"party_name": "%s驻军" % settlement.display_name,
+				"member_count": count,
+				"status_text": "驻守",
+				"is_player": false,
+				"is_garrison": true,
+				"unit_id": "",
+				"house_id": house_id,
+				"settlement_id": settlement.settlement_id,
+			})
+
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return str(a.get("leader_name", "")) < str(b.get("leader_name", ""))
 	)
@@ -468,6 +509,10 @@ func _troop_status_text(noble: NobleData, party: PartyData) -> String:
 		return "战斗中"
 	if noble.current_state == "RECRUITING":
 		return "征召中"
+	return _party_activity_status_text(party)
+
+
+func _party_activity_status_text(party: PartyData) -> String:
 	match party.get_activity_state():
 		PartyData.Activity.PATROL:
 			return "巡逻"
@@ -1025,7 +1070,8 @@ func _rebuild_detail() -> void:
 					str(fief.get("owner_text", "无主")),
 					str(fief.get("status_text", "正常")),
 					str(fief.get("detail", "")),
-				]
+				],
+				_make_fief_icon(str(fief.get("settlement_id", "")))
 			)
 
 	_add_section_header(
@@ -1056,7 +1102,8 @@ func _rebuild_detail() -> void:
 					int(troop.get("member_count", 0)),
 					str(troop.get("status_text", "驻守")),
 					" · 玩家部队" if bool(troop.get("is_player", false)) else "",
-				]
+				],
+				_make_troop_icon(troop)
 			)
 
 	_add_section_header(_detail_content, "综合信息")
@@ -1644,7 +1691,11 @@ func _add_wrapped_line(
 
 
 func _add_entry_row(
-	parent: VBoxContainer, node_name: String, title: String, detail: String
+	parent: VBoxContainer,
+	node_name: String,
+	title: String,
+	detail: String,
+	icon: Control = null
 ) -> void:
 	var row := PanelContainer.new()
 	row.name = node_name
@@ -1655,15 +1706,62 @@ func _add_entry_row(
 	margin.add_theme_constant_override("margin_top", 5)
 	margin.add_theme_constant_override("margin_bottom", 5)
 	row.add_child(margin)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 10)
+	margin.add_child(line)
+	if icon != null:
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		line.add_child(icon)
 	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 1)
-	margin.add_child(column)
+	line.add_child(column)
 	var title_label := MapUiKitScript.make_label(title, 14)
 	column.add_child(title_label)
 	var detail_label := MapUiKitScript.make_label(detail, 13)
 	detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail_label.add_theme_color_override("font_color", COLOR_MUTED)
 	column.add_child(detail_label)
+
+
+## 家族封地图标：直接读取 SettlementData 类型，复用大地图程序化建筑美术。
+func _make_fief_icon(settlement_id: String) -> Control:
+	if _context == null or _context.settlement_manager == null:
+		return null
+	var settlement := _context.settlement_manager.get_settlement(settlement_id)
+	if settlement == null:
+		return null
+	var preview = SettlementBuildingPreviewScript.new()
+	preview.name = "KingdomFiefIcon_%s" % _safe_suffix(settlement_id)
+	preview.setup(settlement, Vector2(44.0, 38.0))
+	return preview
+
+
+## 家族兵力图标：领主/玩家使用真实领袖肖像；城堡驻军暂时使用家族旗帜。
+func _make_troop_icon(troop: Dictionary) -> Control:
+	if bool(troop.get("is_garrison", false)):
+		var garrison_house := _context.house_manager.get_house(
+			str(troop.get("house_id", ""))
+		) if _context != null and _context.house_manager != null else null
+		return _make_house_badge(garrison_house, 40.0)
+	var unit_id: String = str(troop.get("unit_id", ""))
+	if _context != null and _context.unit_manager != null and not unit_id.is_empty():
+		var unit := _context.unit_manager.get_unit(unit_id)
+		if unit != null and unit.is_alive():
+			var holder := CenterContainer.new()
+			holder.custom_minimum_size = Vector2(42.0, 42.0)
+			var portrait = EncounterPortraitScript.new()
+			portrait.name = "KingdomTroopPortrait_%s" % _safe_suffix(unit_id)
+			portrait.configure_preview(Vector2(40.0, 42.0))
+			portrait.setup(_context.unit_manager)
+			portrait.show_leader(unit)
+			holder.add_child(portrait)
+			return holder
+	# 找不到领袖单位时回退到所属家族旗帜，不按名称生成个人标识。
+	var fallback_house := _context.house_manager.get_house(
+		str(troop.get("house_id", ""))
+	) if _context != null and _context.house_manager != null else null
+	return _make_house_badge(fallback_house, 40.0)
 
 
 func _add_empty_label(parent: VBoxContainer, node_name: String, text: String) -> void:

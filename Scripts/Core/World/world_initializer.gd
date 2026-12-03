@@ -587,6 +587,10 @@ static func create_new_world(
 	context.mercenary_manager.initialize_world(true)
 	# 外交记录从第 0 天开始建立；首次税收/指数结算发生在第 1 个游戏日。
 	context.diplomacy_manager.initialize_new_world(0)
+	# 城堡人口与驻军在新世界实体建立后一次生成；读档不会经过这里。
+	if not context.garrison_manager.initialize_for_world():
+		push_error("城堡人口/驻军初始化失败")
+		return false
 
 	return context.is_valid_world()
 
@@ -1572,7 +1576,8 @@ static func _settlement_economy(key: String, settlement_type: int) -> Vector2i:
 		SettlementData.SettlementType.TOWN:
 			return Vector2i(220 + weight % 61, 60 + weight % 21)
 		SettlementData.SettlementType.CASTLE:
-			return Vector2i(0, 55 + weight % 26)
+			# 城堡人口只作为地点数据与后续经济基础，不产生采邑招募兵源。
+			return Vector2i(80 + weight % 41, 55 + weight % 26)
 		_:
 			return Vector2i(80 + weight % 71, 30 + weight % 21)
 

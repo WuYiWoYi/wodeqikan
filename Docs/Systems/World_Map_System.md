@@ -210,6 +210,7 @@ WorldSimulation 更新 PartyData.world_position
 - 第三部分：俘虏数量（`PartyData.prisoner_unit_ids`），为 0 时整段隐藏，且不计入兵力构成；
 - 按住左 Alt 额外展开总人数与逐兵种明细（例如“民兵（3）”“骑马职业步兵（2）”
   “玩家角色（1）”）；松开后立即恢复紧凑模式；
+- 普通模式底部固定显示小字“按住 ALT 查看详细信息”；ALT 模式隐藏该提示，鼠标无需重新移入；
 - 鼠标离开图标后关闭；悬浮部队或建筑时同时显示白色描边，见 11.6；
 - 面板及子控件 `mouse_filter = IGNORE`，不拦截地图点击、移动或时间按钮；
 - 面板打开期间如果弹出保存/地点/部队等模态 UI，悬浮面板自动隐藏；
@@ -236,7 +237,7 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 4.3 世界日志面板
 
-- 大地图左下角固定显示共享 `WorldLogPanel`，位于底部信息栏上方，不随摄像机移动；村庄右上角复用同一组件。
+- 大地图左下角固定显示共享 `WorldLogPanel`，不随摄像机移动；村庄右上角复用同一组件。原先横贯地图底部的玩家信息栏已移除，父容器不再保留占位高度。
 - 面板只读取 `WorldContext.world_log_manager` 的 `WorldLogEntry` 列表：
   - 标题「世界日志」；
   - 时间 + 事件文本；
@@ -792,6 +793,15 @@ WorldSimulation 更新 PartyData.world_position
 - 独立界面复用同一套俘虏列表、价格和 `PrisonerTradeManager` 结算；关闭后恢复城镇信息面板并刷新金币/背包显示，世界保持暂停。
 - 关闭地点、进入村庄或切换地点时调用两个面板的 `reset()` 清理出售预览与选中状态；`reset()` 不广播 `closed`，避免收尾阶段误切视图。
 
+### 16.5 建筑信息面板驻扎部队 Panel 与 ALT 提示（2026-12-03）
+
+- 地点名称上方每支驻扎部队使用独立 `PanelContainer`，统一 96×96、近似正方形；图标区统一 80×80 并等比居中，人数固定在 Panel 右下角。`HFlowContainer` 自动换行，不压缩任何 Panel。
+- 城堡驻军使用城堡所属家族旗帜（优先 `owner_house_id` 对应家族，缺失时回退 `SettlementData.family_id`）；不再使用城堡建筑美术。旗帜资源缺失时使用项目现有通用家族旗帜，最后才回退通用部队图标。
+- NPC 领主/玩家/其他个人部队使用真实 `PartyData.leader_unit_id` 对应 `UnitVisual` 肖像；找不到有效单位时回退家族旗帜。
+- 普通悬浮显示名称、类型与当前人数；驻军额外显示所属城堡与家族。按住 ALT 立即切换为步兵/远程/骑兵人数，松开立即恢复普通提示，无需鼠标重新移入。
+- 驻扎数据统一由 `WorldContext.get_stationed_troop_entries()` 提供（人数、领袖、家族、兵种构成），UI 不自行计数；列表签名包含兵种构成，数据变化后实时重建。
+- 提示使用 `StationedTooltip` 独立浮层，鼠标离开 Panel 后隐藏；地点面板隐藏或列表重建时同步关闭，避免指向已释放节点。
+
 ## 17. 统一最终移动速度显示（阶段 13）
 
 - `WorldMapManager.get_effective_movement_speed(party)` 是大地图最终速度的唯一读取入口，返回 `party.movement_speed * WORLD_MAP_SPEED_SCALE`。
@@ -806,9 +816,9 @@ WorldSimulation 更新 PartyData.world_position
 
 - 顶栏内容分为 `TopBarLeft`、`TopBarCenter`、`TopBarRight` 三个锚定区域。
 - `DayNightClock` 固定在顶栏精确水平中心（36×36）；`WorldTimeLabel` 位于 `TopBarCenter` 内、右对齐并紧贴昼夜窗口左侧，左右区域新增内容不会推离中心。
-- 左侧显示三个“图标 + 数值”条目：`MoneyLabel`（金币）、`PartySpeedLabel`（部队移速）、`PartySizeLabel`（部队人数）；右侧保留暂停/1x/2x/事件/部队/家族/背包/百科/保存/主菜单。
-- 顶栏下方左侧新增 `PlayerInfoPanel`：两行“图标 + 数值”，分别为 `PlayerHpLabel`（当前控制角色的 `current_hp/max_hp`）与 `PlayerPrestigeLabel`（`PlayerProfile.prestige`）。面板与子节点全部 `MOUSE_FILTER_IGNORE`，不遮挡地图点击；`PlayerHpLabel` 节点名保持不变，数据源仍是真实 `UnitData`。
-- 每个条目由 `<标签名>Entry` 容器、`<标签名>Icon` 与 `<标签名>` 数值标签组成，图标统一 40×40（原 20×20 的 2 倍，等比缩放）、字号 15、条目间距 12、图标与数值间距 6；左侧区域加宽到 360，避免挤压时间与右侧入口。
+- 左侧 `TopBarLeft` 在同一横行显示七项“图标 + 数值”：`PlayerHpLabel`（生命值）、`PlayerPrestigeLabel`（声望）、`MoneyLabel`（金币）、`PartySpeedLabel`（移速）、`FoodLabel`（面包）、`FodderLabel`（草料）、`PartySizeLabel`（部队人数）；右侧保留暂停/1x/2x/事件/部队/家族/背包/百科/保存/主菜单。
+- 不再创建顶栏下方的 `PlayerInfoPanel` 或第二列；所有状态项直接属于 `TopBarLeft` 的 `HBoxContainer`，与顶栏同高。`PlayerHpLabel` 节点名保持不变，数据源仍是真实 `UnitData`。
+- 每个条目由 `<标签名>Entry` 容器、`<标签名>Icon` 与 `<标签名>` 数值标签组成。视口宽度 ≥1700 时图标 40×40、字号 15；窄屏自动压缩为 30×30、字号 12，并同步缩小条目间距，保证 1280 宽度下仍为单行且不与居中时间或右侧入口重叠。
 - 数值不再带“金币：/部队移速：/部队人数：”文字前缀，只显示数量。
 - 顶栏入口使用紧凑尺寸（52×30、字号 13），在 1280 宽度下不与中间时间区域重叠。
 - 视口宽度小于 1400 时，居中时间文本降到字号 11；时间与倍率文本保持完整。视口尺寸变化通过 `size_changed` 立即重排。
@@ -830,6 +840,7 @@ WorldSimulation 更新 PartyData.world_position
 - 按住 ALT 时切换为明细：`每日收支`、`总计`、逐项 `标签 + 带符号金额`；无项目时显示空状态。
 - 悬浮移速简述显示 `当前部队移速：%.1f`；ALT 明细来自 `WorldMapManager.get_movement_speed_breakdown(party)`，包含基础移速、大地图移动系数与最终移速，最终值复用实际有效移速。
 - 悬浮部队人数显示标题 `部队`，随后为 `可战斗人数`、`伤员`、`俘虏`；数据分别来自成员真实状态与 `PartyData.prisoner_unit_ids`，互不重复统计。
+- 所有支持 ALT 的顶部信息提示在普通状态最下方左对齐显示“按住 ALT 查看详细信息”，字号小于正文且使用弱化颜色；ALT 状态隐藏，松开后无需移动鼠标立即恢复。
 - ALT 松开立即恢复简述；鼠标移出关闭提示。ALT 处理集中在 `world_map._input()`，与地点悬浮 Alt 共用 `set_alt_detail_active()`。
 
 ### 18.4 主界面事件中心
@@ -875,7 +886,7 @@ WorldSimulation 更新 PartyData.world_position
 - 顶栏 `FamilyButton` 打开 `FamilyOverlay`（`FamilyPanel`），与事件中心一样是屏幕空间覆盖层。
 - 打开时压入 `GameManager.PAUSE_REASON_UI_PANEL` 并禁用时间控制；关闭或点击封地后弹出同一暂停原因，恢复原时间倍率，不修改时间逻辑。
 - 面板标题显示玩家家族名；没有家族时显示“暂无家族”与空状态。
-- 部队页（默认）：每次刷新从 `HouseManager.get_house_nobles()` 读取家族存活/死亡贵族，排除玩家本人；状态按实时单位与部队数据推导为正常/被俘/战斗中/已阵亡；被俘或无部队时显示“暂无部队”，不展示过期部队信息。
+- 部队页（默认）：每次刷新从 `HouseManager.get_house_nobles()` 读取家族全部贵族（含玩家本人，玩家不因 `is_player_lord` 被过滤）；状态按实时单位与部队数据推导为正常/被俘/战斗中/已阵亡；被俘或无部队时显示“暂无部队”，不展示过期部队信息。玩家条目姓名走 `WorldContext.get_player_name()`，肖像走真实 `PartyData.leader_unit_id` / `get_player_unit()`，人数与步兵/远程/骑兵构成读取真实成员与 `UnitConfig.unit_class`，不按姓名或 UI 缓存生成。
 - 封地页：按村庄/城镇/城堡分组，数据来自 `SettlementData.owner_house_id == 玩家家族`；不包含其他家族或盟友的封地，所有权变更后下一帧刷新。
 - 点击封地条目调用 `focus_settlement_on_map()`：进入自由镜头并对准该地点，同时关闭面板；不修改地点数据。
 - 面板只读实时实体状态，不在 UI 内缓存成员或封地列表；详细字段来源见 [Political_Hierarchy_System.md](Political_Hierarchy_System.md)。

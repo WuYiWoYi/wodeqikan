@@ -26,6 +26,8 @@ var _mercenary_manager: MercenaryManager = null
 var _captivity_manager: CaptivityManager = null
 ## 家族税收、和平/战争指数、议和与贡金的统一每日入口。
 var _diplomacy_manager: DiplomacyManager = null
+## 城堡驻军工资的每日入口；只在游戏日边界结算一次。
+var _garrison_manager: GarrisonManager = null
 
 
 func bind(
@@ -43,7 +45,8 @@ func bind(
 	mercenary_manager: MercenaryManager = null,
 	captivity_manager: CaptivityManager = null,
 	market_manager: MarketManager = null,
-	diplomacy_manager: DiplomacyManager = null
+	diplomacy_manager: DiplomacyManager = null,
+	garrison_manager: GarrisonManager = null
 ) -> void:
 	_unit_manager = unit_manager
 	_party_manager = party_manager
@@ -60,6 +63,7 @@ func bind(
 	_captivity_manager = captivity_manager
 	_market_manager = market_manager
 	_diplomacy_manager = diplomacy_manager
+	_garrison_manager = garrison_manager
 
 
 func on_world_tick(fixed_delta: float) -> void:
@@ -98,6 +102,10 @@ func on_world_tick(fixed_delta: float) -> void:
 	# 只按游戏日推进；暂停不调用 tick，2 倍速也只结算一次/日。
 	if _diplomacy_manager != null:
 		_diplomacy_manager.update_daily()
+
+	# 驻军工资在家族税收之后结算，避免同一天先扣款后发放。
+	if _garrison_manager != null:
+		_garrison_manager.update_daily()
 
 	# 伤兵治疗同样只依赖 WorldTime；放在战斗/遭遇处理前，
 	# 避免同一 tick 内刚产生的伤兵立刻获得整小时治疗。

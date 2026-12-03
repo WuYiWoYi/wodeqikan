@@ -15,9 +15,11 @@ extends RefCounted
 ## v11 增加村庄特产/户数/地图 key/破坏状态、非堆叠商品实例与小数金币。
 ## v12 增加王国双边外交（双向指数、议和、贡金）与家族/王国财政兜底。
 ## v13 增加玩家与 AI 贵族的个人声望（prestige）。
-## 读取时保留 v1 → v13 的浅迁移入口，缺失字段按安全默认值恢复。
+## v14 增加城堡人口初始化标记与驻军初始化标记；驻军成员仍由
+## SettlementData.garrison_unit_ids 保存，士兵数据沿用全局 units。
+## 读取时保留 v1 → v14 的浅迁移入口，缺失字段按安全默认值恢复。
 
-const CURRENT_SCHEMA_VERSION: int = 13
+const CURRENT_SCHEMA_VERSION: int = 14
 ## 战斗经验等级上限；与 CombatExperience.MAX_LEVEL 保持一致。
 const MAX_COMBAT_LEVEL: int = 5
 
@@ -200,6 +202,10 @@ static func from_dict(payload: Dictionary) -> SaveData:
 	# 由 WorldContext 按声望配置初始化一次，已有队伍/金币/关系不受影响。
 	if save.schema_version < 13:
 		save.schema_version = 13
+	# v13 -> v14：旧存档没有城堡人口/驻军初始化标记；SettlementData 默认 false，
+	# 由 GarrisonManager 读档后只补一次，已有驻军列表视为已初始化。
+	if save.schema_version < 14:
+		save.schema_version = 14
 	# v4 -> v5：旧存档只有 lords，没有独立 nobles/houses/kingdoms；
 	# 具体政治数据由 WorldContext 在加载后迁移，不在这里伪造实体。
 	return save
