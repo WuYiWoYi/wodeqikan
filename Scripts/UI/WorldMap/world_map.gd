@@ -4585,8 +4585,10 @@ func _open_settlement(settlement: SettlementData) -> void:
 	var is_town: bool = (
 		settlement.settlement_type == SettlementData.SettlementType.TOWN
 	)
-	_settlement_enter_button.visible = is_village
-	_settlement_enter_button.disabled = not is_village
+	# 三种建筑都拥有独立小场景；入口按钮按建筑类型显示对应文字。
+	_settlement_enter_button.visible = true
+	_settlement_enter_button.disabled = false
+	_settlement_enter_button.text = _settlement_enter_text(settlement.settlement_type)
 	# 村庄入口是“购买补给”，城镇入口是“交易市场”；城堡没有市场。
 	var has_market: bool = is_village or is_town
 	_settlement_market_button.visible = has_market
@@ -5086,24 +5088,31 @@ func _on_settlement_leave_pressed() -> void:
 func _on_settlement_enter_pressed() -> void:
 	if _settlement_latch_id.is_empty():
 		return
-	enter_village(_settlement_latch_id)
+	enter_settlement(_settlement_latch_id)
 
 
-## 进入村庄小场景。只切换表现场景，不复制或修改玩家部队权威数据。
+## 兼容旧调用：村庄入口只接受村庄类型，内部走统一的地点场景入口。
 func enter_village(settlement_id: String) -> bool:
-	if _context == null or _settlement_entry_pending:
+	if _context == null:
 		return false
 	var settlement := _context.settlement_manager.get_settlement(settlement_id)
 	if settlement == null \
 			or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
 		return false
-	var scene_path: String = settlement.scene_path
-	# 旧存档可能保存了横板村庄路径；普通入口统一回到原有村庄。
-	if scene_path.is_empty() \
-			or scene_path == SceneManager.SIDE_SCROLL_VILLAGE_SCENE:
-		scene_path = SceneManager.VILLAGE_SCENE
-	if not ResourceLoader.exists(scene_path):
-		push_error("村庄场景不存在: %s" % scene_path)
+	return enter_settlement(settlement_id)
+
+
+## 进入地点小场景：村庄/城镇/城堡按建筑类型加载各自场景。
+## 只切换表现场景，不复制或修改玩家部队权威数据。
+func enter_settlement(settlement_id: String) -> bool:
+	if _context == null or _settlement_entry_pending:
+		return false
+	var settlement := _context.settlement_manager.get_settlement(settlement_id)
+	if settlement == null:
+		return false
+	var scene_path: String = _resolve_settlement_scene_path(settlement)
+	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
+		push_error("地点场景不存在: %s" % scene_path)
 		return false
 
 	_settlement_entry_pending = true
@@ -5132,12 +5141,30 @@ func enter_village(settlement_id: String) -> bool:
 		_overlays.acquire_pause("settlement")
 		_settlement_panel.visible = true
 		_settlement_entry_pending = false
-		push_error("无法进入村庄场景（错误码 %s）" % error)
+		push_error("无法进入地点场景（错误码 %s）" % error)
 		return false
 
 	_settlement_entry_pending = false
 	EventBus.settlement_entered.emit(settlement_id, _context.player_party_id)
 	return true
+
+
+## 地点场景路径：自定义路径优先；村庄旧存档的横板路径统一回到原有村庄；
+## 城镇/城堡旧存档缺失路径时按建筑类型回退到默认模板。
+func _resolve_settlement_scene_path(settlement: SettlementData) -> String:
+	var scene_path: String = settlement.scene_path
+	match settlement.settlement_type:
+		SettlementData.SettlementType.VILLAGE:
+			if scene_path.is_empty() \
+					or scene_path == SceneManager.SIDE_SCROLL_VILLAGE_SCENE:
+				return SceneManager.VILLAGE_SCENE
+			return scene_path
+		SettlementData.SettlementType.TOWN:
+			return SceneManager.TOWN_SCENE if scene_path.is_empty() else scene_path
+		SettlementData.SettlementType.CASTLE:
+			return SceneManager.CASTLE_SCENE if scene_path.is_empty() else scene_path
+		_:
+			return scene_path
 
 
 ## 只有玩家主动点击地点后创建的 pending 状态才会在真正抵达时打开面板。
@@ -6490,6 +6517,16 @@ func _make_top_bar_button(text: String, node_name: String) -> Button:
 
 func _settlement_type_text(type: SettlementData.SettlementType) -> String:
 	return MapUiKitScript.settlement_type_text(type)
+
+
+func _settlement_enter_text(type: SettlementData.SettlementType) -> String:
+	match type:
+		SettlementData.SettlementType.TOWN:
+			return "进入城镇"
+		SettlementData.SettlementType.CASTLE:
+			return "进入城堡"
+		_:
+			return "进入村庄"
 
 
 func _faction_display_name(faction_id: String) -> String:

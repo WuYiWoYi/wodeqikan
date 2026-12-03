@@ -4,7 +4,9 @@ extends RefCounted
 ##
 ## - 驻军由 SettlementData.garrison_unit_ids 持有成员关系；驻军单位仍是
 ##   UnitManager 中的真实 UnitData，current_party_id 为空，不创建普通 Party。
-## - 只有城堡拥有驻军；村庄/城镇的采邑与冒险者机制不受影响。
+## - 城堡拥有完整驻军；城镇拥有少量巡逻守军。小场景只读取这些真实单位，
+##   不创建第二套人数，也不会因为进入/离开场景增减驻军。
+## - 村庄的采邑与冒险者机制不受影响。
 ## - 士兵在“玩家部队 ↔ 城堡驻军”之间转移时保留经验、装备、生命值与外观，
 ##   只按新归属更新 faction_id，不复制也不删除单位。
 ## - 驻军每日工资由城堡所属家族的有效经济成员平均分摊，复用
@@ -20,6 +22,9 @@ const POPULATION_MIN: int = 80
 const POPULATION_MAX: int = 120
 const GARRISON_COUNT_MIN: int = 15
 const GARRISON_COUNT_MAX: int = 25
+## 城镇巡逻守军初始人数；明显少于城堡驻军。
+const TOWN_GARRISON_COUNT_MIN: int = 5
+const TOWN_GARRISON_COUNT_MAX: int = 8
 
 var _unit_manager: UnitManager = null
 var _party_manager: PartyManager = null
@@ -57,19 +62,22 @@ func setup(
 	_world_log_manager = world_log_manager
 
 
-## 世界初始化/读档后调用：为缺少数据的城堡补一次人口与驻军。
-## 已有初始化标记的城堡保持不变，不会重复随机或重复生成士兵。
+## 世界初始化/读档后调用：为缺少数据的城堡补一次人口与驻军，并为城镇补巡逻守军。
+## 已有初始化标记的地点保持不变，不会重复随机或重复生成士兵。
 func initialize_for_world() -> bool:
 	if _settlement_manager == null or _unit_manager == null:
 		return false
 	for settlement: SettlementData in _settlement_manager.get_all_settlements():
-		if settlement == null \
-				or settlement.settlement_type != SettlementData.SettlementType.CASTLE:
+		if settlement == null:
 			continue
-		if not _ensure_population(settlement):
-			return false
-		if not _ensure_garrison(settlement):
-			return false
+		if settlement.settlement_type == SettlementData.SettlementType.CASTLE:
+			if not _ensure_population(settlement):
+				return false
+			if not _ensure_garrison(settlement):
+				return false
+		elif settlement.settlement_type == SettlementData.SettlementType.TOWN:
+			if not _ensure_garrison(settlement):
+				return false
 	last_settled_day = _current_day()
 	return true
 
@@ -108,7 +116,12 @@ func _ensure_garrison(settlement: SettlementData) -> bool:
 		return false
 
 	var rng := _make_rng(settlement, "garrison")
-	var total: int = rng.randi_range(GARRISON_COUNT_MIN, GARRISON_COUNT_MAX)
+	var range_min: int = GARRISON_COUNT_MIN
+	var range_max: int = GARRISON_COUNT_MAX
+	if settlement.settlement_type == SettlementData.SettlementType.TOWN:
+		range_min = TOWN_GARRISON_COUNT_MIN
+		range_max = TOWN_GARRISON_COUNT_MAX
+	var total: int = rng.randi_range(range_min, range_max)
 	# 骑兵不超过总人数 5%：只有 20 人以上的城堡才可能出现 1 名骑兵。
 	var cavalry_count: int = 1 if total >= 20 and rng.randf() < 0.25 else 0
 	# 先定弓手比例，再按步兵 55–65% 校正，保证三类兵种都落在配置区间内。
@@ -145,7 +158,7 @@ func _ensure_garrison(settlement: SettlementData) -> bool:
 			)
 			if unit == null:
 				_rollback_units(created)
-				push_error("城堡驻军士兵创建失败: %s" % settlement.settlement_id)
+				push_error("驻军士兵创建失败: %s" % settlement.settlement_id)
 				return false
 			created.append(unit)
 
@@ -223,7 +236,7 @@ func _make_rng(
 
 
 func get_garrison_unit_ids(settlement_id: String) -> Array[String]:
-	var settlement := _get_castle(settlement_id)
+	var settlement := _get_garrison_settlement(settlement_id)
 	if settlement == null:
 		return []
 	return settlement.garrison_unit_ids.duplicate()
@@ -231,7 +244,7 @@ func get_garrison_unit_ids(settlement_id: String) -> Array[String]:
 
 func get_garrison_units(settlement_id: String) -> Array[UnitData]:
 	var result: Array[UnitData] = []
-	var settlement := _get_castle(settlement_id)
+	var settlement := _get_garrison_settlement(settlement_id)
 	if settlement == null or _unit_manager == null:
 		return result
 	for unit_id: String in settlement.garrison_unit_ids:
@@ -254,7 +267,7 @@ func get_garrison_wage(settlement_id: String) -> int:
 
 
 func is_garrison_unit(settlement_id: String, unit_id: String) -> bool:
-	var settlement := _get_castle(settlement_id)
+	var settlement := _get_garrison_settlement(settlement_id)
 	return settlement != null and settlement.garrison_unit_ids.has(unit_id)
 
 
@@ -286,7 +299,7 @@ func transfer_to_party(
 	settlement_id: String, unit_ids: Array[String], party_id: String
 ) -> Dictionary:
 	var result := {"success": false, "transferred": 0, "error": ""}
-	var settlement := _get_castle(settlement_id)
+	var settlement := _get_garrison_settlement(settlement_id)
 	var party := _party_manager.get_party(party_id) if _party_manager != null else null
 	if settlement == null or party == null:
 		result["error"] = "城堡或目标部队不存在。"
@@ -333,7 +346,7 @@ func transfer_from_party(
 	settlement_id: String, unit_ids: Array[String], party_id: String
 ) -> Dictionary:
 	var result := {"success": false, "transferred": 0, "error": ""}
-	var settlement := _get_castle(settlement_id)
+	var settlement := _get_garrison_settlement(settlement_id)
 	var party := _party_manager.get_party(party_id) if _party_manager != null else null
 	if settlement == null or party == null:
 		result["error"] = "城堡或玩家部队不存在。"
@@ -416,7 +429,7 @@ func _rollback_transfers_to_party(
 # ---------------------------------------------------------------------------
 
 
-## 每日结算一次：汇总所有城堡驻军工资，按所属家族成员平均分摊。
+## 每日结算一次：汇总所有城堡驻军与城镇守军工资，按所属家族成员平均分摊。
 ## 只按游戏日推进；调兵当天不会重复收取或返还工资。
 func update_daily() -> void:
 	var day: int = _current_day()
@@ -426,8 +439,10 @@ func update_daily() -> void:
 	if _settlement_manager == null or _family_economy_manager == null:
 		return
 	for settlement: SettlementData in _settlement_manager.get_all_settlements():
-		if settlement == null \
-				or settlement.settlement_type != SettlementData.SettlementType.CASTLE:
+		if settlement == null:
+			continue
+		if settlement.settlement_type != SettlementData.SettlementType.CASTLE \
+				and settlement.settlement_type != SettlementData.SettlementType.TOWN:
 			continue
 		var total: int = get_garrison_wage(settlement.settlement_id)
 		if total <= 0:
@@ -462,11 +477,14 @@ func _current_day() -> int:
 	return int(TimeManager.get_date_parts()["total_days"])
 
 
-func _get_castle(settlement_id: String) -> SettlementData:
+## 只有城堡与城镇拥有驻军；村庄返回 null。
+func _get_garrison_settlement(settlement_id: String) -> SettlementData:
 	if _settlement_manager == null:
 		return null
 	var settlement := _settlement_manager.get_settlement(settlement_id)
-	if settlement == null \
-			or settlement.settlement_type != SettlementData.SettlementType.CASTLE:
+	if settlement == null or (
+		settlement.settlement_type != SettlementData.SettlementType.CASTLE
+		and settlement.settlement_type != SettlementData.SettlementType.TOWN
+	):
 		return null
 	return settlement

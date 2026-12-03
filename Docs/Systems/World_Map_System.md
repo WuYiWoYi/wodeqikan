@@ -923,7 +923,7 @@ WorldSimulation 更新 PartyData.world_position
 | 参考图尺寸与缩放 | `Data/WorldMap/world_map_definition.tres`：`reference_size = (1556, 1323)`、`reference_scale = 5.0` |
 | 世界尺寸 | `WorldMapDefinition.get_world_size()` = 7780×6615；`WorldContext.DEFAULT_WORLD_SIZE` 与之一致 |
 | 地点（61 个） | `settlements`：`key`、中文名、类型、参考像素坐标、视觉家族 |
-| 道路（46 条） | `roads`：只保存显式端点对；不自动补边 |
+| 道路（36 条） | `roads`：只保存显式端点对；不自动补边。每条剩余道路均为村庄—城堡/城镇连接，同时作为村庄附属关系的唯一静态来源 |
 | 不规则边界（46 点） | `boundary_points` |
 | 湖泊（11 点） | `lake_points` |
 | 山脉（5 座） | `mountains`：中心、长短半轴、旋转角 |
@@ -950,15 +950,17 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 20.4 道路与时间标定
 
-- 道路只来自 `roads` 的 46 条显式连接；59 个地点参与道路网络，塞洛斯要塞与巴达洛斯要塞没有显式道路，保持参考图状态。
+- 道路只来自 `roads` 的 36 条显式连接；每条道路连接一个村庄与一个城堡/城镇，36 个村庄各有一条附属虚线。塞洛斯要塞与巴达洛斯要塞没有显式道路，允许没有附属村庄。
+- 村庄附属关系由 `SettlementManager.apply_village_attachments()` 从同一份剩余道路推导，写入 `SettlementData.parent_settlement_id`；虚线绘制、附属关系与读档回填共用该数据，不存在只隐藏线条而保留错误底层关系的路径。0 个或多个候选端点的村庄保持未分配并由 `validate_village_attachments()` 报告，不擅自猜测。
 - 最近地点对的世界距离约 415 像素；玩家实际速度 = 450 × 0.08 = 36 世界像素/游戏秒；1x 下 1 游戏小时 = 2 世界秒，因此约 5.8 游戏小时（现实约 11.5 秒）。移动速度未随时间流速调整。
-- 道路当前不提供速度加成，只作为地图连接与视觉依据。
+- 道路当前不提供速度加成，只作为地图连接、村庄附属依据与视觉依据。
 
 ### 20.5 校验
 
 `Tests/SystemTests/world_map_layout_test.gd` 自动验证：
 
-- 世界尺寸 7780×6615、边界 ≥ 40 点、湖泊 ≥ 6 点、山脉 5 座、道路 46 条；
+- 世界尺寸 7780×6615、边界 ≥ 40 点、湖泊 ≥ 6 点、山脉 5 座、道路 36 条；
+- 十组指定错误虚线全部不存在；每条剩余道路均为村庄—城堡/城镇连接，36 个村庄各有且只有一个附属地点，附属关系与虚线逐条一致；
 - 61 个地点名称/坐标唯一，全部位于边界内且不在湖泊/山脉中，任意两点间距 ≥ 250 世界像素；
 - 边界外、湖泊中心、每座山脉中心均不可通行；目标收敛到可通行点；
 - 穿越山脉的路线会绕行且全程可通行，无障碍路线保持两点直线；
@@ -972,6 +974,7 @@ WorldSimulation 更新 PartyData.world_position
 - 读档以存档中的 `world_size` 为准；尺寸与当前定义不一致时不构建 `WorldTerrain`，`WorldMapManager` 回退为矩形 `world_bounds` clamp 与直线移动。
 - `map_background.gd` 在尺寸不匹配时继续绘制旧矩形草地、河流与道路，避免旧地点坐标与新地形错位。
 - 不重写旧存档的地点坐标、所有权或 `world_size`；迁移只在新开游戏时使用新定义。
+- 同尺寸旧存档缺少 `parent_settlement_id` 时，读档后按当前 `roads` 幂等回填；尺寸不一致的旧地图不套用新地图附属关系。
 
 ## 21. 玩家阵营视觉反馈（2026-11-27）
 

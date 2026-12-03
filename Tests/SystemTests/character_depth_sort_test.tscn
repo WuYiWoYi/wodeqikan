@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Tests/SystemTests/character_depth_sort_test.gd" id="1_character_depth_sort_test"]
+
+[node name="CharacterDepthSortTest" type="Node"]
+script = ExtResource("1_character_depth_sort_test")

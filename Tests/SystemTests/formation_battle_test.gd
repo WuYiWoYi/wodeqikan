@@ -1,6 +1,6 @@
 extends Node
-## 旧战场 + 战前编队衔接测试：
-## 战场恢复 1800×1024、编队部署坐标直接落在旧战场、开始战斗后镜头平滑聚焦。
+## 战斗地图扩容 + 战前编队衔接测试：
+## 战场为 3600×2048、编队部署坐标落在新战场、开始战斗后镜头平滑聚焦。
 ## 运行：
 ##   Godot_v4.6.1-stable_win64_console.exe --headless --path . res://Tests/SystemTests/formation_battle_test.tscn
 
@@ -57,7 +57,7 @@ func _run() -> void:
 
 	_check(
 		_battle_scene.battlefield_size == BattleScene.BATTLEFIELD_SIZE,
-		"恢复原有 1800×1024 战场"
+		"战斗地图扩大到 3600×2048"
 	)
 	_check(_battle_scene.is_prebattle(), "保留战前编队阶段")
 	_check(

@@ -205,6 +205,8 @@ const FAMILY_INFANTRY_COUNT: int = 3
 const FAMILY_TOTAL_MEMBER_COUNT: int = 10
 
 const DEFAULT_VILLAGE_SCENE_PATH: String = "res://Scenes/Village/village.tscn"
+const DEFAULT_TOWN_SCENE_PATH: String = "res://Scenes/Town/town.tscn"
+const DEFAULT_CASTLE_SCENE_PATH: String = "res://Scenes/Castle/castle.tscn"
 
 ## 玩家出生点相对身份绑定地点的偏移（世界像素），随后统一收敛到可通行点。
 const IDENTITY_SPAWN_OFFSET: Vector2 = Vector2(0.0, 140.0)
@@ -487,9 +489,20 @@ static func create_new_world(
 		if context.village_specialty_config != null:
 			context.village_specialty_config.apply_to_settlement(settlement, key)
 		settlement.family_id = str(value.get("family", ""))
-		if settlement_type == SettlementData.SettlementType.VILLAGE:
-			settlement.scene_path = DEFAULT_VILLAGE_SCENE_PATH
+		# 每种建筑使用独立小场景模板；旧存档缺失时由 WorldMap 按类型回退。
+		match settlement.settlement_type:
+			SettlementData.SettlementType.VILLAGE:
+				settlement.scene_path = DEFAULT_VILLAGE_SCENE_PATH
+			SettlementData.SettlementType.TOWN:
+				settlement.scene_path = DEFAULT_TOWN_SCENE_PATH
+			SettlementData.SettlementType.CASTLE:
+				settlement.scene_path = DEFAULT_CASTLE_SCENE_PATH
 		settlements_by_key[key] = settlement
+
+	# 村庄附属关系由剩余虚线唯一确定；异常连接保持未分配并报告，不擅自猜测。
+	context.settlement_manager.apply_village_attachments(definition)
+	for message: String in context.settlement_manager.validate_village_attachments():
+		push_warning("[WorldInitializer] %s" % message)
 
 	# 封地所有权全部由家族配置显式给出；地图定义未列出的地点保持无主。
 	# family_id（旗帜）与 owner_house_id（政治归属）仍是两个字段，

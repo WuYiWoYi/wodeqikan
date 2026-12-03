@@ -10,15 +10,17 @@ const ProjectileManagerScript = preload(
 )
 const TextureRegion = preload("res://Scripts/Core/World/texture_region_utils.gd")
 
-## 有效战场面积约为旧 1280×720 的 2 倍（1800×1024 ≈ 1.999 倍）。
-## 士兵像素尺寸、动画比例与相机视野（960×540）保持不变，扩大的只是可移动区域。
-const BATTLEFIELD_WIDTH: float = 1800.0
-const BATTLEFIELD_HEIGHT: float = 1024.0
+## 战场实际可移动区域为旧 1280×720 的 4 倍，也是上一版 1800×1024 的 2 倍。
+## 士兵像素尺寸、动画比例、移动速度与相机最大缩放保持不变，
+## 扩大的只是士兵可移动/部署的实际区域。
+const BATTLEFIELD_WIDTH: float = 3600.0
+const BATTLEFIELD_HEIGHT: float = 2048.0
 const BATTLEFIELD_SIZE := Vector2(BATTLEFIELD_WIDTH, BATTLEFIELD_HEIGHT)
 ## 初始部署参数：双方分别部署在左右两侧，阵线间距由 INITIAL_ARMY_DISTANCE 控制。
+## 地图宽高翻倍后初始距离同步翻倍，保持双方展开空间与接敌节奏。
 ## 所有屏幕战斗创建入口（玩家遭遇、AI 遭遇、多方中途加入）共用这一组参数，
 ## 不允许在其它脚本中写死另一套初始距离。
-const INITIAL_ARMY_DISTANCE: float = 1580.0
+const INITIAL_ARMY_DISTANCE: float = 3160.0
 const SPAWN_MARGIN_X: float = (
 	(BATTLEFIELD_WIDTH - INITIAL_ARMY_DISTANCE) * 0.5
 )

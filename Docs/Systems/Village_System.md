@@ -2,7 +2,7 @@
 
 **场景：** `Scenes/Village/village.tscn`（普通入口）；横板 `Scenes/Village/side_scroll_village.tscn` 保留但不再默认使用
 **控制器：** `Scripts/UI/Village/village_scene.gd`；横板控制器 `side_scroll_village_scene.gd` 保留
-**状态：** 进入/离开、原有 WASD 移动与越界倒计时、玩家表现、村庄头人、数据驱动对话、普通/贵族冒险者候选人、采邑对话入口与共享日志面板已实现；横板村庄文件保留，不参与普通入口与长按 TAB 退出流程；商店、任务、城镇/城堡小场景未实现
+**状态：** 进入/离开、原有 WASD 移动与越界倒计时、玩家表现、村庄头人、数据驱动对话、普通/贵族冒险者候选人、采邑对话入口与共享日志面板已实现；横板村庄文件保留，不参与普通入口与长按 TAB 退出流程；商店、任务未实现；城镇/城堡使用各自独立小场景，见 [Scene_System.md](Scene_System.md)
 
 ---
 
@@ -20,10 +20,11 @@
 | 地点类型 | 当前 `scene_path` |
 |---|---|
 | 村庄 | `res://Scenes/Village/village.tscn` |
-| 城镇 / 城堡 | 空字符串（暂未实现小场景） |
+| 城镇 | `res://Scenes/Town/town.tscn` |
+| 城堡 | `res://Scenes/Castle/castle.tscn` |
 
 - 新游戏由 `WorldInitializer` 为三个村庄写入原有村庄路径。
-- 旧存档缺少 `scene_path` 时回退到 `SceneManager.VILLAGE_SCENE`；若旧存档保存的是横板村庄路径，`WorldMap.enter_village()` 也会重定向到原有村庄。其他自定义地点路径仍优先使用。
+- 新游戏按建筑类型写入对应模板路径。旧存档缺少 `scene_path` 时，`WorldMap.enter_settlement()` 按类型回退到 `VILLAGE_SCENE` / `TOWN_SCENE` / `CASTLE_SCENE`；若旧存档保存的是横板村庄路径，也会重定向到原有村庄。其他自定义地点路径仍优先使用。
 - 后续可逐村替换为不同布局/美术场景，不需要修改 `SettlementData` 结构。
 
 ## 3. 进入与返回
@@ -207,7 +208,7 @@
 | 玩家自有封地采邑征召对话 | 已实现（与大地图共用 `FiefRecruitmentManager`） |
 | 村庄右上角共享世界日志面板 | 已实现 |
 | 村庄商店、普通兵员招募、任务、好感度 | 未实现 |
-| 城镇/城堡独立小场景 | 未实现 |
+| 城镇/城堡独立小场景 | 已实现（各自独立场景与控制器，见 [Scene_System.md](Scene_System.md)） |
 | 村庄碰撞、城门、出口通道 | 未实现 |
 
 ## 11. 家族与地点名称的表现边界（阶段 6 新增）

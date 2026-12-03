@@ -90,6 +90,98 @@ func is_settlement_destroyed(settlement_id: String) -> bool:
 	return settlement != null and settlement.is_destroyed()
 
 
+## 依据世界地图定义中剩余的 Village—Town/Castle 虚线，重建村庄附属关系。
+## 道路是虚线绘制与附属关系的同一静态来源；每个村庄只接受唯一非村庄端点。
+## 0 个或多个端点视为无法确定，保持空归属，由 validate 接口报告，绝不猜测。
+## 可重复调用：每次先清空村庄归属，再按地图配置写入，保证读档与配置一致。
+func apply_village_attachments(definition: WorldMapDefinition) -> void:
+	for settlement: SettlementData in get_all_settlements():
+		settlement.parent_settlement_id = ""
+	if definition == null:
+		return
+	var by_map_key: Dictionary = {}
+	for settlement: SettlementData in get_all_settlements():
+		if not settlement.map_key.is_empty():
+			by_map_key[settlement.map_key] = settlement
+	var parent_keys: Dictionary = definition.get_village_parent_keys()
+	for village_key: String in parent_keys:
+		var village := by_map_key.get(village_key) as SettlementData
+		var parent := by_map_key.get(str(parent_keys[village_key])) as SettlementData
+		if village == null or parent == null:
+			continue
+		if village.settlement_type != SettlementData.SettlementType.VILLAGE:
+			continue
+		if parent.settlement_type == SettlementData.SettlementType.VILLAGE:
+			continue
+		village.parent_settlement_id = parent.settlement_id
+
+
+## 村庄的所属城堡/城镇；非村庄、空归属或目标不存在时返回 null。
+func get_parent_settlement(village_id: String) -> SettlementData:
+	var village := get_settlement(village_id)
+	if village == null \
+			or village.settlement_type != SettlementData.SettlementType.VILLAGE:
+		return null
+	return get_settlement(village.parent_settlement_id)
+
+
+## 某城堡/城镇的附属村庄；没有附属村庄时返回空数组（允许空置）。
+func get_villages_of(settlement_id: String) -> Array[SettlementData]:
+	var result: Array[SettlementData] = []
+	for settlement: SettlementData in get_all_settlements():
+		if settlement.settlement_type == SettlementData.SettlementType.VILLAGE \
+				and settlement.parent_settlement_id == settlement_id:
+			result.append(settlement)
+	return result
+
+
+## 村庄附属关系完整性检查；返回中文错误列表，空列表表示通过。
+func validate_village_attachments() -> Array[String]:
+	var errors: Array[String] = []
+	for settlement: SettlementData in get_all_settlements():
+		if settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+			if not settlement.parent_settlement_id.is_empty():
+				errors.append(
+					"非村庄地点 %s 带有附属关系 %s"
+					% [settlement.display_name, settlement.parent_settlement_id]
+				)
+			continue
+		if settlement.parent_settlement_id.is_empty():
+			errors.append("村庄 %s 没有附属城堡/城镇" % settlement.display_name)
+			continue
+		var parent := get_settlement(settlement.parent_settlement_id)
+		if parent == null:
+			errors.append(
+				"村庄 %s 的附属地点不存在: %s"
+				% [settlement.display_name, settlement.parent_settlement_id]
+			)
+		elif parent.settlement_type == SettlementData.SettlementType.VILLAGE:
+			errors.append(
+				"村庄 %s 归属于村庄 %s，类型非法"
+				% [settlement.display_name, parent.display_name]
+			)
+	return errors
+
+
+## 调试/测试用的只读关系报告。
+func build_village_attachment_report() -> Dictionary:
+	var villages: Dictionary = {}
+	var childless: Array[String] = []
+	for settlement: SettlementData in get_all_settlements():
+		if settlement.settlement_type == SettlementData.SettlementType.VILLAGE:
+			var parent := get_parent_settlement(settlement.settlement_id)
+			villages[settlement.display_name] = (
+				parent.display_name if parent != null else ""
+			)
+		elif get_villages_of(settlement.settlement_id).is_empty():
+			childless.append(settlement.display_name)
+	return {
+		"villages": villages,
+		"parents_without_villages": childless,
+		"errors": validate_village_attachments(),
+	}
+
+
 func to_dict() -> Dictionary:
 	var payload: Dictionary = {}
 	for settlement_id: String in _settlements:

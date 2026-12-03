@@ -3,7 +3,7 @@
 **核心数据：** `Scripts/Systems/Combat/battle_session.gd`、`battle_unit_state.gd`
 **核心逻辑：** `Scripts/Systems/Combat/battle_manager.gd`
 **场景与表现：** `Scripts/UI/Battle/formation_battle_scene.gd`（普通入口，继承 `side_scroll_battle_scene.gd`）、`Scripts/Systems/Combat/unit_actor.gd`、`unit_controller.gd`
-**状态：** 普通战斗入口使用旧 1800×1024 战场 + 战前编队/部署 + 开始后镜头过渡；8 编队槽位、真实成员重分配、点击部署与按兵种 AI 布阵保留；横板卷轴战斗场景保留但不再默认；双方/多方实时战斗、多场 AI 离屏战斗并行、按游戏小时结算的离屏战斗、参数化部署、增援加入既有会话与后方展开、增援提示、360°定向矩形攻击、玩家自由攻击、武器决定攻击距离、实体碰撞、统一攻击规则、多人围攻、控制权转移与观战、双方半场列阵/接敌放松/目标分流/局部避让、克制步态/待机动画、跃马式马腿动画、长矛前后摇与攻击后保持、长矛有效帧伤害结算、受击白闪/受击动作/短暂僵直、统一攻击/命中/僵直事件、骑乘战斗加速、左右手武器独立层级、人物头部/头盔分离、满血隐藏生命条、1920×1080 显示、统一 BattleResult、有效伤害/击杀经验与战后经验奖励、撤退、按 tier 负伤判定、俘虏池分配与玩家战后接收已实现；复杂战术指挥、显式攻击槽位、士气未实现
+**状态：** 普通战斗入口使用 3600×2048 战场 + 战前编队/部署 + 开始后镜头过渡；8 编队槽位、真实成员重分配、点击部署与按兵种 AI 布阵保留；横板卷轴战斗场景保留但不再默认；双方/多方实时战斗、多场 AI 离屏战斗并行、按游戏小时结算的离屏战斗、参数化部署、增援加入既有会话与后方展开、增援提示、360°定向矩形攻击、玩家自由攻击、武器决定攻击距离、实体碰撞、统一攻击规则、多人围攻、控制权转移与观战、双方半场列阵/接敌放松/目标分流/局部避让、克制步态/待机动画、跃马式马腿动画、长矛前后摇与攻击后保持、长矛有效帧伤害结算、受击白闪/受击动作/短暂僵直、统一攻击/命中/僵直事件、骑乘战斗加速、左右手武器独立层级、人物头部/头盔分离、满血隐藏生命条、1920×1080 显示、统一 BattleResult、有效伤害/击杀经验与战后经验奖励、撤退、按 tier 负伤判定、俘虏池分配与玩家战后接收已实现；复杂战术指挥、显式攻击槽位、士气未实现
 
 > 本文是项目实际的战斗系统文档。任务书中提到的 `Battle_System.md` 与本文对应，未另建重复文档。
 
@@ -231,7 +231,7 @@ BattleScene (Node2D)
 - 受击白闪、受击动作与僵直只由 `UnitController.apply_damage()` 在实际扣血后触发；未命中、0 伤害、目标已死亡都不会触发。有效帧前受击/死亡会取消待结算攻击（无伤害）；有效帧后伤害已成立，后续中断不会撤销。
 - 阵营外观通过独立罩袍层区分：现有占位身体贴图的蓝色罩袍区域由 `Shaders/faction_tabard.gdshader` 按阵营着色，黑色描边与白色十字保留；没有为每个阵营复制整套士兵贴图。
 - 长矛使用独立枢轴（48×96 素材，左下角 `(24,18)`；当前 48×96 身体映射到画布 `(9,-14)`）。攻击方向由攻击逻辑给出，长矛旋转到对应世界方向；朝右时由人物整体镜像指向目标。动画只负责时序与有效帧事件，伤害由 `UnitController` 在回调中结算。
-- 伪 Z 排序：`World/Characters` 保留 z_index = 200，但角色之间的顺序不再依赖 YSort 或 CanvasGroup，而由 `BattleScene` 每物理帧按 `BattleUnitState.battle_position.y` 排序全部角色（含尸体），把名次写入 `UnitActor.z_index = rank × SORT_Z_STRIDE`。`UnitActor` 的所有非影子部件仍按 `VisualLayers` 的相对负 z 排列，同一角色的完整视觉因此整体位于其他角色之上或之下。仅靠 YSort 或 CanvasGroup 不足：部件相对负 z 不同，会在不同角色之间形成不同的绝对层级，CanvasGroup 也不会隔离子级 z。实际画布层级 = `Characters.z + UnitActor.z + 部件相对 z`；影子仍由独立的 `World/Shadows` 层负责。
+- 伪 Z 排序：`World/Characters` 保留 z_index = 200，但角色之间的顺序不再依赖 YSort 或 CanvasGroup，而由 `BattleScene` 每物理帧按 `BattleUnitState.battle_position.y` 排序全部角色（含尸体），把名次写入 `UnitActor.z_index = CharacterDepthSort.band_offset(rank)`。`UnitActor` 的所有非影子部件仍按 `VisualLayers` 的相对负 z 排列，同一角色的完整视觉因此整体位于其他角色之上或之下。仅靠 YSort 或 CanvasGroup 不足：部件相对负 z 不同，会在不同角色之间形成不同的绝对层级，CanvasGroup 也不会隔离子级 z。实际画布层级 = `Characters.z + UnitActor.z + 部件相对 z`；影子仍由独立的 `World/Shadows` 层负责。波段常量集中在 `Scripts/Systems/Combat/character_depth_sort.gd`，战斗与城堡/城镇场景共用，不再各自维护一套数值。
 - 当前 `art/` 没有独立缨饰素材，`UnitVisual` 保留 `Plume` 部件插槽，素材缺失时直接跳过。
 - 缺少任何素材时只跳过对应部件，单位仍会正常生成，不影响属性、碰撞、攻击范围与移动。
 
@@ -241,12 +241,13 @@ BattleScene (Node2D)
 
 - 每个 `UnitActor` 仍是完整视觉单元：`UnitVisual` 及其全部人物、头盔、缨饰、罩袍、双腿、左右手武器、盾牌、马匹与马匹部件都在同一个角色根节点下。
 - `BattleScene` 在 `_physics_process` 中收集 `World/Characters` 的全部 `UnitActor`（含尸体），按权威 `BattleUnitState.battle_position.y`（尸体使用冻结位置）升序排列；相同 Y 用稳定节点名打破平局，避免每帧交换名次。
-- 名次 `rank` 从 0（最后排）开始，写入 `UnitActor.z_index = rank × SORT_Z_STRIDE`。`SORT_Z_STRIDE = 72` 大于角色内部非影子层级跨度 70（`RIGHT_HAND_WEAPON = -10` 到 `LEG_LEFT = -80`），因此前一名角色的最低部件仍高于后一名角色的最高部件。
+- 名次 `rank` 从 0（最后排）开始，写入 `UnitActor.z_index = CharacterDepthSort.band_offset(rank) = rank × 80`。`BAND_STRIDE = 80` 大于角色内部非影子层级跨度 70（`RIGHT_HAND_WEAPON = -10` 到 `LEG_LEFT = -80`），因此前一名角色的最低部件仍高于后一名角色的最高部件。
 - 内部遮挡关系保持不变：右手武器 → 马头 → 头盔/缨饰 → 人头 → 左手武器 → 身体/罩袍 → 马鞍 → 马腿 → 马身 → 左腿。不为单件武器/盾牌单独排序，也不通过固定某张贴图的 z 值修补遮挡。
 - 角色移动、转身、受击、倒地、尸体留存与淡出期间，只有角色根节点的 z 波段整体移动；排序基准始终是角色脚底世界坐标，倒地姿态与淡出不改变名次或内部层级。
-- 名次上限为 54（受引擎 z 范围与 `Characters.z = 200` 限制）；超出时钳制并在首次越界时告警，避免静默产生交叉层级。
+- 名次上限为 48（`CharacterDepthSort.MAX_RANK`，受引擎 z 范围与 `Characters.z = 200` 限制）；超出时钳制并在首次越界时告警，避免静默产生交叉层级。
+- 装备层允许配置 `visual_layer` 覆盖默认层，但 `HumanVisual` 会把它钳制到 `[LEG_LEFT, RIGHT_HAND_WEAPON]`，即角色内部非影子带内；`0` 表示使用槽位默认层。这样单件装备无论怎么配置都不会跳出角色整体波段。
 - 影子仍位于 `World/Shadows`（z_index = 100），不参与角色整体排序，也不会随尸体淡出而影响其他角色。
-- 验证：`battle_corpse_visual_test` 对每个角色的全部非影子部件做两两比较；窗口探针 `Tests/_debug/sort_probe.tscn` 用真实骑乘/步兵模型做像素级遮挡对比（波段方案 0 处穿插，旧方案可复现穿插）。
+- 验证：`battle_corpse_visual_test` 对每个角色的全部非影子部件做两两比较；`character_depth_sort_test` 覆盖步兵/步兵、骑兵/骑兵、步兵/骑兵、移动、转向、攻击、倒地、密集人群与影子分离；窗口探针 `Tests/_debug/sort_probe.tscn` 用真实骑乘/步兵模型做像素级遮挡对比（波段方案 0 处穿插，旧方案可复现穿插）。
 
 **死亡表现状态机**
 
@@ -364,14 +365,14 @@ BattleScene (Node2D)
   - 步兵 `BATTLE_MOVE_SPEED_MULTIPLIER = 0.6`：民兵 60→36；职业步兵 55→33；玩家角色 75→45（保持不变）；
   - 骑乘 `BATTLE_MOUNTED_MOVE_SPEED_MULTIPLIER = 0.84`：民兵 85→71.4；职业步兵 80→67.2；玩家角色 100→84；
   - 只影响战斗场景，不修改 UnitConfig 或 `UnitData.move_speed`，也不影响大地图 `PartyData.movement_speed`。
-- 战场有效区域为 `BATTLEFIELD_WIDTH = 1800` × `BATTLEFIELD_HEIGHT = 1024`（约旧 1280×720 的 2 倍）；士兵像素、动画比例与相机 960×540 视野不变。
-- 初始部署集中参数化：`INITIAL_ARMY_DISTANCE = 1580`、`SPAWN_MARGIN_X = (1800 - 1580) / 2 = 110`、`INITIAL_DEPLOYMENT_DISTANCE = 1580`；多侧部署复用同一套常量，不改变双方内部阵型与 Party Lane。
+- 战场有效区域为 `BATTLEFIELD_WIDTH = 3600` × `BATTLEFIELD_HEIGHT = 2048`（旧 1280×720 的 4 倍，也是上一版 1800×1024 的 2 倍）；士兵像素、动画比例、移动速度、相机 960×540 视野与最大缩放值不变。
+- 初始部署集中参数化：`INITIAL_ARMY_DISTANCE = 3160`、`SPAWN_MARGIN_X = (3600 - 3160) / 2 = 220`、`INITIAL_DEPLOYMENT_DISTANCE = 3160`；多侧部署复用同一套常量，不改变双方内部阵型与 Party Lane。地图扩大后双方部署区域、初始距离与增援后方基准同步按新尺寸计算。
 - 实体碰撞：
   - `UnitController.MIN_BODY_DISTANCE = 28`，在 tick/player_tick 开始处执行 2 次最小间距推开；
   - 与局部避让（Separation）协同；局部避让负责提前调整方向，硬间距作为最后空间约束；
   - 死亡单位跳过，不阻挡其他单位；碰撞不改变伤害、攻击范围或队形目标。
 - 屏幕显示：项目窗口/Viewport 1920×1080，Stretch 关闭（原生像素）；战斗相机通过 `SceneCameraRig` 使用统一视野基准 `960×540`（1920×1080 下为 2 倍缩放），并向下偏移 30；大地图相机默认 1.5 倍。
-- 战斗摄像机默认平滑跟随当前玩家控制单位；切换控制权后自动跟随新单位；观战时保持当前位置。`F` 切换自由视角，WASD/方向键移动镜头，自由视角不移动角色；镜头受战场 `1800×1024` 边界限制。
+- 战斗摄像机默认平滑跟随当前玩家控制单位；切换控制权后自动跟随新单位；观战时保持当前位置。`F` 切换自由视角，WASD/方向键移动镜头，自由视角不移动角色；镜头受战场 `3600×2048` 边界限制。
 
 ### 4.4 玩家角色与当前控制权
 
@@ -612,7 +613,7 @@ BattleScene (Node2D)
 | 武器攻击距离 | 已实现（WEAPON.weapon_attack_range 覆盖单位基础射程；长矛前向 +6） |
 | 单次攻击单目标 | 已实现（矩形内只选一个；其他目标不受伤） |
 | 实体碰撞 | 已实现（最小中心间距 28 + 局部避让；死亡单位不阻挡） |
-| 战斗降速 / 初始部署 | 已实现（步兵 0.6、骑乘 0.84；战场 1800×1024、阵线间距 1580、边距 110） |
+| 战斗降速 / 初始部署 | 已实现（步兵 0.6、骑乘 0.84；战场 3600×2048、阵线间距 3160、边距 220） |
 | 1920×1080 / 战斗相机 | 已实现（原生 Viewport；战斗相机 2 倍缩放） |
 | 步兵/骑兵待机/移动动画 | 已实现（腿部挂载身体并继承整体变换；马身整体跃动为主且幅度下调、马腿辅助动作适度增大；骑马影子随抬升轻微缩小/变淡） |
 | 控制权转移 / 观战 | 已实现（存活友军列表、本地 SceneTime 暂停；列表区分骑乘） |
@@ -627,7 +628,7 @@ BattleScene (Node2D)
 | 受击动作 | 已实现（`UpperBody` 短促后仰，按朝向镜像换算，0.18s 后自动恢复，不残留偏移） |
 | 受击僵直 | 已实现（0.24s 统一时长；停止移动、不能启动新攻击；连续受击刷新不叠加；死亡优先） |
 | 攻击/命中/僵直事件 | 已实现（`unit_attack_started` / `unit_hit` / `unit_staggered`，复用 EventBus） |
-| 完整角色动态层级 | 已实现（`BattleScene` 每物理帧按脚底 Y 排序全部角色并写入 `UnitActor` z 波段；内部 `VisualLayers` 相对层级不变；不按单件武器排序；CanvasGroup 方案已验证无效并移除） |
+| 完整角色动态层级 | 已实现（共享 `CharacterDepthSort`：每物理帧按脚底 Y 排序全部角色并写入 z 波段，波段间隔 80、名次上限 48；内部 `VisualLayers` 相对层级不变；装备层钳制在非影子带内；不按单件武器排序；CanvasGroup 方案已验证无效并移除） |
 | 死亡倒地 / 尸体留存 / 淡出 | 已实现（`FALLING → LINGERING → FADING → queue_free`；`CorpseConfig` 统一时长；尸体留在 Characters 参与 Y 排序） |
 | 尸体完整图层淡出 | 已实现（`modulate.a` 覆盖人物/装备/武器/马匹；独立影子基础透明度同步；材质实例不共享） |
 | 人物/骑马影子互斥 | 已实现（按骑乘状态切换） |
@@ -876,14 +877,14 @@ share_i = floor(P * N_i / N)
 ### 18.1 入口与复用边界
 
 - 普通战斗入口使用 `SceneManager.FORMATION_BATTLE_SCENE`；`BATTLE_SCENE` 与 `SIDE_SCROLL_BATTLE_SCENE` 常量保留。
-- `FormationBattleScene` 关闭横板布局，恢复旧 `BattleScene` 的 1800×1024 战场、`_spawn_position()`、`_draw()` 与默认自动索敌范围。
+- `FormationBattleScene` 关闭横板布局，沿用 `BattleScene` 的 3600×2048 战场、`_spawn_position()`、`_draw()` 与默认自动索敌范围。
 - 继续使用同一 `BattleSession`、`BattleUnitState`、`BattleManager`、`UnitController`、`UnitActor`、`ProjectileManager` 与 `BattleResultData`。
 - 不复制 `UnitData`，不修改装备、经验、生命值、伤害、攻击间隔、移动速度、伤亡或结算规则。
 - 战前编队、部署、编队标记与锁定逻辑复用 `SideScrollBattleScene`，只通过可覆写布局接口切换坐标与边界。
 
 ### 18.2 战场与战前镜头
 
-- 战场恢复 1800×1024；战前自由镜头中心位于战场左侧约 1/4 处，友方部署区仍为左半场。
+- 战场为 3600×2048；战前自由镜头中心位于战场左侧约 1/4 处，友方部署区仍为左半场。
 - 战前 `_scene_paused = true`：单位已生成但不推进 AI、箭矢、索敌或胜负判定。
 - 战前 WASD 只移动自由镜头，滚轮缩放 0.5–2.5；点击“开始战斗”后解除暂停并触发镜头过渡。
 - 战前数字键 1–8 或点击编队标记选择编队；左键点击战场左侧部署；`Escape` 取消选择。

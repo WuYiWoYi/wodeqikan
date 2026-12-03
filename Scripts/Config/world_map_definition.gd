@@ -26,6 +26,8 @@ extends Resource
 ## 政治所有权不在这里配置；只有 WorldInitializer 明确指定的旧归属才写入。
 @export var settlements: Array[Dictionary] = []
 ## 道路：每条为 PackedStringArray([起点 key, 终点 key])。
+## 当前地图上每条道路都是一条村庄—城堡/城镇虚线，并作为村庄附属关系的
+## 唯一静态依据；不要在运行时另行维护一份独立的附属连接表。
 @export var roads: Array[PackedStringArray] = []
 
 ## 时间标定：参考图中最近的两个地点距离（像素）与期望旅行时间（游戏小时）。
@@ -130,6 +132,102 @@ func get_world_roads() -> Array[Dictionary]:
 			"to": get_settlement_world_position(to_key),
 		})
 	return result
+
+
+## 从 roads 推导唯一村庄附属关系，返回 { 村庄 key: 城堡/城镇 key }。
+## 村庄必须恰好连接一个非村庄地点；连接 0 个或多个时不做猜测，
+## 不放入结果，由 get_village_attachment_issues() 报告。
+func get_village_parent_keys() -> Dictionary:
+	var types := _settlement_type_by_key()
+	var candidates := _village_parent_candidates(types)
+	var result: Dictionary = {}
+	for village_key: String in candidates:
+		var parent_keys: Array = candidates[village_key] as Array
+		if parent_keys.size() == 1:
+			result[village_key] = str(parent_keys[0])
+	return result
+
+
+## 检查道路中的村庄附属连接是否存在非法或无法唯一确定的情况。
+## 返回中文说明列表；空列表表示地图虚线可以一一映射为村庄附属关系。
+func get_village_attachment_issues() -> Array[String]:
+	var issues: Array[String] = []
+	var types := _settlement_type_by_key()
+	var candidates := _village_parent_candidates(types)
+	for road: PackedStringArray in roads:
+		if road.size() < 2:
+			issues.append("道路端点不足两个")
+			continue
+		var from_key: String = road[0]
+		var to_key: String = road[1]
+		if from_key == to_key:
+			issues.append("道路连接了同一地点: %s" % from_key)
+			continue
+		if not types.has(from_key) or not types.has(to_key):
+			issues.append("道路端点不存在: %s - %s" % [from_key, to_key])
+			continue
+		var from_village: bool = int(types[from_key]) \
+			== int(SettlementData.SettlementType.VILLAGE)
+		var to_village: bool = int(types[to_key]) \
+			== int(SettlementData.SettlementType.VILLAGE)
+		if from_village and to_village:
+			issues.append("村庄连接到村庄: %s - %s" % [from_key, to_key])
+		elif not from_village and not to_village:
+			issues.append(
+				"城镇/城堡之间保留虚线，不属于村庄附属关系: %s - %s"
+				% [from_key, to_key]
+			)
+	for value: Dictionary in settlements:
+		if int(value.get("type", -1)) != int(SettlementData.SettlementType.VILLAGE):
+			continue
+		var key: String = str(value.get("key", ""))
+		var parents: Array = candidates.get(key, []) as Array
+		if parents.is_empty():
+			issues.append("村庄没有任何附属虚线: %s" % key)
+		elif parents.size() > 1:
+			issues.append(
+				"村庄连接了多个城堡/城镇，无法唯一确定归属: %s -> %s"
+				% [key, ", ".join(PackedStringArray(parents))]
+			)
+	return issues
+
+
+func _settlement_type_by_key() -> Dictionary:
+	var types: Dictionary = {}
+	for value: Dictionary in settlements:
+		types[str(value.get("key", ""))] = int(value.get("type", -1))
+	return types
+
+
+## 收集村庄端点的非村庄邻居；仍保留原始道路对，供异常报告使用。
+func _village_parent_candidates(types: Dictionary) -> Dictionary:
+	var candidates: Dictionary = {}
+	for road: PackedStringArray in roads:
+		if road.size() < 2:
+			continue
+		var from_key: String = road[0]
+		var to_key: String = road[1]
+		if not types.has(from_key) or not types.has(to_key):
+			continue
+		var from_village: bool = int(types[from_key]) \
+			== int(SettlementData.SettlementType.VILLAGE)
+		var to_village: bool = int(types[to_key]) \
+			== int(SettlementData.SettlementType.VILLAGE)
+		if from_village and not to_village:
+			_append_candidate(candidates, from_key, to_key)
+		elif to_village and not from_village:
+			_append_candidate(candidates, to_key, from_key)
+	return candidates
+
+
+static func _append_candidate(
+	candidates: Dictionary, village_key: String, parent_key: String
+) -> void:
+	if not candidates.has(village_key):
+		candidates[village_key] = [] as Array
+	var parents: Array = candidates[village_key] as Array
+	if not parents.has(parent_key):
+		parents.append(parent_key)
 
 
 func _scale_points(points: PackedVector2Array) -> PackedVector2Array:

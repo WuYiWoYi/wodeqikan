@@ -2,7 +2,7 @@
 
 **核心数据：** `Scripts/Entities/Settlement/settlement_data.gd`
 **核心逻辑：** `Scripts/Core/World/settlement_manager.gd`
-**状态：** 数据仓储、地图图标、基础交互面板、村庄小场景入口、封地归属、采邑储备、冒险者候选人、村庄/城镇市场入口、村庄特产/户数/经济状态、城镇酒馆入口、城堡人口与驻军初始化和双向调动已实现
+**状态：** 数据仓储、地图图标、基础交互面板、村庄/城镇/城堡独立小场景入口、封地归属、采邑储备、冒险者候选人、村庄/城镇市场入口、村庄特产/户数/经济状态、城镇酒馆入口、城堡人口与驻军初始化、城镇巡逻守军与双向调动已实现
 
 ---
 
@@ -17,7 +17,7 @@
 | `faction_id` | 所属阵营 |
 | `family_id` | 视觉家族 `FAMILY_*`；用于徽章、名称与外观 |
 | `owner_house_id` | 政治家族 `HOUSE_*`；封地归属与征召授权的唯一权威，空字符串表示无主 |
-| `scene_path` | 该地点小场景路径；旧存档/城镇/城堡为空 |
+| `scene_path` | 该地点小场景路径；新游戏按类型写入村庄/城镇/城堡模板，旧存档为空时按类型回退 |
 | `population` | 人口；采邑征召成本与补充周期因子。城堡新档/旧档初始化一次为 80–120 |
 | `population_initialized` | 城堡人口是否已完成一次性初始化；持久化，避免读档重复随机 |
 | `garrison_initialized` | 城堡驻军是否已完成一次性初始化；持久化，避免读档重复生成 |
@@ -32,6 +32,7 @@
 | `garrison_unit_ids` | 驻军单位 ID |
 | `is_under_siege` | 是否被围城 |
 | `map_key` | 大地图定义的稳定地点 key；用于匹配村庄特产配置，旧存档缺失时按显示名回退 |
+| `parent_settlement_id` | 村庄所属城堡/城镇的运行时 `settlement_id`；由 `SettlementManager` 依据地图虚线唯一推导，仅村庄使用，空表示未确定 |
 | `households` | 村庄户数；决定村庄动态库存上限。旧存档缺失时以 `population` 为占位默认值 |
 | `village_specialty_item_ids` | 村庄特产物品 ID 列表；由 `VillageSpecialtyConfig` 按 `map_key` 配置，旧存档自动补齐 |
 | `economic_state` | `NORMAL` / `DESTROYED`；破坏村庄停止产出与补货但保留库存 |
@@ -45,6 +46,9 @@
 - 依据 `IdGenerator` 创建地点，ID 格式 `SETTLEMENT_000001`。
 - 按 ID 查询/删除地点。
 - `to_dict()` / `load_from_dict()` 存档序列化。
+- `apply_village_attachments(definition)`：依据 `WorldMapDefinition.roads` 中剩余的村庄—城堡/城镇虚线，重建 `parent_settlement_id`；0 个或多个候选端点时保持为空，不猜测。
+- `get_parent_settlement(village_id)` / `get_villages_of(settlement_id)`：只读查询，城堡与城镇允许没有附属村庄。
+- `validate_village_attachments()` / `build_village_attachment_report()`：完整性检查与调试报告。
 - 不负责地图图标、交互面板或地点模拟。
 
 初始地点以 `Data/WorldMap/world_map_definition.tres` 为唯一来源：当前共 61 个（36 村庄、8 城镇、17 城堡），坐标由参考图像素 × 5 得到。地点 ID 由 `IdGenerator` 按创建顺序生成，不在文档中固定。
@@ -85,8 +89,8 @@
               → 打开左侧交互面板
   → 显示名称、类型
   → 村庄：显示“进入村庄” + “购买补给” + “离开地点”
-  → 城镇：显示“交易市场” + “离开地点”
-  → 城堡：只显示“离开地点”
+  → 城镇：显示“进入城镇” + “交易市场” + “离开地点”
+  → 城堡：显示“进入城堡” + “离开地点”
 ```
 
 触发检测位于大地图场景控制器：
@@ -109,7 +113,7 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
 - 城堡围城与攻防。
 - 接取任务。
 - NPC 对话。
-- 进入实际小场景（Town/Castle）。
+- 城镇/城堡小场景内容扩展（市民日程、攻城流程）。
 - 地点归属变更。
 
 每项功能都必须：
@@ -119,37 +123,44 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
 - 在离开时成对移除；
 - 更新本文件与存档结构。
 
-## 4. 进入小场景（阶段 6 已实现）
+## 4. 进入小场景（已实现）
 
 ```text
-交互面板选择“进入村庄”
-  → WorldMap.enter_village(settlement_id)
-      ├── 校验 settlement_type == VILLAGE 与 scene_path 存在
+交互面板选择“进入村庄/进入城镇/进入城堡”
+  → WorldMap.enter_settlement(settlement_id)
+      ├── 校验地点存在、解析场景路径（空路径按类型回退）
       ├── 记录 current_settlement_id / 进入前基础倍率
       ├── push_pause(small_scene) → pop_pause(ui_panel)
       └── SceneManager.change_scene(scene_path)
-  → VillageScene：WorldTime = 0，SceneTime = 1.0
+  → 对应小场景：WorldTime = 0，SceneTime = 1.0
 ```
 
-- 三个村庄当前共用 `res://Scenes/Village/village.tscn`；每个 `SettlementData.scene_path` 独立保存，后续可逐村替换。
-- 返回大地图时恢复进入前基础倍率，并写入一次性地点交互锁，避免玩家站在村口时立即重开面板。
-- 城镇/城堡尚未接入小场景。
+| 地点类型 | 场景 | 控制器 |
+|---|---|---|
+| 村庄 | `Scenes/Village/village.tscn` | `Scripts/UI/Village/village_scene.gd` |
+| 城镇 | `Scenes/Town/town.tscn` | `Scripts/UI/Town/town_scene.gd` |
+| 城堡 | `Scenes/Castle/castle.tscn` | `Scripts/UI/Castle/castle_scene.gd` |
 
-详见 [Village_System.md](Village_System.md)。
+- 新游戏由 `WorldInitializer` 按类型写入模板路径；旧存档 `scene_path` 为空时 `enter_settlement()` 按类型回退到村庄/城镇/城堡模板，横板村庄旧路径重定向到普通村庄。
+- 返回大地图时恢复进入前基础倍率，并写入一次性地点交互锁，避免玩家站在地点入口时立即重开面板。
+- `enter_village()` 保留为兼容包装，仅校验 VILLAGE 后转调 `enter_settlement()`。
+
+详见 [Village_System.md](Village_System.md) 与 [Scene_System.md](Scene_System.md)。
 
 ## 5. 驻军
 
 - `garrison_unit_ids` 与 `PartyManager` 的成员关系类似，但驻军不随部队移动。
 - 驻军单位仍使用 `UnitData`，`current_party_id` 为空；单位仍由 `UnitManager` 持有。
-- `GarrisonManager` 是城堡人口与驻军成员列表的唯一写入者，由 `WorldContext` 装配。
-- 新世界与旧存档加载后，缺少数据的城堡一次性补 80–120 人口、15–25 名驻军；已初始化标记为真时不再重复生成。驻军构成为步兵 55–65%、弓手 30–40%、骑兵不超过总人数 5%。
-- 只有城堡拥有驻军；城堡不参与采邑征召，也没有冒险者候选人。
+- `GarrisonManager` 是城堡/城镇人口与驻军成员列表的唯一写入者，由 `WorldContext` 装配。
+- 新世界与旧存档加载后，缺少数据的城堡一次性补 80–120 人口、15–25 名驻军；城镇一次性补 5–8 名巡逻守军；已初始化标记为真时不再重复生成。驻军构成为步兵 55–65%、弓手 30–40%、骑兵不超过总人数 5%（城镇人数少，通常没有骑兵）。
+- 只有城堡与城镇拥有驻军；村庄没有驻军，也不参与采邑征召之外的军事管理。小场景只读取这些真实单位，不创建第二套人数，进入/离开场景不增减驻军。
 - 管理权限只依据 `owner_house_id == player_house_id`，不使用关系度或名称推断；仅玩家自己的部队可参与调动。
 - 双向调动只改变成员关系与 `faction_id`，保留等级、经验、生命、装备和外观；不复制、不删除单位，不能存入部队领袖或俘虏。
 - 驻军管理界面左右总览只展示步兵/远程/骑兵三类人数（按 `UnitConfig.unit_class` 统计，为 0 也保留）；每个士兵条目左侧复用 `PartyUnitThumbnail` 的真实角色美术，点击缩略图与勾选框命中同一调动选择。
 - 建筑信息面板顶部的驻扎部队改为统一 96×96 正方形 Panel、80×80 等比图标，城堡驻军使用所属家族旗帜；普通悬浮显示名称/类型/人数，按住 ALT 显示步兵/远程/骑兵构成，鼠标离开或地点面板关闭时隐藏。
 - 玩家部队的人数上限当前未实现，`GarrisonManager.get_party_member_capacity()` 保留为未来容量系统的接入点。
-- 驻军每日工资由城堡所属家族的有效经济成员平均分摊；无有效成员时依次使用家族金库、王国金库，短缺写入世界日志。
+- 驻军每日工资由城堡/城镇所属家族的有效经济成员平均分摊；无有效成员时依次使用家族金库、王国金库，短缺写入世界日志。
+- 驻军管理界面与双向调动仍只对城堡开放（`can_manage_garrison()` 只接受 CASTLE）；城镇守军用于场景巡逻展示。
 - 城堡攻防阶段再实现战斗与归属变更。
 
 ## 6. 地点模拟
@@ -158,7 +169,7 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
 
 - `FiefRecruitmentManager.tick()`：按人口/繁荣度调整的周期补充采邑储备。
 - `AdventurerRecruitmentManager.tick()`：按固定周期向村庄候选人池补充冒险者。
-- `GarrisonManager.update_daily()`：每个游戏日结算一次城堡驻军工资。
+- `GarrisonManager.update_daily()`：每个游戏日结算一次城堡/城镇驻军工资。
 - 以上都只由 `WorldSimulation` 调用，暂停时不推进。
 
 仍不模拟：
@@ -177,19 +188,19 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
 | `SettlementData` 与序列化 | 已实现 |
 | `SettlementManager` | 已实现并接入 `WorldContext` |
 | 大地图标记 | 已实现（程序绘制村庄/城堡/城镇） |
-| 交互面板 | 已实现（名称/类型/离开；村庄提供进入与购买补给，城镇提供交易市场） |
+| 交互面板 | 已实现（名称/类型/离开；村庄提供进入与购买补给，城镇提供进入与交易市场，城堡提供进入） |
 | 触发停止与暂停 | 已实现 |
-| 村庄小场景进入/返回 | 已实现（scene_path + small_scene 暂停 + 返回锁） |
+| 小场景进入/返回 | 已实现（scene_path + small_scene 暂停 + 返回锁，村庄/城镇/城堡通用） |
 | 村庄购买补给入口 | 已实现（大地图按钮 + 村长对话，面包/草料） |
 | 市场入口 | 已实现（村庄与城镇显示，城堡不显示；按地点类型判断，名称不参与） |
 | 村庄/城镇市场库存 | 已实现（`MarketManager`，按地点独立存档；城堡无市场） |
-| 城镇/城堡小场景 | 未实现 |
+| 城镇/城堡小场景 | 已实现（独立场景与控制器；城镇四角塔楼/两处连续楼梯/四边出口与商人/奴隶贩子/市民，城堡围墙/城门/两处连续楼梯/城墙顶部/四边出口与守军展示） |
 | 封地归属 `owner_house_id` | 已实现（2026-11-27 起只归属家族；读档校验家族存在） |
 | 地点层级 1/2/3 与仅村庄征召 | 已实现（阶段 8） |
 | 采邑储备/补充/税收缓存 | 已实现（`FiefRecruitmentManager`） |
 | 冒险者候选人 | 已实现（`AdventurerRecruitmentManager`） |
 | 城堡人口 | 已实现（新档/旧档一次性初始化 80–120，持久化） |
-| 驻军 | 已实现（`GarrisonManager`；初始化、双向调动、每日工资结算） |
+| 驻军 | 已实现（`GarrisonManager`；城堡 15–25 人、城镇 5–8 人初始化，城堡双向调动，每日工资结算） |
 | 城堡驻军管理入口 | 已实现（仅城堡所属家族；双栏界面） |
 | 人口/繁荣度自然变化与每日税收扣除 | 未实现 |
 
@@ -238,7 +249,7 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
   3. 打开独立 `MarketPanel`，隐藏地点面板；
   4. 继续持有同一个 `PAUSE_REASON_UI_PANEL` 暂停原因，世界保持暂停。
 - 市场关闭/取消后恢复地点面板，不擅自恢复 1x/2x；只有玩家离开地点时才成对释放 `ui_panel`。
-- 市场面板是屏幕覆盖层，不切换 Town 场景；`Scenes/Town/town.tscn` 仍保持空场景占位。
+- 市场面板是屏幕覆盖层，在市场入口调用时不切换 Town 场景；城镇小场景内的商人仍是同一 `MarketPanel` 的场景入口。
 - 村庄市场出售基础面包/草料与本村特产（猪特产同时出售肉），城镇市场按 `scope` 出售面包/草料/马匹；库存按地点独立持久化，读档不会补满已售罄商品，村庄只在每日 00:00 按动态上限补货。
 - 市场库存与交易规则见 [Inventory_Economy_System.md](Inventory_Economy_System.md) 第 4.3 节。
 

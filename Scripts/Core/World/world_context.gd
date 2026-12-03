@@ -809,6 +809,14 @@ func load_from_save_data(save: SaveData) -> bool:
 	if village_specialty_config != null:
 		for settlement: SettlementData in settlement_manager.get_all_settlements():
 			village_specialty_config.apply_defaults(settlement)
+	# 村庄附属关系是固定地图配置：读档后按当前 roads 重新推导，
+	# 旧存档缺失字段时自动补齐，配置变化不会被旧存档中的过期关系覆盖。
+	# 旧尺寸存档已回退到旧矩形地图，不套用新地图的村庄附属。
+	if world_map_definition != null \
+			and world_size == world_map_definition.get_world_size():
+		settlement_manager.apply_village_attachments(world_map_definition)
+		for message: String in settlement_manager.validate_village_attachments():
+			push_warning("[WorldContext] %s" % message)
 	# 市场库存按村庄/城镇独立恢复；旧存档缺失时 ensure_markets() 只补初始库存。
 	market_manager.load_from_dict(save.markets)
 	if not market_manager.ensure_markets():

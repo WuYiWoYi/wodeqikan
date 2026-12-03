@@ -22,6 +22,10 @@ var display_name: String = ""
 ## 大地图定义中的稳定 key；用于恢复特产配置，不参与位置/所有权判断。
 var map_key: String = ""
 var settlement_type: SettlementType = SettlementType.VILLAGE
+## 村庄所属城堡/城镇的运行时 settlement_id；仅村庄使用，空表示未确定。
+## 唯一写入者是 SettlementManager.apply_village_attachments()：依据
+## WorldMapDefinition.roads 中剩余的村庄—城堡/城镇虚线推导，其他系统只读。
+var parent_settlement_id: String = ""
 
 var world_position: Vector2 = Vector2.ZERO
 var faction_id: String = ""
@@ -144,6 +148,7 @@ func to_dict() -> Dictionary:
 		"display_name": display_name,
 		"map_key": map_key,
 		"settlement_type": int(settlement_type),
+		"parent_settlement_id": parent_settlement_id,
 		"world_position": [world_position.x, world_position.y],
 		"faction_id": faction_id,
 		"family_id": family_id,
@@ -183,6 +188,8 @@ static func from_dict(data: Dictionary) -> SettlementData:
 	settlement.settlement_type = int(
 		data.get("settlement_type", SettlementType.VILLAGE)
 	) as SettlementType
+	# 旧存档没有附属关系字段：保持为空，由 SettlementManager 依据地图配置回填。
+	settlement.parent_settlement_id = str(data.get("parent_settlement_id", ""))
 	settlement.world_position = _read_vector2(data.get("world_position", []))
 	settlement.faction_id = str(data.get("faction_id", ""))
 	settlement.family_id = str(data.get("family_id", ""))

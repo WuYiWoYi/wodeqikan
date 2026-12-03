@@ -389,14 +389,17 @@ func _test_chase_suppression() -> void:
 			_village.scene_path == SceneManager.VILLAGE_SCENE,
 			"村庄关联原有独立场景配置"
 		)
-		_check(_castle.scene_path.is_empty(), "城堡暂不关联小场景")
+		_check(
+			_castle.scene_path == SceneManager.CASTLE_SCENE,
+			"城堡关联独立城堡场景"
+		)
 		var leave_button := _map.find_child(
 			"SettlementLeaveButton", true, false
 		) as Button
 		if leave_button != null:
 			leave_button.pressed.emit()
 
-	# 城堡同样必须先移动再打开，但不提供村庄入口。
+	# 城堡同样必须先移动再打开，并提供独立城堡入口。
 	_player.world_position = _castle.world_position + Vector2(-600.0, 0.0)
 	_player.target_position = _player.world_position
 	_player.movement_state = PartyData.MovementState.IDLE
@@ -416,8 +419,10 @@ func _test_chase_suppression() -> void:
 		var enter_button := _map.find_child(
 			"SettlementEnterButton", true, false
 		) as Button
-		_check(enter_button != null and not enter_button.visible,
-			"城堡面板不提供进入村庄入口")
+		_check(enter_button != null and enter_button.visible,
+			"城堡面板提供进入城堡入口")
+		if enter_button != null:
+			_check(enter_button.text == "进入城堡", "城堡入口文字正确")
 		var leave_button := _map.find_child(
 			"SettlementLeaveButton", true, false
 		) as Button
@@ -425,17 +430,25 @@ func _test_chase_suppression() -> void:
 			leave_button.pressed.emit()
 
 	# 主动点击目标部队后仍保留原对话逻辑；普通路过不再自动弹窗。
+	# 目标若为领主部队，会进入领主对话面板而不是普通部队面板。
 	_player.focus_party_id = _ally.party_id
 	_player.movement_state = PartyData.MovementState.IDLE
 	_ally.world_position = _player.world_position
 	_map.call("_check_party_interaction")
-	_check(party_panel.visible, "主动点击目标部队后打开对话")
+	var encounter_panel := _map.find_child(
+		"EncounterDialoguePanel", true, false
+	) as EncounterDialoguePanel
+	var dialogue_opened: bool = party_panel.visible \
+		or (encounter_panel != null and encounter_panel.visible)
+	_check(dialogue_opened, "主动点击目标部队后打开对话")
 	if party_panel.visible:
 		var leave_button := _map.find_child(
 			"PartyLeaveButton", true, false
 		) as Button
 		if leave_button != null:
 			leave_button.pressed.emit()
+	elif encounter_panel != null and encounter_panel.visible:
+		encounter_panel.close()
 
 
 func _find_label_with_prefix(root: Node, prefix: String) -> Label:

@@ -1445,6 +1445,7 @@
 **原因：** 场景切换必须保留权威数据，且返回村口时不能立刻重开地点面板；暂停原因栈与一次性锁能分别解决“切换期间恢复运行”和“返回后重复弹窗”。武器表现隐藏放在 `UnitVisual`，可以从结构上保证不改装备。
 
 **影响：** 城镇/城堡小场景未实现；村庄无碰撞/城门/出口通道。返回后玩家停在村口，需要重新下达移动指令。
+**2026-12-03 更新：** 城镇/城堡已各自拥有独立小场景并通过统一的 `WorldMap.enter_settlement()` 进入；村庄仍无碰撞/城门/出口通道。本条其余内容仍是当前规则。
 
 ---
 
@@ -3053,7 +3054,7 @@
 ## D166 · 角色整体动态排序由战斗场景写入 z 波段，CanvasGroup 方案废弃
 
 **日期：** 2026-11-26
-**状态：** 已确定
+**状态：** 已确定（“角色整体 z 波段、内部相对层级不变”的原则仍有效；具体数值与实现已由 D180 取代：波段间隔 80、名次上限 48，战斗与城堡/城镇共用 `CharacterDepthSort`。本条中的 `SORT_Z_STRIDE = 72`、上限 54 不再有效）
 
 **决策：**
 
@@ -3317,3 +3318,37 @@
 **原因：** 若玩家经济逻辑散落在家族税收/贡金支付/贡金收入三处，容易产生“某处漏算玩家”或“玩家同时按旧家族和新家族领取”。统一成员查询把政治归属解析集中到一处；金币按账户分流而不是另建玩家经济对象，避免出现与现有金币/背包无关的平行资源。声望同理，玩家与 NPC 各有一个字段，避免双写。
 
 **影响：** `FamilyEconomyManager`、`WorldContext`、`WorldInitializer`、`IdentityDefinition`、`PlayerProfile`、`LordData` / `NobleData`、`PrestigeConfig`、`Data/Prestige/prestige_config.tres`、`Data/Identity/Identities/*.tres`、`WorldMap` 左上角 UI、Schema v13、相关测试与系统文档。
+
+## D180 · 角色整体深度排序统一为共享 z 波段
+
+**日期：** 2026-12-03
+**状态：** 已确认
+
+**决策：**
+
+- 每个角色只占一个 z 波段，波段分配由 `Scripts/Systems/Combat/character_depth_sort.gd` 唯一实现；战斗 `UnitActor` 与城堡/城镇 `UnitVisual` 共用 `BAND_STRIDE = 80`、`MAX_RANK = 48`、`CHARACTER_BASE_Z = 200`、`SHADOW_LAYER_Z = 100`，不再各自维护排序数值。
+- `BAND_STRIDE` 必须严格大于内部非影子层级跨度（`RIGHT_HAND_WEAPON = -10` 到 `LEG_LEFT = -80`，跨度 70），保证任一角色最低部件仍高于后一名角色的最高部件。
+- 排序基准是角色脚底 Y；相同 Y 用稳定节点名打破平局。角色数量超过 49 时把名次均匀压缩到 0–48 共 49 个档位，不产生重叠波段。
+- 影子是唯一脱离角色整体的部分：场景把它们移到独立影子层（z = 100），影子部件相对 z = -99，最终恒为 1。非影子部件（人物、装备、武器、盾牌、马匹）全部留在角色根节点下。
+- 装备 `visual_layer` 覆盖值由 `HumanVisual` 钳制在 `[LEG_LEFT, RIGHT_HAND_WEAPON]`；`0` 表示槽位默认层，不允许单件装备跳出角色波段。
+- 禁止用单张贴图 z 值、局部 Y 偏移或逐部件跨角色排序修补遮挡。
+
+**原因：** 部件相对负 z 不同，多个角色共用同一根节点 z 时会在角色之间交错；YSort 与 CanvasGroup 无法隔离子树 z。统一波段把“角色间排序”和“角色内部部件顺序”彻底分开，移动、转向、攻击、倒地时只需移动角色根节点。
+
+**影响：** `Scripts/Systems/Combat/character_depth_sort.gd`、`unit_actor.gd`、`human_visual.gd`、`unit_visual.gd`、`settlement_scene_base.gd`、`castle_scene.gd`、`town_scene.gd`、战斗与城堡/城镇相关测试。
+
+## D181 · 城堡/城镇楼梯连续通行与和平状态四边出口
+
+**日期：** 2026-12-03
+**状态：** 已确认
+
+**决策：**
+
+- 楼梯不再使用 E 键或目标坐标传送。`CastleStair.get_passage_rect()` 合并基座与顶部矩形，构成连续可行走通道；`get_ground_opening_rect()` 只挖开楼梯经过的墙体内半段，外墙半段与其余城墙保持阻挡。
+- 层级切换只由位置触发：地面进入 `top_rect` 切到墙顶，墙顶进入 `base_rect` 切回地面，切换时坐标不变；移动速度、角色数据与碰撞规则不变，不得为通行关闭整段城墙碰撞。
+- 和平状态离开区域是场景四边内侧 40 像素带；四边共用原有 `EXIT_COUNTDOWN_SECONDS = 2.0`、`_exit_timer` 与出口面板，离开该带立即取消。城墙/城门在场景内部，不参与出口判定。
+- 规则放在 `SettlementSceneBase`，只由城堡/城镇继承；村庄（`Node2D`）与战斗场景不继承，因此不改变其撤退、结算或边界逻辑。
+
+**原因：** 传送式上下墙会跳坐标、绕过墙体，也无法保证碰撞一致；把墙体开口限制在楼梯内侧半段，既保证可走通道，又不允许从城外直接穿墙。四边出口复用同一倒计时避免出现第二套计时状态。
+
+**影响：** `Scripts/Entities/Castle/castle_stair.gd`、`Scripts/UI/Settlement/settlement_scene_base.gd`、`castle_scene.gd`、`town_scene.gd`、`Docs/Systems/Scene_System.md`、`settlement_scenes_test`。

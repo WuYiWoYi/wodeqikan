@@ -90,6 +90,21 @@ func _run() -> void:
 		saved_settlement_position = family_settlement.world_position
 		saved_settlement_family = family_settlement.family_id
 
+	# 村庄附属关系随地点存档往返；伯克纳应归属于伯克纳尼亚城镇。
+	var attachment_village := _find_settlement(context, "伯克纳")
+	var saved_parent_id: String = ""
+	var saved_parent_name: String = ""
+	if attachment_village != null:
+		saved_parent_id = attachment_village.parent_settlement_id
+		var parent: SettlementData = context.settlement_manager.get_parent_settlement(
+			attachment_village.settlement_id
+		)
+		saved_parent_name = parent.display_name if parent != null else ""
+	_check(
+		attachment_village != null and saved_parent_name == "伯克纳尼亚",
+		"存档前村庄附属关系正确"
+	)
+
 	# --- 战后状态：玩家侧伤亡 + 强盗全灭 ---
 	var session := context.battle_manager.start_battle(
 		[player.party_id],
@@ -171,6 +186,15 @@ func _run() -> void:
 	# --- 保存并读取 ---
 	var save := context.to_save_data()
 	_check(save.schema_version == int(SaveData.CURRENT_SCHEMA_VERSION), "存档写入当前 Schema")
+	if attachment_village != null:
+		var saved_village_data: Dictionary = save.settlements.get(
+			attachment_village.settlement_id, {}
+		) as Dictionary
+		_check(
+			str(saved_village_data.get("parent_settlement_id", ""))
+				== saved_parent_id,
+			"存档包含村庄附属关系"
+		)
 	_check(
 		not (save.world_log.get("entries", []) as Array).is_empty(),
 		"存档包含世界日志"
@@ -194,6 +218,23 @@ func _run() -> void:
 
 	_check(restored.world_id == context.world_id, "恢复世界 ID")
 	_check(restored.world_size == context.world_size, "恢复世界尺寸")
+
+	var restored_village := _find_settlement(restored, "伯克纳")
+	var restored_parent: SettlementData = (
+		restored.settlement_manager.get_parent_settlement(
+			restored_village.settlement_id
+		) if restored_village != null else null
+	)
+	_check(
+		restored_village != null
+			and restored_village.parent_settlement_id == saved_parent_id,
+		"恢复村庄附属关系 ID"
+	)
+	_check(
+		restored_parent != null
+			and restored_parent.display_name == saved_parent_name,
+		"恢复村庄附属地点"
+	)
 	_check(
 		is_equal_approx(TimeManager.world_elapsed_seconds, SAVED_TIME),
 		"恢复世界时间"

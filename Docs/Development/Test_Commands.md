@@ -51,4 +51,4 @@ Godot_v4.6.1-stable_win64.exe --path . res://Tests/_debug/sort_probe.tscn
 
 - 测试文件名会随阶段增减；以 `Tests/` 下实际文件为准。
 - 新增测试应放在 `Tests/UnitTests/`（纯数据/逻辑）或 `Tests/SystemTests/`（跨系统/场景流程）。
-- 已知既有失败：`Tests/UnitTests/supply_manager_test.tscn` 的“NPC 记录 1 份草料缺口”断言（KI534）；运行相关改动时注意区分。
+- 已知既有失败：`Tests/UnitTests/supply_manager_test.tscn` 的“NPC 记录 1 份草料缺口”断言（KI534）；`Tests/UnitTests/unit_visual_test.tscn` 的马前腿2/马后腿2 基础位置断言（KI557，`LEG_GROUP_STAGGER` 待机偏移）。运行相关改动时注意区分。

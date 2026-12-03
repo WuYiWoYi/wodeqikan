@@ -8,6 +8,9 @@ extends Node2D
 ## 权威状态仍保留在 BattleSession 中等待结算。
 
 const UnitVisualScript = preload("res://Scripts/Systems/Combat/unit_visual.gd")
+const CharacterDepthSortScript = preload(
+	"res://Scripts/Systems/Combat/character_depth_sort.gd"
+)
 
 const SELECTION_RADIUS: float = 20.0
 const SELECTION_RADIUS_MOUNTED: float = 27.0
@@ -16,18 +19,17 @@ const SELECTION_RADIUS_MOUNTED: float = 27.0
 ## `rank × SORT_Z_STRIDE` 的 z 波段；人物/马匹/武器等部件仍使用相对负 z，
 ## 因此同一个角色的所有非影子部件始终整体位于其他角色之上或之下。
 ##
+## 排序算法本身集中在 CharacterDepthSort，战斗、城堡与城镇共用同一套波段。
 ## 仅靠 YSort 不足：部件相对负 z 不同，会在不同角色之间形成不同的绝对 z，
 ## 后排角色的武器（-10）可能压过前排角色的身体（-80）。CanvasGroup 也不能
 ## 隔离子级 z，因此显式给角色根节点分层。实际 canvas z =
 ## Characters.z + 本节点 z + 部件相对 z。
 const ACTOR_Z_INDEX: int = 0
-## 相邻角色 z 波段间隔。必须大于角色内部非影子层级的跨度
-## （RIGHT_HAND_WEAPON = -10 到 LEG_LEFT = -80，跨度 70），
-## 才能保证前排最低的部件仍高于后排最高的部件。
-const SORT_Z_STRIDE: int = 72
+## 相邻角色 z 波段间隔，由 CharacterDepthSort 统一定义（80 > 内部跨度 70）。
+const SORT_Z_STRIDE: int = CharacterDepthSortScript.BAND_STRIDE
 ## Characters.z = 200，部件最高相对 z = -10，引擎 z 上限 4096：
-## 200 + rank × 72 - 10 ≤ 4096 ⇒ rank ≤ 54。超出时钳制并告警。
-const SORT_Z_MAX_RANK: int = 54
+## 200 + rank × 80 - 10 ≤ 4096。超出时钳制并告警。
+const SORT_Z_MAX_RANK: int = CharacterDepthSortScript.MAX_RANK
 
 ## 实际位移速度高于阈值视为跑动；停止后保留短暂缓冲，避免待机/跑动抖动。
 const MOVE_SPEED_THRESHOLD: float = 8.0
@@ -364,7 +366,7 @@ func apply_sort_rank(rank: int) -> void:
 			% (SORT_Z_MAX_RANK + 1)
 		)
 	_sort_rank = clamped_rank
-	var target_z: int = _sort_rank * SORT_Z_STRIDE
+	var target_z: int = CharacterDepthSortScript.band_offset(_sort_rank)
 	if z_index != target_z:
 		z_index = target_z
 

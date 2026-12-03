@@ -15,6 +15,19 @@ const MIN_BOUNDARY_CLEARANCE_REFERENCE: float = 1.0
 ## 1 游戏小时 = 2 世界秒；玩家原始速度 450 × 0.08 = 36 世界像素/秒。
 ## 移速基准由 20 调整为 30、玩家单独为 36 后，最近地点对的行程约 5.8 游戏小时。
 const SECONDS_PER_GAME_HOUR: float = 2.0
+## 本次删除的错误虚线对（无向）；不得再出现在地图定义中。
+const REMOVED_ROAD_PAIRS := [
+	["borvalas", "betenu_castle"],
+	["borvalas", "valemonia"],
+	["vaila_castle", "aderida"],
+	["bari_fort", "kao"],
+	["dindani", "konlia"],
+	["dindani", "ogavina"],
+	["rosviknia", "olin"],
+	["brachy", "bunis_fort"],
+	["moxixi_castle", "loriak"],
+	["moxixi_castle", "loriaknia"],
+]
 
 var _failed: bool = false
 var _context: WorldContext = null
@@ -52,6 +65,7 @@ func _run() -> void:
 	_test_terrain_and_paths()
 	_test_time_calibration()
 	_test_political_layout()
+	_test_village_attachments(definition)
 	_test_family_party_distribution()
 	_test_flags()
 
@@ -68,7 +82,7 @@ func _test_map_definition(definition: WorldMapDefinition) -> void:
 	_check(definition.boundary_points.size() >= 40, "边界为不规则多边形")
 	_check(definition.lake_points.size() >= 6, "湖泊为多边形")
 	_check(definition.mountains.size() == 5, "配置 5 座山脉")
-	_check(definition.roads.size() == 46, "配置 46 条显式道路")
+	_check(definition.roads.size() == 36, "配置 36 条显式道路")
 
 	var known_keys: Dictionary = {}
 	for value: Dictionary in definition.settlements:
@@ -78,6 +92,11 @@ func _test_map_definition(definition: WorldMapDefinition) -> void:
 		_check(
 			known_keys.has(road[0]) and known_keys.has(road[1]),
 			"道路端点有效: %s - %s" % [road[0], road[1]]
+		)
+	for pair: Array in REMOVED_ROAD_PAIRS:
+		_check(
+			not _has_road(definition, str(pair[0]), str(pair[1])),
+			"错误虚线已删除: %s - %s" % [pair[0], pair[1]]
 		)
 
 
@@ -303,6 +322,85 @@ func _test_political_layout() -> void:
 			"领地归属正确: %s" % settlement_name
 		)
 	_check(owner_count == 59, "59 处领地的所有权归属于家族")
+
+
+## 村庄附属关系：每个村庄有且只有一个城堡/城镇，且与剩余虚线完全一致。
+func _test_village_attachments(definition: WorldMapDefinition) -> void:
+	var settlement_manager: SettlementManager = _context.settlement_manager
+	var parent_keys: Dictionary = definition.get_village_parent_keys()
+	var issues: Array[String] = definition.get_village_attachment_issues()
+	_check(issues.is_empty(), "剩余虚线全部可映射为村庄附属关系")
+	for issue: String in issues:
+		push_error("[layout] 虚线异常: %s" % issue)
+
+	var village_count: int = 0
+	var attached_keys: Dictionary = {}
+	for settlement: SettlementData in settlement_manager.get_all_settlements():
+		if settlement.settlement_type == SettlementData.SettlementType.VILLAGE:
+			village_count += 1
+			_check(
+				not settlement.parent_settlement_id.is_empty(),
+				"村庄有附属地点: %s" % settlement.display_name
+			)
+			var parent: SettlementData = settlement_manager.get_parent_settlement(
+				settlement.settlement_id
+			)
+			_check(parent != null, "附属地点存在: %s" % settlement.display_name)
+			if parent == null:
+				continue
+			_check(
+				parent.settlement_type == SettlementData.SettlementType.TOWN
+					or parent.settlement_type == SettlementData.SettlementType.CASTLE,
+				"附属地点是城堡/城镇: %s -> %s"
+				% [settlement.display_name, parent.display_name]
+			)
+			var expected_parent_key := str(
+				parent_keys.get(settlement.map_key, "")
+			)
+			_check(
+				not expected_parent_key.is_empty()
+					and expected_parent_key == parent.map_key,
+				"附属关系与虚线一致: %s -> %s"
+				% [settlement.display_name, parent.display_name]
+			)
+			attached_keys[settlement.map_key] = parent.map_key
+		else:
+			_check(
+				settlement.parent_settlement_id.is_empty(),
+				"非村庄地点不带附属关系: %s" % settlement.display_name
+			)
+
+	_check(village_count == 36, "存在 36 个村庄")
+	_check(attached_keys.size() == 36, "36 个村庄各自唯一归属")
+	var errors: Array[String] = settlement_manager.validate_village_attachments()
+	_check(errors.is_empty(), "村庄附属完整性检查通过")
+	for message: String in errors:
+		push_error("[layout] 附属错误: %s" % message)
+
+	var report: Dictionary = settlement_manager.build_village_attachment_report()
+	var villages: Dictionary = report.get("villages", {})
+	for village_name: String in villages:
+		print(
+			"[layout] 村庄关系: %s -> %s"
+			% [village_name, str(villages[village_name])]
+		)
+	var childless: Array = report.get("parents_without_villages", []) as Array
+	print(
+		"[layout] 无附属村庄的城堡/城镇 %d 个: %s"
+		% [childless.size(), ", ".join(PackedStringArray(childless))]
+	)
+
+
+func _has_road(
+	definition: WorldMapDefinition, first_key: String, second_key: String
+) -> bool:
+	for road: PackedStringArray in definition.roads:
+		if road.size() < 2:
+			continue
+		if (road[0] == first_key and road[1] == second_key) \
+				or (road[0] == second_key and road[1] == first_key):
+			return true
+	return false
 
 
 ## 家族部队初始分布：驻地附近随机散布、可通行、避开建筑、彼此不重叠。

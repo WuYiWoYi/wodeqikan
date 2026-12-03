@@ -291,8 +291,8 @@ func set_right_hand_weapon_texture(
 	var resolved_path: String = (
 		texture_path if not texture_path.is_empty() else WEAPON_SPEAR_PATH
 	)
-	var resolved_layer: int = (
-		layer_override if layer_override != 0 else Layers.RIGHT_HAND_WEAPON
+	var resolved_layer: int = _resolve_layer_override(
+		layer_override, Layers.RIGHT_HAND_WEAPON
 	)
 	_weapon_pivot.z_index = resolved_layer
 	var resolved_anchor := anchor_pixels
@@ -326,8 +326,8 @@ func set_left_hand_weapon_texture(
 	remove_part("LeftHandWeapon")
 	if _left_hand_weapon_pivot == null or texture_path.is_empty():
 		return false
-	_left_hand_weapon_pivot.z_index = (
-		layer_override if layer_override != 0 else Layers.LEFT_HAND_WEAPON
+	_left_hand_weapon_pivot.z_index = _resolve_layer_override(
+		layer_override, Layers.LEFT_HAND_WEAPON
 	)
 	return _add_sprite(
 		"LeftHandWeapon", texture_path, 0, _left_hand_weapon_pivot, anchor_pixels
@@ -347,8 +347,17 @@ func set_helmet_texture(
 	remove_part("Helmet")
 	if texture_path.is_empty() or _upper_body == null:
 		return false
-	var layer: int = layer_override if layer_override != 0 else Layers.HELMET
+	var layer: int = _resolve_layer_override(layer_override, Layers.HELMET)
 	return _add_sprite("Helmet", texture_path, layer, _upper_body, anchor_pixels) != null
+
+
+## 装备配置的 visual_layer 只能细调角色内部顺序，不能越出角色整体波段。
+## 0 表示未指定，使用槽位默认层级；其他值钳制在非影子部件的合法范围内，
+## 这样 CharacterDepthSort 的波段间隔（80）永远大于角色内部层级跨度。
+func _resolve_layer_override(layer_override: int, fallback: int) -> int:
+	if layer_override == 0:
+		return fallback
+	return clampi(layer_override, Layers.LEG_LEFT, Layers.RIGHT_HAND_WEAPON)
 
 
 func clear_helmet() -> void:

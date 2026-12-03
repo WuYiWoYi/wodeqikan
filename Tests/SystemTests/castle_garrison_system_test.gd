@@ -331,13 +331,15 @@ func _test_wage_settlement() -> void:
 	var player := _context.get_player_party()
 	var total_wage: int = 0
 	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
-		if settlement == null \
-				or settlement.settlement_type != SettlementData.SettlementType.CASTLE:
+		if settlement == null:
+			continue
+		if settlement.settlement_type != SettlementData.SettlementType.CASTLE \
+				and settlement.settlement_type != SettlementData.SettlementType.TOWN:
 			continue
 		if settlement.owner_house_id != _context.player_house_id:
 			continue
 		total_wage += manager.get_garrison_wage(settlement.settlement_id)
-	_check(total_wage > 0, "玩家家族城堡存在驻军工资")
+	_check(total_wage > 0, "玩家家族城堡/城镇存在驻军工资")
 
 	_context.player_profile.gold = 100000.0
 	var lords: Array[NobleData] = (

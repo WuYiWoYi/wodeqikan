@@ -129,7 +129,7 @@ func _spawn_real_actor(
 func _build_pair(parent: Node2D, x: float, banded: bool) -> void:
 	var front := Node2D.new()
 	front.position = Vector2(x, 400.0)
-	front.z_index = 72 if banded else 0
+	front.z_index = UnitActor.SORT_Z_STRIDE if banded else 0
 	parent.add_child(front)
 	var back := Node2D.new()
 	back.position = Vector2(x, 380.0)

@@ -6,6 +6,72 @@
 
 ---
 
+## 2026-12-03 · 城堡/城镇通行重做与角色整体排序
+
+### 变更
+
+- **楼梯连续通行**：删除 `CastleScene` 的 E 键传送（`_try_walk_stair` / `_use_stair` / `_set_wall_level`）与相关冷却。`SettlementSceneBase` 统一实现连续通道：`CastleStair.get_passage_rect()` 合并基座与顶部矩形，`get_ground_opening_rect()` 只在楼梯经过的墙体内半段挖出地面开口；地面与城墙顶部各自使用可行走矩形，走到墙顶矩形/楼梯基座时切换层级，角色坐标不改变。城墙其他部分、塔楼与城门碰撞不变，城外不能从楼梯外侧绕上墙。
+- **城镇塔楼与楼梯**：城镇补四角塔楼（`TOWER_SIZE = 110`）与西墙、东墙两处 `CastleStair`，与城堡共用连续通行逻辑；世界仍为 2600×1800。城堡复核四角塔楼，保留西墙、东墙两处楼梯，世界仍为 2800×1900。
+- **角色整体排序**：新增 `Scripts/Systems/Combat/character_depth_sort.gd`。每个角色只占一个 z 波段：小场景使用 `rank_z(rank) = 200 + rank × 80`，战斗场景由 `World/Characters` 提供 200 并使用 `band_offset(rank) = rank × 80`；`BAND_STRIDE = 80` 大于内部非影子跨度 70，`MAX_RANK = 48`，超出时均匀压缩名次。城堡/城镇所有 `UnitVisual` 与战斗 `UnitActor` 共用同一套常量，不再各自维护排序数值。
+- **影子独立层**：城堡/城镇新增 `CharacterShadows`（z = 100）；`UnitVisual.set_shadow_layer()` 把 `FootShadow` / `MountShadow` 移到该层的每角色锚点（相对 z = -99，最终 z = 1），影子不随角色整体波段排序，也不参与角色间遮挡。
+- **装备层约束**：`HumanVisual` 新增 `_resolve_layer_override()`，把装备 `visual_layer` 覆盖值钳制在 `[Layers.LEG_LEFT, Layers.RIGHT_HAND_WEAPON]`，`0` 仍表示槽位默认层，防止单件装备跳出角色整体波段。
+- **四边出口**：`SettlementSceneBase` 以 `EXIT_EDGE_DISTANCE = 40` 判定场景上/下/左/右边缘，复用原 `EXIT_COUNTDOWN_SECONDS = 2.0`、`_exit_timer` 与出口面板；离开边缘立即取消，城墙/城门位于场景内部不会误判。村庄与战斗场景不继承该基类，不受影响。
+- **文档与测试**：同步 `Scene_System.md`、`Combat_System.md`、`Settlement_System.md`、`Current_Status.md`、`Known_Issues.md`；新增 `Tests/SystemTests/character_depth_sort_test.tscn/gd`，扩展 `settlement_scenes_test`。
+
+### 验证
+
+- 实际运行并通过（Godot 4.6.1 headless）：`character_depth_sort_test`（步兵/步兵、骑兵/骑兵、步兵/骑兵、移动、转向、攻击、倒地、20 人密集人群、影子分离与层级）、`settlement_scenes_test`（城堡/城镇四角塔楼与两处楼梯、连续上下无坐标跳变、城墙其他位置阻挡、城外无法从楼梯登墙、角色整体遮挡与影子、四边出口及取消）、`battle_corpse_visual_test`、`settlement_scene_flow_test`、`village_scene_test`、`battle_scene_test`、`formation_battle_test`、`castle_garrison_system_test`。
+- `unit_visual_test` 未通过，失败项为马前腿2/马后腿2 基础位置断言（`LEG_GROUP_STAGGER = 0.12` 在待机帧带来约 0.012 像素偏移）；该失败与本次改动无关，未修改。
+- 未做非 headless 人工视觉验收；完整攻城流程、攻城器械与攻城方生成仍未实现。
+
+## 2026-12-03 · 城堡/城镇场景结构、通行与守军优化
+
+### 变更
+
+- **城镇外围防御**：`town_scene.gd` 增加由 `CastleWall` 描述的封闭方形城墙与南侧主城门（`CastleGate`，和平默认打开，保留耐久/破坏状态）；城墙完整阻挡地面移动，城门是城内与外围之间唯一通道。世界扩大为 2600×1800，城墙外保留 340–500 像素的部署空地。
+- **城堡外围空地**：世界扩大为 2800×1900，城门南侧与两翼保留攻城部署空间；城堡本体结构与比例不变，出口移至外围空地边缘。
+- **城堡楼梯**：`CastleStair` 增加 `up_direction`。修复原楼梯顶部落点与城墙顶部可行走区域的实际连接；新增东墙第二处楼梯，两处均支持 E 交互与直接朝墙体行走登墙、在墙顶朝外走下墙。新增防抖冷却，避免同一帧反复切换。
+- **场景碰撞收缩**：城镇集市摊位碰撞从整张贴图矩形收缩为下方柜台；水池碰撞由 160×90 收缩为贴合池沿的 108×108；大型建筑与城墙保持完整阻挡。城堡内部主楼等实体碰撞保持不变。
+- **城镇巡逻守军**：`GarrisonManager` 为城镇一次性初始化 5–8 名真实驻军（`garrison_initialized` 持久化），`update_daily()` 工资结算纳入城镇。城堡/城镇共用 `SettlementSceneBase._setup_garrison_guards()`：直接读取真实驻军单位，按槽位生成巡逻/待机表现，城堡展示上限 12、城镇 6；进入/离开场景不增减驻军。
+- **骑兵下马**：场景守军表现创建后对骑兵调用 `UnitVisual.set_mounted(false)`，只切换本次表现；`UnitData.is_mounted`、装备槽与 `MountInstanceData` 完全不变，返回大地图/战斗仍按原数据骑乘。守军选择优先包含骑兵，确保下马状态可见。
+- **文档**：同步 `Scene_System.md`、`Settlement_System.md`、`Current_Status.md`、`Known_Issues.md`（KI550–KI555）。
+
+### 验证
+
+- 实际运行并通过（Godot 4.6.1 headless）：`settlement_scenes_test`（城堡两处楼梯 E/直接行走上下、墙顶连通、外围尺寸、骑兵下马且保留马匹、城镇城墙/城门通行与阻挡、摊位/水池碰撞收缩、城镇守军来自真实驻军且不新增单位、巡逻表现、市场/俘虏入口、出口返回）、`settlement_scene_flow_test`、`castle_garrison_system_test`（城镇守军纳入工资结算）、`save_persistence_test`（城镇驻军随存档往返）。
+- 未做非 headless 视觉验收；完整攻城流程、攻城器械与攻城方生成仍未实现。
+
+## 2026-12-03 · 城堡/城镇独立场景与战斗地图扩容
+
+### 变更
+
+- **城堡独立场景**：新增 `Scenes/Castle/castle.tscn` / `Scripts/UI/Castle/castle_scene.gd`。四方围墙、四角塔楼、南侧主城门、内部楼梯与城墙顶部可行走区域由 `CastleWall`、`CastleTower`、`CastleGate`、`CastleStair` 数据实体描述；地面移动碰撞与城墙顶部通行分离，楼梯在两层之间切换。城门和平状态默认打开，支持状态/耐久度/破坏与碰撞切换；城墙顶部弓箭手向外射击获得 1.35 倍射程接口；箭矢按实际线段与墙/塔/关闭城门矩形求交阻挡。守军表现直接读取真实驻军单位，展示数量上限 12，不维护第二套人数。
+- **城镇独立场景**：新增 `Scenes/Town/town.tscn` / `Scripts/UI/Town/town_scene.gd`。入口、主街、市场广场、奴隶区、市民广场与装饰建筑；商人打开现有 `MarketPanel`，奴隶贩子打开现有 `TavernPanel.open_sale()`，市民为运行时 `UnitData` + `UnitVisual` 表现，不进入 `UnitManager`，不影响市场或俘虏数据。
+- **场景映射**：`WorldMap.enter_settlement()` 按 `SettlementData.settlement_type` / `scene_path` 加载村庄、城镇或城堡场景；旧存档 `scene_path` 为空时按类型回退，横板村庄旧路径仍重定向到原有村庄。`enter_village()` 保留为村庄兼容入口。`WorldInitializer` 为新世界写入三类默认场景路径；`SettlementEnterButton` 对三种建筑均可用并按类型显示文字。
+- **共享小场景基类**：新增 `SettlementSceneBase`，统一玩家表现/移动、摄像机、通用 UI、出口倒计时、简单选项对话与暂停清理；城堡/城镇只实现各自地形、NPC 与交互。
+- **战斗地图扩容**：`BattleScene.BATTLEFIELD_WIDTH/HEIGHT` 由 1800×1024 扩大为 3600×2048，`INITIAL_ARMY_DISTANCE` 由 1580 扩大为 3160（边距 220）；部署边界、增援后方基准、镜头边界随战场尺寸计算。士兵尺寸、移动速度、攻击距离/间隔、镜头最大缩放与结算规则不变。
+- **文档**：同步 `Scene_System.md`、`Village_System.md`、`Combat_System.md`、`Current_Status.md`。
+
+### 验证
+
+- 实际运行并通过（Godot 4.6.1 headless）：`settlement_scenes_test`（城墙碰撞、城门通行、楼梯上下、城墙顶部移动、射程加成、箭矢阻挡、守军与驻军一致、城镇商人/奴隶贩子/市民、建筑阻挡、出口返回）、`settlement_scene_flow_test`（大地图进入城堡/城镇、旧存档空路径回退、返回大地图与时间倍率恢复）、`formation_battle_test`（3600×2048 战场、编队部署、镜头过渡）、`battle_scene_test`、`battle_reinforcement_test`、`world_map_milestone6_test`、`village_flow_test`。
+- `world_map_milestone6_test` 的“点击部队打开对话”断言同步兼容领主对话面板（当前目标部队为领主部队，进入领主对话而非普通部队面板）；该行为来自现有领主系统，不是本次场景改动。
+- 未做非 headless 视觉验收；攻城器械、攻城塔/梯与登墙作战未实现。
+
+## 2026-12-03 · 大地图虚线修正与村庄附属关系
+
+### 变更
+
+- **删除错误虚线**：`Data/WorldMap/world_map_definition.tres` 的 `roads` 由 46 条减为 36 条，移除伯瓦拉斯—贝特努要塞、伯瓦拉斯—瓦勒蒙尼亚、瓦伊拉城堡—亚德里达、巴里堡垒—卡奥、丁达尼—康利亚、丁达尼—奥加维纳、罗斯维克尼亚—奥林、布拉奇—布尼斯堡、墨西西堡—洛里亚克、墨西西堡—洛里亚克尼亚。
+- **村庄附属关系**：`SettlementData` 新增持久化字段 `parent_settlement_id`；`SettlementManager.apply_village_attachments()` 以剩余道路为唯一静态依据，按稳定 `map_key` 解析并写入运行时 ID。村庄必须恰好连接一个城堡/城镇；0 个或多个端点保持未分配，不猜测。
+- **查询与校验**：新增 `get_parent_settlement()`、`get_villages_of()`、`validate_village_attachments()` 与 `build_village_attachment_report()`；城堡/城镇允许没有附属村庄。
+- **读档兼容**：新世界与同尺寸读档后均按当前道路幂等重建关系；旧存档缺失字段自动补齐，尺寸不一致的旧地图不套用新关系。未提升 Schema（字段可选且可由地图配置回填）。
+
+### 验证
+
+- 实际运行并通过（Godot 4.6.1 headless）：`world_map_layout_test`（36 条道路、十组错误虚线不存在、36 个村庄各有唯一合法附属、虚线与关系逐条一致、完整性检查与关系报告）、`save_persistence_test`（存档包含并恢复村庄附属关系）、`settlement_interaction_test`。
+- `save_migration_test` 仍在既有断言“旧存档升级到 v13”失败（当前 Schema 已为 v14，本次未改 Schema，属既有测试过期）。未做非 headless 视觉验收。
+
 ## 2026-12-03 · UI 细节修复（驻扎贴图/马匹特产/家族玩家部队/顶栏状态）
 
 ### 变更
