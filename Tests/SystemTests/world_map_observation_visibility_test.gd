@@ -135,6 +135,7 @@ func _run() -> void:
 	)
 
 	_test_teleport()
+	_test_stationed_bar_visibility(radius)
 
 
 ## 面板折叠与两个勾选框都必须真正驱动 WorldMap 的运行时开关。
@@ -222,6 +223,75 @@ func _test_teleport() -> void:
 		not _icon(_near_party).visible,
 		"瞬移后按新的玩家位置重新计算观测范围"
 	)
+
+
+## 建筑驻军标识必须复用玩家观测范围：视野内显示、视野外隐藏，
+## DEBUG 全图视野覆盖，建筑本身始终显示。
+func _test_stationed_bar_visibility(radius: float) -> void:
+	if _context == null or _near_party == null:
+		return
+	var settlement: SettlementData = null
+	for candidate: SettlementData in _context.settlement_manager.get_all_settlements():
+		if candidate != null:
+			settlement = candidate
+			break
+	if settlement == null:
+		_check(false, "找到用于驻军视野测试的建筑")
+		return
+
+	# 让 NPC 停留在建筑上；玩家靠近建筑（视野内）。
+	_prepare_npc(_near_party, settlement.world_position)
+	_near_party.movement_state = PartyData.MovementState.IDLE
+	_near_party.current_order = PartyData.OrderType.NONE
+	_near_party.current_target_id = ""
+	_near_party.focus_party_id = ""
+	_near_party.ai_type = PartyData.PartyAIType.NONE
+	_player.world_position = settlement.world_position + Vector2(radius - 100.0, 0.0)
+	_player.target_position = _player.world_position
+	_player.movement_state = PartyData.MovementState.IDLE
+	_map.call("_update_stationed_parties")
+	var bar := _map.call(
+		"get_stationed_bar", settlement.settlement_id
+	) as SettlementStationedBar
+	_check(bar != null, "建筑拥有驻军标识条")
+	if bar == null:
+		return
+	_check(
+		bar.get_banner_party_ids().has(_near_party.party_id),
+		"驻军标识包含停留部队"
+	)
+	_check(bar.visible, "建筑在视野内时显示驻军标识")
+	var settlement_icon := _map.find_child(
+		"SettlementIcon_%s" % settlement.settlement_id, true, false
+	) as SettlementIcon
+	_check(
+		settlement_icon != null and settlement_icon.visible,
+		"建筑本身在视野内正常显示"
+	)
+
+	# 玩家远离建筑（视野外）：驻军标识隐藏，建筑本身不受影响。
+	_player.world_position = settlement.world_position + Vector2(radius + 100.0, 0.0)
+	_player.target_position = _player.world_position
+	_map.call("_update_stationed_parties")
+	_check(not bar.visible, "建筑在视野外时隐藏驻军标识")
+	_check(
+		settlement_icon != null and settlement_icon.visible,
+		"驻军标识隐藏不影响建筑本身显示"
+	)
+
+	# DEBUG 全图视野：驻军标识遵循同一覆盖规则；关闭后恢复。
+	_map.call("set_full_vision_enabled", true)
+	_map.call("_update_stationed_parties")
+	_check(bar.visible, "全图视野开启时显示视野外建筑驻军标识")
+	_map.call("set_full_vision_enabled", false)
+	_map.call("_update_stationed_parties")
+	_check(not bar.visible, "关闭全图视野后恢复驻军标识视野限制")
+
+	# 回到视野内，确认移动后状态可恢复。
+	_player.world_position = settlement.world_position + Vector2(radius - 100.0, 0.0)
+	_player.target_position = _player.world_position
+	_map.call("_update_stationed_parties")
+	_check(bar.visible, "玩家重新进入视野后驻军标识恢复")
 
 
 func _find_two_npc_parties() -> bool:

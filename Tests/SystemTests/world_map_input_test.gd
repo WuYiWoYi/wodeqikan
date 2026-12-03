@@ -127,11 +127,11 @@ func _test_time_keys() -> void:
 
 func _test_save_panel_blocks_input() -> void:
 	TimeManager.set_base_world_speed(TimeManager.SPEED_DOUBLE)
-	var save_button := _map.find_child("SaveButton", true, false) as Button
-	_check(save_button != null, "保存按钮存在")
-	if save_button == null:
-		return
-	save_button.pressed.emit()
+	_check(
+		_map.find_child("SettingsButton", true, false) != null,
+		"保存入口位于设置弹窗"
+	)
+	_map.call("_on_save_pressed")
 	await get_tree().process_frame
 
 	_send_key(KEY_1)
@@ -482,10 +482,8 @@ func _test_map_click_speed() -> void:
 	_stop_player()
 
 	TimeManager.set_base_world_speed(TimeManager.SPEED_DOUBLE)
-	var save_button := _map.find_child("SaveButton", true, false) as Button
-	if save_button != null:
-		save_button.pressed.emit()
-		await get_tree().process_frame
+	_map.call("_on_save_pressed")
+	await get_tree().process_frame
 	_check(not _request_move(Vector2(900.0, 700.0)), "保存面板打开时点击失败")
 	_check(
 		is_equal_approx(TimeManager.get_base_world_speed(), TimeManager.SPEED_DOUBLE),
@@ -723,10 +721,8 @@ func _test_camera_controls() -> void:
 	TimeManager.set_base_world_speed(TimeManager.SPEED_DOUBLE)
 	cam.zoom = Vector2(1.0, 1.0)
 	cam.position = Vector2(2500.0, 1500.0)
-	var save_button := _map.find_child("SaveButton", true, false) as Button
-	if save_button != null:
-		save_button.pressed.emit()
-		await get_tree().process_frame
+	_map.call("_on_save_pressed")
+	await get_tree().process_frame
 	var blocked_before := cam.position
 	var moved_while_blocked: bool = bool(
 		_map.call("_apply_camera_input", 0.5, Vector2.RIGHT)

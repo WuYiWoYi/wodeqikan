@@ -281,7 +281,7 @@ Continue / Load Game
       ├── 恢复世界 ID、尺寸、玩家部队、玩家领主与玩家角色 ID
       ├── 修正采邑/候选人边界并重算属性与税收
       └── 校验成员关系、领主引用与封地所有权
-  → TimeManager.restore_world_time(时间, 基础倍率)
+  → TimeManager.restore_world_time(时间, 0)   # 读档统一暂停
   → SceneManager.change_scene(WorldMap)
 ```
 

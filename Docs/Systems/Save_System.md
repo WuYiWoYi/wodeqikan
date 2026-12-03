@@ -150,7 +150,7 @@ Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录
 | `project_version` | 游戏版本，用于问题定位 |
 | `saved_at` | 保存时间（真实时间，可排序） |
 | `world` | 世界 ID、创建时间、世界尺寸 |
-| `time` | 世界累计时间、基础倍率、`supply_last_settled_day`（上次补给结算日）与 `healing_last_settled_hour`（上次伤兵治疗结算小时）；缺失时分别取存档时刻所在日/小时，避免读档立即重复结算 |
+| `time` | 世界累计时间、基础倍率、`supply_last_settled_day`（上次补给结算日）与 `healing_last_settled_hour`（上次伤兵治疗结算小时）；基础倍率保留格式兼容但读档初始统一暂停；缺失时分别取存档时刻所在日/小时，避免读档立即重复结算 |
 | `id_counters` | 各 ID 前缀的当前计数 |
 | `player` | 玩家部队 ID、玩家家族/领主 ID、玩家角色单位 ID、身份/文化 ID 与身份显示名、玩家姓名、个人声望、金币与物品栏；`player_name` 为最终预览页输入的 1–16 字符姓名，旧存档缺失时从玩家角色单位/贵族显示名回退，列表回退“未知人物”；`gold` 为浮点数（两位小数）；`prestige` 为 v13 新增的非负整数个人声望，缺失时由声望配置补齐一次；`inventory` 为物品 ID 列表，`inventory_counts` 为可堆叠数量，`mount_instances` 为马匹实例数组，`item_instances` 为猪等非堆叠物品实例数组；旧存档缺失 `inventory_counts` 时每个条目按 1 件处理，缺失身份字段时保持为空 |
 | `world_state` | 世界级标记（预留） |
@@ -265,8 +265,8 @@ Continue / Load Game
       │     ├── 校验士兵-部队双向归属（失败则返回 false）
       │     ├── 恢复世界 ID / 尺寸 / 玩家部队
       │     └── 重建地图边界
-      ├── TimeManager.restore_world_time()
-      └── 进入 WorldMap
+      ├── TimeManager.restore_world_time(累计时间, 0)
+      └── 进入 WorldMap（统一暂停，不继承存档倍率）
 ```
 
 Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第二套恢复逻辑。
@@ -306,14 +306,14 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 
 ## 8. 存档限制
 
-- 战斗中禁止保存：`GameManager.save_game()` 在 `world_context.battle_manager.has_any_active_battles()` 为真时返回 `ERR_BUSY`；该规则覆盖玩家屏幕战斗和所有 NPC 对 NPC 的离屏战斗，避免静默丢失进行中的战斗。
+- 玩家参与的战斗期间禁止保存：`GameManager.save_game()` 在 `world_context.battle_manager.has_player_involved_battle()` 为真时返回 `ERR_BUSY`，避免静默丢失玩家战斗进度。纯 NPC 离屏战斗是临时会话且本就不进入存档，不阻止保存；否则世界中随时可能存在的 AI 交战会让保存持续失败。
 - `BattleSession` / `BattleUnitState` / `BattleParticipant` 不进入存档；战斗期间不序列化实时 HP、位置、战斗侧与索敌目标。
 - 离屏战斗是临时世界状态，读档后不会恢复；读档统一回到大地图。
 - 暂停原因不存档；读档后由新的进入状态建立。
 - 世界日志历史自 Schema v3 起进入存档，只保存最近 20 条；读档超过 20 条时立即裁剪；UI 滚动位置不保存。
 - 村庄/城镇市场库存、马匹实例与猪实例保存在 `markets`；旧存档缺失时由 `MarketManager.ensure_markets()` 初始化一次，已有库存与 `initialized_items` 不重置。村庄只在每日 00:00 补货，读档本身不会重置库存或补发产出。
 - 补给结算日 `supply_last_settled_day` 随 `time` 保存；读档后从该日继续，不会重复结算同一天。
-- 读档统一回到大地图，不恢复小场景或战斗。
+- 读档统一回到大地图，不恢复小场景或战斗；时间统一以暂停状态进入，存档中的 `world_base_speed` 仅保留格式兼容，不决定读档初始倍率。
 - 当前不支持 Schema v1 的完整恢复（旧存档缺少 `world_id`，会被判定为无效）。
 
 ## 9. 版本与迁移

@@ -394,17 +394,22 @@ func _test_speed_display() -> void:
 	var expected_player_speed: float = (
 		_context.world_map_manager.get_effective_movement_speed(_player)
 	)
-	var info_label := _find_label_with_prefix(_map, _player.party_name)
-	_check(info_label != null, "底部玩家信息栏存在")
-	if info_label != null:
-		_check(info_label.text.contains("移动速度："), "玩家信息栏显示移动速度")
+	# 左上角两行状态栏替代旧底部信息栏，移速仍读取统一最终速度。
+	var speed_label := _map.find_child(
+		"PartySpeedLabel", true, false
+	) as Label
+	_check(speed_label != null, "左上角状态栏存在")
+	if speed_label != null:
 		_check(
-			info_label.text.contains("%.1f" % expected_player_speed),
+			speed_label.text == "%.1f" % expected_player_speed,
 			"玩家移速使用统一最终速度"
 		)
+		var troop_label := _map.find_child(
+			"PartySizeLabel", true, false
+		) as Label
 		_check(
-			info_label.text.contains("坐标") and info_label.text.contains("状态"),
-			"移速不挤掉原有信息"
+			troop_label != null and not troop_label.text.is_empty(),
+			"移速项不挤掉士兵数量信息"
 		)
 
 	_map.call("set_alt_detail_active", false)
@@ -576,14 +581,6 @@ func _place_party(party: PartyData, position: Vector2) -> void:
 
 func _move_party_far(party: PartyData) -> void:
 	_place_party(party, Vector2(4200.0, 2800.0))
-
-
-func _find_label_with_prefix(root: Node, prefix: String) -> Label:
-	for child: Node in root.find_children("*", "Label", true, false):
-		var label := child as Label
-		if label != null and label.text.begins_with(prefix):
-			return label
-	return null
 
 
 func _find_party(party_name: String) -> PartyData:

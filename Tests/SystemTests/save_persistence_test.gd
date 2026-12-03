@@ -35,7 +35,10 @@ func _run() -> void:
 	_check(WorldInitializer.create_new_world(context), "初始化世界")
 	if not context.is_valid_world():
 		return
-	_check(SaveData.CURRENT_SCHEMA_VERSION == 13, "存档 Schema 版本为 13")
+	_check(
+		SaveData.CURRENT_SCHEMA_VERSION == 14,
+		"存档 Schema 版本为 14"
+	)
 
 	var player := context.get_player_party()
 	var bandit := _find_party_by_ai(context, PartyData.PartyAIType.BANDIT)
@@ -51,7 +54,13 @@ func _run() -> void:
 	context.player_profile.gold += 321
 	_check(context.player_profile.add_item("weapon_sword_01", 2), "玩家获得物品")
 
-	var removed_member_id: String = player.member_unit_ids[0]
+	# 保留领袖引用有效：移除一名普通成员，验证成员变化可往返。
+	var removed_member_id: String = ""
+	for member_id: String in player.member_unit_ids:
+		if member_id != player.leader_unit_id:
+			removed_member_id = member_id
+			break
+	_check(not removed_member_id.is_empty(), "找到可移除的普通成员")
 	_check(
 		context.party_manager.remove_member(player.party_id, removed_member_id),
 		"移除一名玩家部队成员"
@@ -171,7 +180,10 @@ func _run() -> void:
 	_check(loaded != null, "读取成功")
 	if loaded == null:
 		return
-	_check(loaded.schema_version == 13, "读回的 Schema 为 13")
+	_check(
+		loaded.schema_version == SaveData.CURRENT_SCHEMA_VERSION,
+		"读回的 Schema 为当前版本"
+	)
 
 	var restored := WorldContext.new()
 	restored.name = "SavePersistenceRestoredContext"

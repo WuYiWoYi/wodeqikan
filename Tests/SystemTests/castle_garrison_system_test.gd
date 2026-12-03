@@ -463,6 +463,9 @@ func _test_garrison_ui() -> void:
 			"Stationed_*", "PanelContainer", true, false
 		)
 	_check(not stationed_panels.is_empty(), "地点面板生成驻扎部队独立 Panel")
+	var panel_rects: Array[Rect2] = []
+	var soldier_icon_count: int = 0
+	var banner_icon_count: int = 0
 	for node: Node in stationed_panels:
 		var stationed_panel := node as PanelContainer
 		_check(
@@ -471,24 +474,74 @@ func _test_garrison_ui() -> void:
 					stationed_panel.custom_minimum_size.x,
 					stationed_panel.custom_minimum_size.y
 				)
-				and is_equal_approx(stationed_panel.custom_minimum_size.x, 96.0),
-			"驻扎部队 Panel 为 96×96 正方形且尺寸统一"
+				and is_equal_approx(stationed_panel.custom_minimum_size.x, 88.0),
+			"驻扎部队 Panel 为 88×88 正方形且尺寸统一"
 		)
 		if stationed_panel != null:
+			panel_rects.append(stationed_panel.get_global_rect())
 			var content := stationed_panel.find_child(
 				"StationedContent", true, false
 			) as Control
-			var enlarged_icon := false
-			if content != null:
-				for child: Node in content.get_children():
-					var icon := child as Control
-					if icon != null and icon.custom_minimum_size.x >= 80.0:
-						enlarged_icon = true
-						break
+			var stationed_icon: Control = null
+			if content != null and content.get_child_count() > 0:
+				stationed_icon = content.get_child(0) as Control
 			_check(
-				enlarged_icon,
-				"驻扎部队贴图区放大到至少 80×80"
+				stationed_icon != null,
+				"驻扎部队条目包含贴图节点"
 			)
+			_check(
+				content != null and content.clip_contents,
+				"驻扎部队内容层裁剪超出边框的贴图"
+			)
+			if stationed_icon != null and content != null:
+				var is_soldier: bool = stationed_icon is EncounterPortrait
+				var expected_size: float = 168.0 if is_soldier else 80.0
+				var expected_offset: float = -34.0 if is_soldier else 0.0
+				if is_soldier:
+					soldier_icon_count += 1
+				else:
+					banner_icon_count += 1
+				_check(
+					is_equal_approx(
+						stationed_icon.custom_minimum_size.x, expected_size
+					),
+					"驻军贴图尺寸符合类型：%s" % (
+						"士兵 168×168" if is_soldier else "旗帜 80×80"
+					)
+				)
+				_check(
+					absf(
+						stationed_icon.get_global_rect().get_center().x
+							- content.get_global_rect().get_center().x
+					) <= 1.0
+					and absf(
+						stationed_icon.get_global_rect().get_center().y
+							- (content.get_global_rect().get_center().y
+								+ expected_offset)
+					) <= 1.0,
+					"驻军贴图位移符合类型：%s" % (
+						"士兵上移 34px" if is_soldier else "旗帜不位移"
+					)
+				)
+				_check(
+					(stationed_icon.size.x > content.size.x
+						and stationed_icon.size.y > content.size.y)
+					if is_soldier else (
+						stationed_icon.size.x <= content.size.x
+						and stationed_icon.size.y <= content.size.y
+					),
+					"驻扎部队贴图裁剪方式符合类型"
+				)
+	var overlap := false
+	for left_index: int in range(panel_rects.size()):
+		for right_index: int in range(left_index + 1, panel_rects.size()):
+			if panel_rects[left_index].intersects(panel_rects[right_index]):
+				overlap = true
+	_check(not overlap, "多支驻扎部队缩小外框后仍不重叠")
+	_check(
+		soldier_icon_count > 0 and banner_icon_count > 0,
+		"同时覆盖士兵角色贴图与旗帜贴图两种分支"
+	)
 	var garrison_button := _map.find_child(
 		"SettlementGarrisonButton", true, false
 	) as Button

@@ -36,6 +36,14 @@ const EncounterDialogueControllerScript = preload(
 const WorldMapDebugPanelScript = preload(
 	"res://Scripts/UI/WorldMap/world_map_debug_panel.gd"
 )
+const WorldMapSettingsPanelScript = preload(
+	"res://Scripts/UI/WorldMap/world_map_settings_panel.gd"
+)
+const VisionRadiusIndicatorScript = preload(
+	"res://Scripts/Systems/WorldMap/vision_radius_indicator.gd"
+)
+## 保存并退出且没有既有存档时使用的槽位名。
+const DEFAULT_QUICK_SAVE_SLOT: String = "quicksave"
 
 const PARTY_INTERACTION_RADIUS: float = 40.0
 const PARTY_INTERACTION_EXIT_RADIUS: float = 64.0
@@ -49,14 +57,20 @@ const SETTLEMENT_INTERACTION_RADIUS: float = 40.0
 const PARTY_HOVER_RADIUS: float = 30.0
 ## 观测半径缺失或非法时使用的 UI 兜底值；正常配置位置为
 ## Data/WorldMap/world_map_definition.tres 的 observation_radius。
-const PARTY_OBSERVATION_RADIUS_FALLBACK: float = 300.0
+## 与资源配置保持一致：玩家基础视野已扩大为原来的 2 倍。
+const PARTY_OBSERVATION_RADIUS_FALLBACK: float = 600.0
 ## 部队图标淡入/淡出时长（秒）。使用 UI 表现时间，不推进世界时间。
 const PARTY_VISIBILITY_FADE_SECONDS: float = 0.28
 const HOVER_PANEL_WIDTH: float = 320.0
 const HOVER_PANEL_LINE_HEIGHT: float = 22.0
-## 建筑信息面板驻扎部队：统一的正方形 Panel 与图标显示尺寸。
-const STATIONED_PANEL_SIZE := Vector2(96.0, 96.0)
-const STATIONED_ICON_SIZE := Vector2(80.0, 80.0)
+## 建筑信息面板驻扎部队：缩小外框。
+## 士兵角色贴图按外框约 2 倍尺寸绘制并裁剪，整体上移 34px；
+## 旗帜贴图保持 80×80 居中、不位移。
+const STATIONED_PANEL_SIZE := Vector2(88.0, 88.0)
+const STATIONED_SOLDIER_ICON_SIZE := Vector2(168.0, 168.0)
+## 在原先上移 60px、下移 30px 的基础上再上移 4px，净上移 34px。
+const STATIONED_SOLDIER_ICON_OFFSET := Vector2(0.0, -34.0)
+const STATIONED_BANNER_ICON_SIZE := Vector2(80.0, 80.0)
 const STATIONED_TOOLTIP_WIDTH: float = 320.0
 ## 所有支持 ALT 详细信息的 Tooltip 共用同一行底部操作提示。
 const ALT_HINT_TEXT: String = "按住 ALT 查看详细信息"
@@ -105,7 +119,10 @@ const TOP_INFO_ICON_PRESTIGE_PATH: String = \
 	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_声望.png"
 const TOP_INFO_ICON_HP_PATH: String = \
 	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_玩家角色生命值.png"
-## 宽屏保持 40×40；窄屏压缩为 30×30，保证七项状态仍在同一横行内。
+## 视野范围状态项图标；用户提供资源，缺失时退回占位空贴图。
+const TOP_INFO_ICON_VISION_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_视野.png"
+## 宽屏保持 40×40；窄屏压缩为 30×30。
 const TOP_INFO_ICON_SIZE := Vector2(40.0, 40.0)
 const TOP_INFO_ICON_SIZE_COMPACT := Vector2(30.0, 30.0)
 const TOP_INFO_FONT_SIZE: int = 15
@@ -114,8 +131,20 @@ const TOP_INFO_ICON_TEXT_GAP: int = 4
 const TOP_INFO_ICON_TEXT_GAP_COMPACT: int = 2
 const TOP_INFO_ENTRY_SEPARATION: int = 8
 const TOP_INFO_ENTRY_SEPARATION_COMPACT: int = 4
-## 低于该宽度改用 30×30 紧凑图标，避免七项状态挤占居中的世界时间。
+## 状态区为两行四列；列数固定，保证两行状态项逐列对齐。
+const TOP_INFO_COLUMNS: int = 4
+const TOP_INFO_ROW_SEPARATION: int = 4
+const TOP_INFO_ROW_SEPARATION_COMPACT: int = 2
+## 低于该宽度改用 30×30 紧凑图标与更小字号。
 const TOP_INFO_WIDE_MIN_WIDTH: float = 1700.0
+## 左上角两行状态面板紧贴屏幕顶部，只保留必要安全边距；
+## 面板与顶栏左侧重叠，但中央世界时间与右侧入口不受影响。
+const TOP_INFO_PANEL_OFFSET := Vector2(12.0, 6.0)
+## 中上方时间控制按钮：世界时间/昼夜窗口正下方、暂停提示上方。
+const TIME_CONTROLS_TOP: float = 54.0
+const TIME_CONTROLS_HEIGHT: float = 30.0
+const PAUSE_TIP_TOP: float = 90.0
+const PAUSE_TIP_HEIGHT: float = 30.0
 ## 顶栏正中的昼夜窗口边长；取顶栏内容高度（48 - 上下 6 边距）以保持正方形。
 const TOP_BAR_CLOCK_SIZE: float = 36.0
 ## 昼夜窗口与世界时间文本之间的间距。
@@ -157,10 +186,15 @@ var _day_night_period_label: Label = null
 var _pause_tip_label: Label = null
 var _money_label: Label = null
 var _party_speed_label: Label = null
-## 顶栏左侧横向状态区；七项状态共用同一行，不另建独立列。
-var _top_bar_left: HBoxContainer = null
+## 左上角两行状态面板及其四列网格；所有状态项共用同一套图标/字号规则。
+var _top_info_panel: PanelContainer = null
+var _top_info_grid: GridContainer = null
 ## 顶栏部队人数；与底部部队对话面板的 `_party_troop_label` 相互独立。
 var _top_party_troop_label: Label = null
+## 视野范围状态项；数据来自 get_observation_radius()。
+var _vision_label: Label = null
+## 中上方时间控制按钮，与世界时间、暂停提示分离。
+var _time_controls: HBoxContainer = null
 var _pause_button: Button = null
 var _speed_one_button: Button = null
 var _speed_two_button: Button = null
@@ -329,6 +363,12 @@ var _world_log_panel: WorldLogPanel = null
 
 ## 存档覆盖层：面板显隐与槽位列表由组件负责，写盘仍走 GameManager。
 var _save_panel = null
+## 右上角设置弹窗；四个选项通过信号交给大地图处理。
+var _settings_panel = null
+## 防止“保存并且退出”在一次写盘尚未返回时被重复触发。
+var _save_and_quit_in_progress: bool = false
+## 鼠标悬浮视野状态项时显示的世界坐标圆形边界。
+var _vision_radius_indicator = null
 
 ## 百科覆盖层：只读取政治管理器，不复制静态数据。
 var _encyclopedia_panel = null
@@ -368,6 +408,7 @@ func _ready() -> void:
 	_register_overlays()
 	_build_world_entities()
 	_build_move_target_guide()
+	_build_vision_radius_indicator()
 	_build_settlement_name_tags()
 	_connect_time_signals()
 	if not EventBus.battle_started.is_connected(_on_battle_started):
@@ -445,6 +486,7 @@ func _process(delta: float) -> void:
 	_update_pending_map_click(delta)
 	_update_camera(delta)
 	_update_move_target_guide()
+	_update_vision_radius_indicator()
 	_update_settlement_name_tags()
 	# 先计算停留部队，再更新战斗/图标显示，保证同一支部队不会同时出现在两处。
 	_update_stationed_parties()
@@ -500,6 +542,26 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# ESC：设置弹窗关闭时打开、打开时关闭；任一其他模态窗口存在时不抢占，
+	# 沿用项目现有“覆盖层优先”的输入边界，避免同一次 ESC 关闭多个窗口。
+	if event is InputEventKey:
+		var esc_event := event as InputEventKey
+		if esc_event.pressed and not esc_event.echo \
+				and esc_event.keycode == KEY_ESCAPE:
+			if _settings_panel != null and _settings_panel.is_open():
+				if _settings_panel.is_confirm_open():
+					_settings_panel.cancel_confirm()
+				else:
+					_close_settings_panel()
+				get_viewport().set_input_as_handled()
+				return
+			if _context != null and _player_party != null \
+					and not _battle_transition_started \
+					and not _has_open_modal(false):
+				_open_settings_panel()
+				get_viewport().set_input_as_handled()
+				return
+
 	if _context == null or _player_party == null \
 			or _battle_transition_started or _is_input_blocked():
 		return
@@ -987,21 +1049,28 @@ func _snap_party_visibility() -> void:
 		icon.visible = in_range
 
 
+## 通用观测判断：只使用世界坐标，与摄像机位置、缩放和窗口分辨率无关。
+## 部队图标与建筑驻军标识共用这一入口，DEBUG 全图视野同样在此生效。
+func is_world_position_in_observation(world_position: Vector2) -> bool:
+	if _context == null or _player_party == null:
+		return true
+	if _debug_full_vision:
+		return true
+	var radius: float = get_observation_radius()
+	return _player_party.world_position.distance_squared_to(world_position) \
+		<= radius * radius
+
+
 ## 判断部队是否处于玩家观测圆形内。玩家部队始终可见。
-## 只使用世界坐标，与摄像机位置、缩放和窗口分辨率无关。
 func _is_party_in_observation(party_id: String) -> bool:
 	if _context == null or _player_party == null:
 		return true
 	if party_id == _context.player_party_id:
 		return true
-	if _debug_full_vision:
-		return true
 	var party := _context.party_manager.get_party(party_id)
 	if party == null:
 		return false
-	var radius := get_observation_radius()
-	return _player_party.world_position.distance_squared_to(party.world_position) \
-		<= radius * radius
+	return is_world_position_in_observation(party.world_position)
 
 
 func _forget_party_visibility(party_id: String) -> void:
@@ -1009,12 +1078,76 @@ func _forget_party_visibility(party_id: String) -> void:
 	_party_vision_alpha.erase(party_id)
 
 
-## 观测半径统一取自地图定义资源；资源缺失或配置非法时使用兜底值。
-func get_observation_radius() -> float:
+## 基础视野统一取自地图定义资源；资源缺失或配置非法时使用兜底值。
+## 调整基础视野只需修改该资源（当前为原来 300 的 2 倍 = 600）。
+func get_base_vision_radius() -> float:
 	if _context != null and _context.world_map_definition != null \
 			and _context.world_map_definition.observation_radius > 0.0:
 		return _context.world_map_definition.observation_radius
 	return PARTY_OBSERVATION_RADIUS_FALLBACK
+
+
+## 当前玩家部队实际生效的斥候视野加成。
+## 项目目前没有斥候/侦察加成系统，因此返回 0；后续接入时只改这里，
+## 地图可见性、圆形边界与 Tooltip 会同时读取新值。
+func get_scout_vision_bonus() -> float:
+	return 0.0
+
+
+## 视野数值与表现共用的唯一最终半径：基础视野 + 有效加成。
+func get_observation_radius() -> float:
+	return maxf(get_base_vision_radius() + get_scout_vision_bonus(), 0.0)
+
+
+## 视野 Tooltip 的唯一数据来源，保证显示与地图实际判断一致。
+func get_player_vision_breakdown() -> Dictionary:
+	var base: float = get_base_vision_radius()
+	var scout: float = get_scout_vision_bonus()
+	return {
+		"base": base,
+		"scout": scout,
+		"total": maxf(base + scout, 0.0),
+	}
+
+
+## 世界坐标圆形边界：位于部队层级之上、UI CanvasLayer 之下。
+func _build_vision_radius_indicator() -> void:
+	_vision_radius_indicator = VisionRadiusIndicatorScript.new()
+	_vision_radius_indicator.name = "VisionRadiusIndicator"
+	add_child(_vision_radius_indicator)
+
+
+## 仅在鼠标悬浮视野状态项时显示；圆心与半径每帧读取真实数据。
+func _update_vision_radius_indicator() -> void:
+	if _vision_radius_indicator == null or not is_instance_valid(_vision_radius_indicator):
+		return
+	if not _vision_radius_indicator.visible \
+			or _player_party == null or _context == null:
+		return
+	_vision_radius_indicator.position = _player_party.world_position
+	_vision_radius_indicator.set_radius(get_observation_radius())
+	_vision_radius_indicator.set_camera_zoom(camera.zoom.x)
+	_vision_radius_indicator.queue_redraw()
+
+
+func set_vision_circle_visible(visible_state: bool) -> void:
+	if _vision_radius_indicator == null or not is_instance_valid(_vision_radius_indicator):
+		return
+	_vision_radius_indicator.visible = visible_state
+	if visible_state:
+		_update_vision_radius_indicator()
+
+
+func is_vision_circle_visible() -> bool:
+	return _vision_radius_indicator != null \
+		and is_instance_valid(_vision_radius_indicator) \
+		and _vision_radius_indicator.visible
+
+
+func get_vision_circle_radius() -> float:
+	if _vision_radius_indicator == null or not is_instance_valid(_vision_radius_indicator):
+		return 0.0
+	return _vision_radius_indicator.get_radius()
 
 
 func get_party_visibility_alpha(party_id: String) -> float:
@@ -1270,7 +1403,11 @@ func _update_stationed_parties() -> void:
 			for entry: Variant in groups[settlement.settlement_id]:
 				entries.append(entry as Dictionary)
 		bar.set_entries(entries)
-		if entries.is_empty():
+		# 驻军标识与部队图标共用玩家观测范围；建筑本身仍独立显示。
+		var in_observation: bool = is_world_position_in_observation(
+			settlement.world_position
+		)
+		if entries.is_empty() or not in_observation:
 			bar.visible = false
 			continue
 		var screen_position: Vector2 = (
@@ -1282,7 +1419,8 @@ func _update_stationed_parties() -> void:
 		bar.position = screen_position + Vector2(
 			-bar.size.x * 0.5, marker_radius + STATIONED_BAR_GAP
 		)
-		# 可见性只由“是否有停留部队”决定；离开屏幕的旗帜由引擎自然裁掉。
+		# 可见性由“是否有停留部队 + 建筑是否在观测范围”共同决定；
+		# 离开屏幕的旗帜仍由引擎自然裁掉。set_entries 复用签名缓存，不每帧重建。
 		bar.visible = true
 
 
@@ -1355,6 +1493,8 @@ func _build_ui() -> void:
 	canvas.add_child(_ui_root)
 
 	_build_top_bar()
+	_build_top_info_panel()
+	_build_time_controls()
 	_build_pause_tip()
 	_build_captive_panel()
 	_build_settlement_panel()
@@ -1370,6 +1510,7 @@ func _build_ui() -> void:
 	_build_world_log_panel()
 	_build_inventory_panel()
 	_build_save_panel()
+	_build_settings_panel()
 	_build_encyclopedia_panel()
 	_build_event_center_panel()
 	_build_family_panel()
@@ -1393,6 +1534,9 @@ func _build_ui() -> void:
 func _register_overlays() -> void:
 	_overlays.register_overlay(
 		"save", _save_panel.get_panel(), GameManager.PAUSE_REASON_UI_PANEL
+	)
+	_overlays.register_overlay(
+		"settings", _settings_panel.get_panel(), GameManager.PAUSE_REASON_UI_PANEL
 	)
 	_overlays.register_overlay(
 		"settlement", _settlement_panel, GameManager.PAUSE_REASON_UI_PANEL, true
@@ -1452,9 +1596,9 @@ func _build_pause_tip() -> void:
 	_pause_tip_label.anchor_right = 0.5
 	_pause_tip_label.offset_left = -140.0
 	_pause_tip_label.offset_right = 140.0
-	# 左上角横向信息栏位于 54–106；暂停提示下移避免在窄屏下与其重叠。
-	_pause_tip_label.offset_top = 114.0
-	_pause_tip_label.offset_bottom = 144.0
+	# 时间控制按钮位于中上方 54–84；暂停提示紧随其后，仍保持水平居中。
+	_pause_tip_label.offset_top = PAUSE_TIP_TOP
+	_pause_tip_label.offset_bottom = PAUSE_TIP_TOP + PAUSE_TIP_HEIGHT
 	_pause_tip_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pause_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# 琥珀色 #D97706，加描边保证浅色地图上仍清晰可读。
@@ -1484,54 +1628,14 @@ func _build_top_bar() -> void:
 	margin.add_theme_constant_override("margin_bottom", 6)
 	top_bar.add_child(margin)
 
-	# 左/中/右三个独立锚定区：时间始终位于屏幕水平中心，
-	# 不会被左右新增的金币、移速或功能按钮推离中心。
+	# 中/右独立锚定区：世界时间与昼夜窗口始终位于屏幕水平中心，
+	# 不会被右侧功能按钮推离中心；状态面板独立位于顶栏下方。
 	var content := Control.new()
 	content.name = "TopBarContent"
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(content)
 
-	var left := HBoxContainer.new()
-	left.name = "TopBarLeft"
-	# 不使用底部锚点：_apply_top_info_layout() 的 reset_size() 会把
-	# offset_bottom 改写为内容高度，与 anchor_bottom=1 叠加会使容器高度
-	# 变成“顶栏内容高度 + 条目高度”，条目被垂直居中后整体下移。
-	left.anchor_top = 0.0
-	left.anchor_bottom = 0.0
-	left.offset_top = 0.0
-	left.offset_bottom = 0.0
-	left.offset_right = 0.0
-	left.alignment = BoxContainer.ALIGNMENT_BEGIN
-	left.add_theme_constant_override("separation", TOP_INFO_ENTRY_SEPARATION)
-	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	content.add_child(left)
-	_top_bar_left = left
-
-	# 生命值、声望、金币、移速、食物、草料、部队人数全部位于同一横行；
-	# 窄屏由 _apply_top_info_layout() 统一压缩尺寸，不另建第二列。
-	_player_hp_label = _add_top_info_entry(
-		left, TOP_INFO_ICON_HP_PATH, "PlayerHpLabel", "—"
-	)
-	_player_prestige_label = _add_top_info_entry(
-		left, TOP_INFO_ICON_PRESTIGE_PATH, "PlayerPrestigeLabel", "0"
-	)
-	_money_label = _add_top_info_entry(
-		left, TOP_INFO_ICON_GOLD_PATH, "MoneyLabel", "0"
-	)
-	_party_speed_label = _add_top_info_entry(
-		left, TOP_INFO_ICON_SPEED_PATH, "PartySpeedLabel", "0.0"
-	)
-	_food_label = _add_top_info_entry(
-		left, _get_item_icon_path(SupplyManager.BREAD_ID), "FoodLabel", "0"
-	)
-	_fodder_label = _add_top_info_entry(
-		left, _get_item_icon_path(SupplyManager.FODDER_ID), "FodderLabel", "0"
-	)
-	_top_party_troop_label = _add_top_info_entry(
-		left, TOP_INFO_ICON_TROOP_PATH, "PartySizeLabel", "0"
-	)
-	_apply_top_info_layout()
-
+	# 左上角状态区独立成面板（两行四列），不占用顶栏世界时间与设置入口的位置。
 	# 昼夜窗口保持屏幕水平中心；日期区紧贴其左侧，昼夜状态区紧贴其右侧。
 	# 左右两侧都使用容器承载文本，避免为单个文本写死屏幕坐标。
 	var center := HBoxContainer.new()
@@ -1596,27 +1700,6 @@ func _build_top_bar() -> void:
 	right.add_theme_constant_override("separation", 4)
 	content.add_child(right)
 
-	_pause_button = _make_top_bar_button("暂停", "PauseButton")
-	_pause_button.tooltip_text = "暂停（快捷键 1）"
-	_pause_button.toggle_mode = true
-	_pause_button.pressed.connect(_on_pause_pressed)
-	right.add_child(_pause_button)
-	_time_buttons.append(_pause_button)
-
-	_speed_one_button = _make_top_bar_button("1x", "SpeedOneButton")
-	_speed_one_button.tooltip_text = "1 倍速（快捷键 2）"
-	_speed_one_button.toggle_mode = true
-	_speed_one_button.pressed.connect(_on_speed_one_pressed)
-	right.add_child(_speed_one_button)
-	_time_buttons.append(_speed_one_button)
-
-	_speed_two_button = _make_top_bar_button("2x", "SpeedTwoButton")
-	_speed_two_button.tooltip_text = "2 倍速（快捷键 3）"
-	_speed_two_button.toggle_mode = true
-	_speed_two_button.pressed.connect(_on_speed_two_pressed)
-	right.add_child(_speed_two_button)
-	_time_buttons.append(_speed_two_button)
-
 	var event_button := _make_top_bar_button("事件", "EventCenterButton")
 	event_button.tooltip_text = "查看已接取任务与待处理事项"
 	event_button.pressed.connect(_on_event_center_pressed)
@@ -1648,19 +1731,113 @@ func _build_top_bar() -> void:
 	encyclopedia_button.pressed.connect(_on_encyclopedia_pressed)
 	right.add_child(encyclopedia_button)
 
-	var save_button := _make_top_bar_button("保存", "SaveButton")
-	save_button.pressed.connect(_on_save_pressed)
-	right.add_child(save_button)
+	# 保存与主菜单入口合并为设置弹窗，右上角只保留一个入口。
+	var settings_button := _make_top_bar_button("设置", "SettingsButton")
+	settings_button.tooltip_text = "打开设置（快捷键 ESC）"
+	settings_button.pressed.connect(_on_settings_pressed)
+	right.add_child(settings_button)
 
-	var menu_button := _make_top_bar_button("主菜单", "MainMenuButton")
-	menu_button.pressed.connect(_on_main_menu_pressed)
-	right.add_child(menu_button)
+
+## 左上角两行状态面板：金币/士兵/移速/视野 + 食物/草料/声望/生命。
+## 使用四列 GridContainer，保证两行逐列对齐，不依赖硬编码坐标。
+func _build_top_info_panel() -> void:
+	_top_info_panel = PanelContainer.new()
+	_top_info_panel.name = "TopInfoPanel"
+	_top_info_panel.anchor_left = 0.0
+	_top_info_panel.anchor_top = 0.0
+	_top_info_panel.offset_left = TOP_INFO_PANEL_OFFSET.x
+	_top_info_panel.offset_top = TOP_INFO_PANEL_OFFSET.y
+	_ui_root.add_child(_top_info_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	_top_info_panel.add_child(margin)
+
+	_top_info_grid = GridContainer.new()
+	_top_info_grid.name = "TopInfoGrid"
+	_top_info_grid.columns = TOP_INFO_COLUMNS
+	_top_info_grid.add_theme_constant_override(
+		"h_separation", TOP_INFO_ENTRY_SEPARATION
+	)
+	_top_info_grid.add_theme_constant_override(
+		"v_separation", TOP_INFO_ROW_SEPARATION
+	)
+	_top_info_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(_top_info_grid)
+
+	# 第一行。
+	_money_label = _add_top_info_entry(
+		_top_info_grid, TOP_INFO_ICON_GOLD_PATH, "MoneyLabel", "0"
+	)
+	_top_party_troop_label = _add_top_info_entry(
+		_top_info_grid, TOP_INFO_ICON_TROOP_PATH, "PartySizeLabel", "0"
+	)
+	_party_speed_label = _add_top_info_entry(
+		_top_info_grid, TOP_INFO_ICON_SPEED_PATH, "PartySpeedLabel", "0.0"
+	)
+	_vision_label = _add_top_info_entry(
+		_top_info_grid, TOP_INFO_ICON_VISION_PATH, "VisionLabel", "0"
+	)
+	# 第二行。
+	_food_label = _add_top_info_entry(
+		_top_info_grid, _get_item_icon_path(SupplyManager.BREAD_ID), "FoodLabel", "0"
+	)
+	_fodder_label = _add_top_info_entry(
+		_top_info_grid, _get_item_icon_path(SupplyManager.FODDER_ID), "FodderLabel", "0"
+	)
+	_player_prestige_label = _add_top_info_entry(
+		_top_info_grid, TOP_INFO_ICON_PRESTIGE_PATH, "PlayerPrestigeLabel", "0"
+	)
+	_player_hp_label = _add_top_info_entry(
+		_top_info_grid, TOP_INFO_ICON_HP_PATH, "PlayerHpLabel", "—"
+	)
+	_apply_top_info_layout()
+	_top_info_panel.reset_size()
+
+
+## 中上方时间控制：三个按钮横向排列、整体水平居中，位于世界时间下方。
+func _build_time_controls() -> void:
+	_time_controls = HBoxContainer.new()
+	_time_controls.name = "TimeControls"
+	_time_controls.anchor_left = 0.5
+	_time_controls.anchor_right = 0.5
+	_time_controls.offset_left = -108.0
+	_time_controls.offset_right = 108.0
+	_time_controls.offset_top = TIME_CONTROLS_TOP
+	_time_controls.offset_bottom = TIME_CONTROLS_TOP + TIME_CONTROLS_HEIGHT
+	_time_controls.alignment = BoxContainer.ALIGNMENT_CENTER
+	_time_controls.add_theme_constant_override("separation", 8)
+	_ui_root.add_child(_time_controls)
+
+	_pause_button = _make_top_bar_button("暂停", "PauseButton")
+	_pause_button.tooltip_text = "暂停（快捷键 1）"
+	_pause_button.toggle_mode = true
+	_pause_button.pressed.connect(_on_pause_pressed)
+	_time_controls.add_child(_pause_button)
+	_time_buttons.append(_pause_button)
+
+	_speed_one_button = _make_top_bar_button("1x", "SpeedOneButton")
+	_speed_one_button.tooltip_text = "1 倍速（快捷键 2）"
+	_speed_one_button.toggle_mode = true
+	_speed_one_button.pressed.connect(_on_speed_one_pressed)
+	_time_controls.add_child(_speed_one_button)
+	_time_buttons.append(_speed_one_button)
+
+	_speed_two_button = _make_top_bar_button("2x", "SpeedTwoButton")
+	_speed_two_button.tooltip_text = "2 倍速（快捷键 3）"
+	_speed_two_button.toggle_mode = true
+	_speed_two_button.pressed.connect(_on_speed_two_pressed)
+	_time_controls.add_child(_speed_two_button)
+	_time_buttons.append(_speed_two_button)
 
 
 ## 顶栏状态项按视口宽度统一切换尺寸：宽屏保持 40×40，窄屏压缩为 30×30。
 ## 只调整图标/字号/间距，不改节点层级、数值来源或悬浮交互。
 func _apply_top_info_layout() -> void:
-	if _top_bar_left == null:
+	if _top_info_grid == null:
 		return
 	var wide_layout: bool = true
 	if is_inside_tree():
@@ -1673,8 +1850,11 @@ func _apply_top_info_layout() -> void:
 		else TOP_INFO_ICON_TEXT_GAP_COMPACT
 	var entry_separation: int = TOP_INFO_ENTRY_SEPARATION if wide_layout \
 		else TOP_INFO_ENTRY_SEPARATION_COMPACT
-	_top_bar_left.add_theme_constant_override("separation", entry_separation)
-	for child: Node in _top_bar_left.get_children():
+	var row_separation: int = TOP_INFO_ROW_SEPARATION if wide_layout \
+		else TOP_INFO_ROW_SEPARATION_COMPACT
+	_top_info_grid.add_theme_constant_override("h_separation", entry_separation)
+	_top_info_grid.add_theme_constant_override("v_separation", row_separation)
+	for child: Node in _top_info_grid.get_children():
 		var entry := child as HBoxContainer
 		if entry == null:
 			continue
@@ -1688,8 +1868,10 @@ func _apply_top_info_layout() -> void:
 			if entry.get_child_count() > 1 else null
 		if label != null:
 			label.add_theme_font_size_override("font_size", font_size)
-	# 左侧区宽度贴合实际内容，避免固定宽度在窄屏挤压时间或在宽屏留下空白。
-	_top_bar_left.reset_size()
+	# 网格宽度贴合实际内容；面板尺寸随内容变化，不写死宽高。
+	_top_info_grid.reset_size()
+	if _top_info_panel != null:
+		_top_info_panel.reset_size()
 
 
 ## 物品图标路径来自 Data/Items 的 ItemConfig；缺失时返回空字符串使用占位。
@@ -4217,6 +4399,24 @@ func _build_save_panel() -> void:
 	_ui_root.add_child(_save_panel)
 
 
+## 设置弹窗：显隐/暂停由覆盖层登记簿统一管理，选项交给 WorldMap 处理。
+func _build_settings_panel() -> void:
+	_settings_panel = WorldMapSettingsPanelScript.new()
+	_settings_panel.name = "SettingsOverlay"
+	_settings_panel.closed.connect(_on_settings_closed)
+	_settings_panel.game_settings_requested.connect(
+		_on_settings_game_settings_requested
+	)
+	_settings_panel.save_requested.connect(_on_settings_save_requested)
+	_settings_panel.save_and_quit_requested.connect(
+		_on_settings_save_and_quit_requested
+	)
+	_settings_panel.quit_without_save_requested.connect(
+		_on_settings_quit_without_save_requested
+	)
+	_ui_root.add_child(_settings_panel)
+
+
 # ---------------------------------------------------------------------------
 # 百科：王国 → 家族 → 贵族/封地
 # ---------------------------------------------------------------------------
@@ -4526,13 +4726,21 @@ func _make_stationed_entry(entry: Dictionary) -> Control:
 	content.name = "StationedContent"
 	content.custom_minimum_size = STATIONED_PANEL_SIZE
 	content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 内部贴图大于可视区，由内容层裁剪；超出部分不绘制到边框外。
+	content.clip_contents = true
 	panel.add_child(content)
 
 	var icon := _make_stationed_icon(entry)
 	if icon != null:
-		icon.custom_minimum_size = STATIONED_ICON_SIZE
-		icon.size = STATIONED_ICON_SIZE
-		icon.position = (STATIONED_PANEL_SIZE - STATIONED_ICON_SIZE) * 0.5
+		# 士兵角色贴图放大并裁剪；旗帜/通用图标保持原尺寸居中。
+		var is_soldier: bool = icon is EncounterPortrait
+		var icon_size: Vector2 = STATIONED_SOLDIER_ICON_SIZE \
+			if is_soldier else STATIONED_BANNER_ICON_SIZE
+		icon.custom_minimum_size = icon_size
+		icon.size = icon_size
+		icon.position = (STATIONED_PANEL_SIZE - icon_size) * 0.5
+		if is_soldier:
+			icon.position += STATIONED_SOLDIER_ICON_OFFSET
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		content.add_child(icon)
 
@@ -4590,7 +4798,7 @@ func _make_stationed_icon(entry: Dictionary) -> Control:
 		if unit != null and unit.is_alive():
 			var portrait = EncounterPortraitScript.new()
 			portrait.name = "StationedPortrait"
-			portrait.configure_preview(STATIONED_ICON_SIZE)
+			portrait.configure_preview(STATIONED_SOLDIER_ICON_SIZE)
 			portrait.setup(_context.unit_manager)
 			portrait.show_leader(unit)
 			portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -5630,8 +5838,75 @@ func _on_save_closed() -> void:
 	_update_time_ui()
 
 
-func _on_main_menu_pressed() -> void:
-	GameManager.enter_main_menu()
+## 右上角设置入口与 ESC 共用同一打开路径，保证不会创建多个弹窗。
+func _on_settings_pressed() -> void:
+	_open_settings_panel()
+
+
+func _open_settings_panel() -> void:
+	if _settings_panel == null or _settings_panel.is_open():
+		return
+	if _battle_transition_started or _has_open_modal(true):
+		return
+	_settings_panel.open()
+	_overlays.acquire_pause("settings")
+	_set_time_buttons_enabled(false)
+	_update_time_ui()
+
+
+func _close_settings_panel() -> void:
+	if _settings_panel == null or not _settings_panel.is_open():
+		return
+	_settings_panel.close()
+
+
+func _on_settings_closed() -> void:
+	_overlays.release_pause("settings")
+	_refresh_time_buttons()
+	_update_time_ui()
+
+
+## 游戏设置：进入独立场景；大地图场景退出时会释放自身暂停登记。
+func _on_settings_game_settings_requested() -> void:
+	_close_settings_panel()
+	SceneManager.change_scene(SceneManager.GAME_SETTINGS_SCENE)
+
+
+## 保存：复用现有保存面板与 GameManager/SaveManager 流程，不新建存档入口。
+func _on_settings_save_requested() -> void:
+	_close_settings_panel()
+	_on_save_pressed()
+
+
+## 保存并且退出：沿用当前最近存档槽位；没有存档时使用固定快速槽位。
+## 保存失败时保留游戏并显示原因，绝不退出。
+func _on_settings_save_and_quit_requested() -> void:
+	if _save_and_quit_in_progress:
+		return
+	_save_and_quit_in_progress = true
+	var slot_name: String = SaveManager.get_latest_save_slot()
+	if slot_name.is_empty():
+		slot_name = DEFAULT_QUICK_SAVE_SLOT
+	# GameManager -> SaveManager 为同步写盘并在返回前完成临时文件校验；
+	# 返回 OK 表示文件已经落盘，此时才允许退出。
+	var error: Error = GameManager.save_game(slot_name)
+	if error != OK:
+		_save_and_quit_in_progress = false
+		push_error(
+			"保存并且退出失败：槽位=%s，错误码=%s（%s）"
+			% [slot_name, error, error_string(error)]
+		)
+		_settings_panel.show_status(
+			"保存失败（错误码 %s），未退出" % error
+		)
+		return
+	_settings_panel.show_status("保存成功：%s，正在退出…" % slot_name)
+	GameManager.quit_game()
+
+
+func _on_settings_quit_without_save_requested() -> void:
+	# 二次确认已在设置弹窗内完成，这里只执行退出。
+	GameManager.quit_game()
 
 
 func _on_world_speed_changed(_effective_scale: float) -> void:
@@ -5807,6 +6082,8 @@ func _on_top_info_hover(kind: String, entered: bool) -> void:
 	if entered:
 		_top_info_hover_kind = kind
 		_top_info_signature = ""
+		# 视野状态项悬浮时在地图上显示真实半径的圆形边界。
+		set_vision_circle_visible(kind == "VisionLabel")
 		_refresh_top_info_tooltip()
 		_position_top_info_tooltip(get_viewport().get_mouse_position())
 		return
@@ -5817,6 +6094,7 @@ func _on_top_info_hover(kind: String, entered: bool) -> void:
 func _hide_top_info_tooltip() -> void:
 	_top_info_hover_kind = ""
 	_top_info_signature = ""
+	set_vision_circle_visible(false)
 	if _top_info_tooltip != null:
 		_top_info_tooltip.visible = false
 	# 同步清空内容，避免隐藏后仍能读到上一次的旧提示文本。
@@ -5834,6 +6112,9 @@ func _update_top_info() -> void:
 		_money_label.text = GoldUtils.format(float(_context.player_profile.gold))
 	if _party_speed_label != null:
 		_party_speed_label.text = "%.1f" % _get_party_speed(_player_party)
+	if _vision_label != null:
+		# 与地图实际可见性、圆形边界读取同一个最终半径。
+		_vision_label.text = str(int(round(get_observation_radius())))
 	if _top_party_troop_label != null:
 		_top_party_troop_label.text = str(_get_party_troop_counts()["total"])
 	if _player_hp_label != null:
@@ -5854,6 +6135,9 @@ func _update_top_info() -> void:
 		_food_label.text = str(food_total)
 	if _fodder_label != null:
 		_fodder_label.text = str(int(supply_status.get("fodder_count", 0)))
+	# 数值位数变化时面板宽度跟随内容，避免固定宽度造成截断或空白。
+	if _top_info_panel != null:
+		_top_info_panel.reset_size()
 	if _top_info_hover_kind.is_empty():
 		return
 	_refresh_top_info_tooltip()
@@ -5883,6 +6167,8 @@ func _refresh_top_info_tooltip() -> void:
 			lines = _top_info_food_lines()
 		"FodderLabel":
 			lines = _top_info_fodder_lines()
+		"VisionLabel":
+			lines = _top_info_vision_lines()
 		_:
 			_hide_top_info_tooltip()
 			return
@@ -5982,6 +6268,25 @@ func _top_info_food_lines() -> Array[String]:
 	lines.append("总计 %d" % total)
 	lines.append("每日消耗：%d" % daily)
 	lines.append(_food_remaining_text(total, daily))
+	return lines
+
+
+## 视野提示与地图实际观测使用同一份 breakdown，不维护第二套数值。
+## 普通悬浮显示总视野；ALT 展开基础视野、斥候加成与总计。
+func _top_info_vision_lines() -> Array[String]:
+	var breakdown: Dictionary = get_player_vision_breakdown()
+	var base: int = int(round(float(breakdown.get("base", 0.0))))
+	var scout: int = int(round(float(breakdown.get("scout", 0.0))))
+	var total: int = int(round(float(breakdown.get("total", 0.0))))
+	var lines: Array[String] = []
+	if not _alt_detail_active:
+		lines.append("视野范围：%d" % total)
+		lines.append("")
+		return lines
+	lines.append("基本视野       %d" % base)
+	lines.append("斥候加成       %d" % scout)
+	lines.append("────────────────")
+	lines.append("总计视野范围   %d" % total)
 	return lines
 
 

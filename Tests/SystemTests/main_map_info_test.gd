@@ -63,6 +63,9 @@ func _run() -> void:
 	await _test_speed_display_and_tooltip()
 	await _test_troop_display_and_tooltip()
 	await _test_food_and_fodder_display_and_tooltip()
+	await _test_vision_display_and_tooltip()
+	await _test_settings_entry_and_esc()
+	await _test_save_and_quit_failure_keeps_game()
 	_test_building_panel_ui_permissions()
 
 
@@ -74,15 +77,19 @@ func _test_time_centered() -> void:
 	var time_label := _map.find_child("WorldTimeLabel", true, false) as Label
 	var clock := _map.find_child("DayNightClock", true, false) as Control
 	var top_bar := _map.find_child("TopBar", true, false) as Control
-	var left := _map.find_child("TopBarLeft", true, false) as Control
 	var right := _map.find_child("TopBarRight", true, false) as Control
+	var time_controls := _map.find_child("TimeControls", true, false) as Control
+	var pause_tip := _map.find_child("WorldPausedTip", true, false) as Control
+	var top_info_panel := _map.find_child("TopInfoPanel", true, false) as Control
 	_check(
 		time_label != null and clock != null and top_bar != null
-			and left != null and right != null,
-		"顶栏左中右区域与昼夜窗口存在"
+			and right != null and time_controls != null and pause_tip != null
+			and top_info_panel != null,
+		"顶栏、时间控制、暂停提示与状态面板均存在"
 	)
 	if time_label == null or clock == null or top_bar == null \
-			or left == null or right == null:
+			or right == null or time_controls == null or pause_tip == null \
+			or top_info_panel == null:
 		return
 	var clock_rect := clock.get_global_rect()
 	var viewport_center_x: float = _map.get_viewport_rect().size.x * 0.5
@@ -107,10 +114,6 @@ func _test_time_centered() -> void:
 		"昼夜美术使用最近邻采样"
 	)
 	_check(
-		left.get_global_rect().end.x <= time_label.get_global_rect().position.x,
-		"顶栏左侧部队人数不与世界时间重叠"
-	)
-	_check(
 		time_label.get_global_rect().end.x <= clock_rect.position.x,
 		"世界时间位于昼夜窗口左侧且不重叠"
 	)
@@ -118,16 +121,45 @@ func _test_time_centered() -> void:
 		clock_rect.end.x <= right.get_global_rect().position.x,
 		"昼夜窗口不与右侧功能入口重叠"
 	)
+	var info_rect := top_info_panel.get_global_rect()
 	_check(
-		left.get_global_rect().end.x <= right.get_global_rect().position.x,
-		"左侧信息与右侧入口不重叠"
+		info_rect.position.y >= 0.0 and info_rect.position.y <= 12.0,
+		"左上角状态面板紧贴屏幕顶部（y=%.1f）" % info_rect.position.y
+	)
+	_check(
+		info_rect.position.x >= 0.0
+			and info_rect.end.x <= _map.get_viewport_rect().size.x
+			and info_rect.end.y <= _map.get_viewport_rect().size.y,
+		"状态面板未被窗口边缘裁切"
 	)
 
-	# 1280 宽度：紧凑顶栏入口仍不挤压居中窗口与左侧信息。
+	# 时间控制：世界时间下方、暂停提示上方，整体水平居中。
+	var controls_rect := time_controls.get_global_rect()
+	_check(
+		absf(controls_rect.get_center().x - viewport_center_x) <= 2.0,
+		"时间控制按钮整体位于屏幕水平中心"
+	)
+	_check(
+		controls_rect.position.y >= top_bar.get_global_rect().end.y,
+		"时间控制按钮位于世界时间顶栏下方"
+	)
+	_check(
+		controls_rect.end.y <= pause_tip.get_global_rect().position.y,
+		"时间控制按钮位于暂停提示上方"
+	)
+	_check(
+		top_info_panel.get_global_rect().end.x <= controls_rect.position.x
+			and top_info_panel.get_global_rect().end.x
+				<= pause_tip.get_global_rect().position.x,
+		"左上角状态面板不与居中时间控制/暂停提示重叠"
+	)
+
+	# 1280 宽度：紧凑状态图标仍不与居中窗口/时间控制重叠。
 	get_window().size = Vector2i(1280, 720)
 	await get_tree().process_frame
 	await get_tree().process_frame
 	clock_rect = clock.get_global_rect()
+	controls_rect = time_controls.get_global_rect()
 	_check(
 		absf(
 			clock_rect.get_center().x - _map.get_viewport_rect().size.x * 0.5
@@ -135,8 +167,10 @@ func _test_time_centered() -> void:
 		"1280 宽度下昼夜窗口仍居中"
 	)
 	_check(
-		left.get_global_rect().end.x <= time_label.get_global_rect().position.x,
-		"1280 宽度下左侧信息不与时间重叠"
+		absf(
+			controls_rect.get_center().x - _map.get_viewport_rect().size.x * 0.5
+		) <= 2.0,
+		"1280 宽度下时间控制仍居中"
 	)
 	_check(
 		time_label.get_global_rect().end.x <= clock_rect.position.x,
@@ -147,8 +181,23 @@ func _test_time_centered() -> void:
 		"1280 宽度下昼夜窗口不与右侧入口重叠"
 	)
 	_check(
-		right.get_global_rect().size.x >= 500.0,
+		right.get_global_rect().size.x >= 400.0,
 		"1280 宽度下右侧入口保持可容纳的宽度"
+	)
+	_check(
+		top_info_panel.get_global_rect().end.x <= controls_rect.position.x,
+		"1280 宽度下状态面板不与时间控制重叠"
+	)
+	_check(
+		top_info_panel.get_global_rect().size.x > 0.0
+			and top_info_panel.get_global_rect().size.y > 0.0,
+		"1280 宽度下状态面板保持有效尺寸"
+	)
+	_check(
+		top_info_panel.get_global_rect().position.y <= 12.0
+			and top_info_panel.get_global_rect().end.y
+				<= _map.get_viewport_rect().size.y,
+		"1280 宽度下状态面板仍紧贴顶部且未被裁切"
 	)
 	var compact_icon := _map.find_child(
 		"PlayerHpLabelIcon", true, false
@@ -158,7 +207,7 @@ func _test_time_centered() -> void:
 			and compact_icon.custom_minimum_size.is_equal_approx(
 				Vector2(30.0, 30.0)
 			),
-		"1280 宽度下顶栏状态图标自动压缩为 30×30"
+		"1280 宽度下状态图标自动压缩为 30×30"
 	)
 	get_window().size = Vector2i(1920, 1080)
 	await get_tree().process_frame
@@ -166,11 +215,11 @@ func _test_time_centered() -> void:
 
 
 func _test_top_info_icon_scale() -> void:
-	var top_bar := _map.find_child("TopBar", true, false) as Control
+	var panel := _map.find_child("TopInfoPanel", true, false) as Control
 	for icon_name: String in [
-		"PlayerHpLabelIcon", "PlayerPrestigeLabelIcon", "MoneyLabelIcon",
-		"PartySpeedLabelIcon", "FoodLabelIcon", "FodderLabelIcon",
-		"PartySizeLabelIcon",
+		"MoneyLabelIcon", "PartySizeLabelIcon", "PartySpeedLabelIcon",
+		"VisionLabelIcon", "FoodLabelIcon", "FodderLabelIcon",
+		"PlayerPrestigeLabelIcon", "PlayerHpLabelIcon",
 	]:
 		var icon := _map.find_child(icon_name, true, false) as TextureRect
 		_check(icon != null, "%s 存在" % icon_name)
@@ -192,52 +241,56 @@ func _test_top_info_icon_scale() -> void:
 			icon.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST,
 			"%s 保持最近邻采样" % icon_name
 		)
-		# 七项状态全部位于同一个顶栏横向信息区，不再有独立第二列。
-		if top_bar != null:
+		if panel != null:
 			_check(
-				top_bar.get_global_rect().encloses(icon.get_global_rect()),
-				"%s 完整位于顶栏内，不被裁切" % icon_name
+				panel.get_global_rect().encloses(icon.get_global_rect()),
+				"%s 完整位于左上角状态面板内，不被裁切" % icon_name
 			)
 
 
-## 左上角玩家状态：生命值、声望等七项全部位于顶栏同一横行，
-## 不再另建下方独立面板/列；数值仍读取真实数据并即时刷新。
+## 左上角玩家状态：两行四列，第一行金币/士兵/移速/视野，
+## 第二行食物/草料/声望/生命；数值仍读取真实数据并即时刷新。
 func _test_player_info_panel() -> void:
-	var panel := _map.find_child("PlayerInfoPanel", true, false) as Control
-	_check(panel == null, "不再存在顶栏下方的独立玩家信息面板")
-	var left := _map.find_child("TopBarLeft", true, false) as Control
-	var top_bar := _map.find_child("TopBar", true, false) as Control
-	_check(left != null and top_bar != null, "顶栏左侧横向状态区存在")
-	if left == null or top_bar == null:
+	var panel := _map.find_child("TopInfoPanel", true, false) as Control
+	var grid := _map.find_child("TopInfoGrid", true, false) as GridContainer
+	_check(panel != null and grid != null, "左上角两行状态面板存在")
+	if panel == null or grid == null:
 		return
-	_check(
-		left.get_global_rect().position.y >= top_bar.get_global_rect().position.y
-			and left.get_global_rect().end.y <= top_bar.get_global_rect().end.y,
-		"状态条目与顶栏同高，不单独形成第二行"
-	)
-	for entry_name: String in [
-		"PlayerHpLabelEntry", "PlayerPrestigeLabelEntry", "MoneyLabelEntry",
-		"PartySpeedLabelEntry", "FoodLabelEntry", "FodderLabelEntry",
-		"PartySizeLabelEntry",
-	]:
+	_check(grid.columns == 4, "状态区固定为四列，禁止第三行")
+	var expected_order: Array[String] = [
+		"MoneyLabelEntry", "PartySizeLabelEntry", "PartySpeedLabelEntry",
+		"VisionLabelEntry", "FoodLabelEntry", "FodderLabelEntry",
+		"PlayerPrestigeLabelEntry", "PlayerHpLabelEntry",
+	]
+	var row_tops: Array[float] = []
+	for index: int in range(expected_order.size()):
+		var entry_name: String = expected_order[index]
 		var entry := _map.find_child(entry_name, true, false) as Control
 		_check(entry != null, "%s 存在" % entry_name)
-		if entry != null:
-			_check(
-				entry.get_parent() == left,
-				"%s 直接位于同一横向状态容器" % entry_name
-			)
-			# 条目必须完整落在顶栏内：防止容器高度被锚点+reset_size 撑高，
-			# 导致整行被垂直居中推离顶部、底部伸出顶栏。
-			var entry_rect := entry.get_global_rect()
-			var bar_rect := top_bar.get_global_rect()
-			_check(
-				entry_rect.position.y >= bar_rect.position.y - 0.5
-					and entry_rect.end.y <= bar_rect.end.y + 0.5,
-				"%s 完整位于顶栏高度内，不被推离顶部" % entry_name
-			)
+		if entry == null:
+			continue
+		_check(entry.get_parent() == grid, "%s 位于统一四列网格" % entry_name)
+		_check(
+			grid.get_children().find(entry) == index,
+			"%s 顺序正确" % entry_name
+		)
+		_check(
+			panel.get_global_rect().encloses(entry.get_global_rect()),
+			"%s 完整位于状态面板内" % entry_name
+		)
+		var top: float = entry.get_global_rect().position.y
+		var seen_row: bool = false
+		for value: float in row_tops:
+			if absf(value - top) <= 1.0:
+				seen_row = true
+				break
+		if not seen_row:
+			row_tops.append(top)
+	_check(row_tops.size() == 2, "八项状态恰好排列为两行（实际 %d 行）" % row_tops.size())
 
-	for icon_name: String in ["PlayerHpLabelIcon", "PlayerPrestigeLabelIcon"]:
+	for icon_name: String in [
+		"PlayerHpLabelIcon", "PlayerPrestigeLabelIcon", "VisionLabelIcon"
+	]:
 		var icon := _map.find_child(icon_name, true, false) as TextureRect
 		_check(icon != null, "%s 存在" % icon_name)
 		if icon == null:
@@ -731,6 +784,213 @@ func _test_food_and_fodder_display_and_tooltip() -> void:
 	_map.call("set_top_info_hover_for_test", "FodderLabel", false)
 	await get_tree().process_frame
 	_check(not bool(_map.call("is_top_info_tooltip_visible")), "移出后关闭食物/草料提示")
+
+
+## 视野：状态项数值、普通/ALT Tooltip、圆形边界显隐与跟随。
+func _test_vision_display_and_tooltip() -> void:
+	var vision_label := _map.find_child("VisionLabel", true, false) as Label
+	_check(vision_label != null, "顶栏显示视野范围")
+	if vision_label == null:
+		return
+	var radius: float = float(_map.call("get_observation_radius"))
+	_check(
+		is_equal_approx(radius, 600.0),
+		"玩家实际观测半径已扩大为 600（原 300 的 2 倍）"
+	)
+	_check(
+		vision_label.text == str(int(round(radius))),
+		"视野状态项显示最终观测半径（%s）" % vision_label.text
+	)
+	var breakdown: Dictionary = _map.call("get_player_vision_breakdown")
+	_check(
+		is_equal_approx(float(breakdown.get("base", 0.0)), 600.0)
+			and is_equal_approx(float(breakdown.get("scout", 0.0)), 0.0)
+			and is_equal_approx(float(breakdown.get("total", 0.0)), 600.0),
+		"视野分解：基础 600 + 斥候 0 = 总计 600"
+	)
+
+	_map.call("set_top_info_hover_for_test", "VisionLabel", true)
+	var normal_text := str(_map.call("get_top_info_tooltip_text"))
+	_check(
+		normal_text.contains("视野范围：%d" % int(round(radius))),
+		"视野普通悬浮显示当前实际视野"
+	)
+	_check(
+		normal_text.contains("按住 ALT 查看详细信息"),
+		"视野普通悬浮显示 ALT 操作说明"
+	)
+	_check(bool(_map.call("is_top_info_tooltip_visible")), "视野提示正常显示")
+	_check(bool(_map.call("is_vision_circle_visible")), "悬浮视野 UI 时显示圆形边界")
+	var indicator: Node2D = _map.get("_vision_radius_indicator")
+	_check(
+		indicator != null and is_equal_approx(float(indicator.position.x), _party.world_position.x)
+			and is_equal_approx(float(indicator.position.y), _party.world_position.y),
+		"圆形边界圆心为玩家部队真实位置"
+	)
+	_check(
+		is_equal_approx(float(_map.call("get_vision_circle_radius")), radius),
+		"圆形边界半径与实际观测半径一致"
+	)
+	_check(
+		indicator != null
+			and is_equal_approx(indicator.get_screen_line_width(), 1.5),
+		"圆形边界描边略细于原 2 像素"
+	)
+	if indicator != null:
+		indicator.set_camera_zoom(2.0)
+		_check(
+			is_equal_approx(indicator.get_world_line_width(), 0.75),
+			"圆形边界线宽按相机缩放换算"
+		)
+		_check(
+			is_equal_approx(indicator.get_radius(), radius),
+			"缩放不改变圆形边界实际半径"
+		)
+		_map.call("_update_vision_radius_indicator")
+
+	# 玩家移动后圆心跟随；半径仍为最终观测半径。
+	_party.world_position += Vector2(40.0, -30.0)
+	_map.call("_update_vision_radius_indicator")
+	_check(
+		is_equal_approx(float(indicator.position.x), _party.world_position.x)
+			and is_equal_approx(float(indicator.position.y), _party.world_position.y),
+		"圆形边界圆心跟随玩家部队移动"
+	)
+	_party.world_position -= Vector2(40.0, -30.0)
+	_map.call("_update_vision_radius_indicator")
+
+	_map.call("set_alt_detail_active", true)
+	await get_tree().process_frame
+	var alt_text := str(_map.call("get_top_info_tooltip_text"))
+	_check(alt_text.contains("基本视野"), "ALT 视野提示显示基本视野")
+	_check(alt_text.contains("斥候加成"), "ALT 视野提示显示斥候加成")
+	_check(
+		alt_text.contains("总计视野范围   %d" % int(round(radius))),
+		"ALT 视野提示总计与实际观测一致"
+	)
+	_map.call("set_alt_detail_active", false)
+	await get_tree().process_frame
+	_check(
+		str(_map.call("get_top_info_tooltip_text")).contains("视野范围："),
+		"松开 ALT 立即恢复视野简述"
+	)
+	_map.call("set_top_info_hover_for_test", "VisionLabel", false)
+	_check(not bool(_map.call("is_vision_circle_visible")), "移出视野 UI 后圆形边界消失")
+	_check(not bool(_map.call("is_top_info_tooltip_visible")), "移出视野 UI 后关闭提示")
+
+
+## 右上角设置入口、ESC 开关、四个选项与二次确认。
+func _test_settings_entry_and_esc() -> void:
+	var settings_button := _map.find_child("SettingsButton", true, false) as Button
+	_check(settings_button != null, "右上角存在设置入口")
+	_check(
+		_map.find_child("SaveButton", true, false) == null
+			and _map.find_child("MainMenuButton", true, false) == null,
+		"右上角不再单独显示保存与主菜单入口"
+	)
+	_check(
+		ResourceLoader.exists(SceneManager.GAME_SETTINGS_SCENE),
+		"独立游戏设置场景资源存在"
+	)
+	if settings_button == null:
+		return
+
+	settings_button.pressed.emit()
+	await get_tree().process_frame
+	var panel := _map.find_child("SettingsPanel", true, false) as Control
+	_check(panel != null and panel.visible, "点击设置弹出中央弹窗")
+	_check(_time_buttons_disabled(), "设置弹窗打开时时间控制禁用")
+	_check(
+		is_zero_approx(TimeManager.get_effective_world_scale()),
+		"设置弹窗打开时世界暂停"
+	)
+	var option_names: Array[String] = [
+		"SettingsGameSettingsButton", "SettingsSaveButton",
+		"SettingsSaveQuitButton", "SettingsQuitButton",
+	]
+	var last_y: float = -INF
+	for option_name: String in option_names:
+		var option := _map.find_child(option_name, true, false) as Button
+		_check(option != null, "%s 存在" % option_name)
+		if option != null:
+			_check(
+				option.get_global_rect().position.y > last_y,
+				"%s 按纵向顺序排列" % option_name
+			)
+			last_y = option.get_global_rect().position.y
+
+	await _send_escape()
+	_check(panel == null or not panel.visible, "ESC 关闭设置弹窗")
+	_check(not _time_buttons_disabled(), "关闭设置弹窗后恢复时间控制")
+
+	await _send_escape()
+	_check(panel != null and panel.visible, "ESC 再次打开设置弹窗")
+
+	# 保存选项复用现有保存面板。
+	var save_option := _map.find_child("SettingsSaveButton", true, false) as Button
+	if save_option != null:
+		save_option.pressed.emit()
+		await get_tree().process_frame
+	var save_panel := _map.find_child("SavePanel", true, false) as PanelContainer
+	_check(save_panel != null and save_panel.visible, "设置中的保存打开现有保存面板")
+	_check(panel == null or not panel.visible, "打开保存面板后设置弹窗关闭")
+	var close_save := _map.find_child("CloseSaveButton", true, false) as Button
+	if close_save != null:
+		close_save.pressed.emit()
+		await get_tree().process_frame
+	_check(save_panel == null or not save_panel.visible, "保存面板可关闭")
+
+	# 不保存退出：先出现二次确认，取消后仍停留在设置弹窗。
+	await _send_escape()
+	var quit_option := _map.find_child("SettingsQuitButton", true, false) as Button
+	if quit_option != null:
+		quit_option.pressed.emit()
+		await get_tree().process_frame
+	var confirm := _map.find_child("SettingsQuitConfirmPanel", true, false) as Control
+	_check(confirm != null and confirm.visible, "不保存退出显示二次确认")
+	var cancel := _map.find_child("SettingsCancelQuitButton", true, false) as Button
+	if cancel != null:
+		cancel.pressed.emit()
+		await get_tree().process_frame
+	_check(confirm == null or not confirm.visible, "取消二次确认不退出游戏")
+	_check(panel != null and panel.visible, "取消后设置弹窗保持打开")
+	await _send_escape()
+	_check(panel == null or not panel.visible, "清理测试设置弹窗")
+	TimeManager.set_base_world_speed(TimeManager.SPEED_NORMAL)
+
+
+## 保存失败时绝不退出：临时移除世界上下文，让保存返回 ERR_UNCONFIGURED。
+func _test_save_and_quit_failure_keeps_game() -> void:
+	var real_context: WorldContext = GameManager.world_context
+	GameManager.world_context = null
+	_map.call("_on_settings_save_and_quit_requested")
+	await get_tree().process_frame
+	_check(
+		GameManager.game_state != GameManager.GameState.EXITING,
+		"保存失败时不退出游戏"
+	)
+	_check(
+		not bool(_map.get("_save_and_quit_in_progress")),
+		"保存失败后允许再次尝试"
+	)
+	var status := _map.find_child(
+		"SettingsStatusLabel", true, false
+	) as Label
+	_check(
+		status != null and status.text.contains("保存失败"),
+		"保存失败时显示失败原因"
+	)
+	GameManager.world_context = real_context
+	TimeManager.set_base_world_speed(TimeManager.SPEED_NORMAL)
+
+
+func _send_escape() -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_ESCAPE
+	event.physical_keycode = KEY_ESCAPE
+	event.pressed = true
+	_map.call("_unhandled_input", event)
+	await get_tree().process_frame
 
 
 func _test_building_panel_ui_permissions() -> void:

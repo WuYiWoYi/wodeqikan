@@ -273,11 +273,11 @@ func _run() -> void:
 			"2x 按钮正确切换并同步 UI"
 		)
 
-	var save_button := _map.find_child("SaveButton", true, false) as Button
 	var save_panel := _map.find_child("SavePanel", true, false) as PanelContainer
-	_check(save_button != null and save_panel != null, "大地图保存面板已生成")
-	if save_button != null and save_panel != null:
-		save_button.pressed.emit()
+	_check(save_panel != null, "大地图保存面板已生成")
+	if save_panel != null:
+		# 保存入口已并入设置弹窗；这里直接走同一保存面板打开路径。
+		_map.call("_on_save_pressed")
 		await get_tree().process_frame
 		_check(save_panel.visible, "保存按钮打开保存面板")
 		_check(is_zero_approx(TimeManager.get_effective_world_scale()), "保存面板打开时暂停")

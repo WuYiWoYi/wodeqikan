@@ -112,6 +112,7 @@ func set_base_world_speed(speed: float) -> void:
 
 
 ## 读档时恢复世界累计时间与基础倍率。暂停原因由 GameManager 负责清理。
+## 当前 GameManager 读档流程传入 SPEED_PAUSED，使读档统一以暂停进入大地图。
 func restore_world_time(total_seconds: float, base_speed: float) -> void:
 	world_elapsed_seconds = maxf(0.0, total_seconds)
 	_world_accumulator = 0.0

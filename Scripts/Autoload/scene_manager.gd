@@ -11,6 +11,8 @@ const MAIN_MENU_SCENE: String = "res://Scenes/MainMenu/main_menu.tscn"
 ## 新游戏身份选择的独立全屏场景。
 const IDENTITY_SELECT_SCENE: String = "res://Scenes/Identity/identity_select.tscn"
 const WORLD_MAP_SCENE: String = "res://Scenes/WorldMap/world_map.tscn"
+## 大地图设置弹窗进入的独立游戏设置界面。
+const GAME_SETTINGS_SCENE: String = "res://Scenes/Settings/game_settings.tscn"
 ## 旧战斗场景保留，供旧流程与回归测试使用。
 const BATTLE_SCENE: String = "res://Scenes/Battle/battle.tscn"
 ## 普通村庄入口（原有村庄场景）。

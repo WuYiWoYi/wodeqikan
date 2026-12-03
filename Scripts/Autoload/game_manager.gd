@@ -154,7 +154,11 @@ func load_game(slot_name: String) -> bool:
 	player_identity_id = context.player_identity_id
 	player_identity_category_id = context.player_identity_category_id
 	player_culture_id = context.player_culture_id
-	TimeManager.restore_world_time(save.world_elapsed_seconds, save.world_base_speed)
+	# 读档统一以暂停进入大地图：只恢复世界累计时间，不继承存档中的倍率。
+	# 存档仍保留 world_base_speed 以兼容旧档；玩家点击 1x/2x 可恢复流动。
+	TimeManager.restore_world_time(
+		save.world_elapsed_seconds, TimeManager.SPEED_PAUSED
+	)
 	_set_game_state(GameState.IN_GAME)
 	EventBus.game_session_started.emit()
 
@@ -177,9 +181,11 @@ func continue_game() -> bool:
 func save_game(slot_name: String) -> Error:
 	if world_context == null:
 		return ERR_UNCONFIGURED
-	# 任意进行中的战斗（包括 AI 离屏战斗）都不进入存档，避免静默丢失战斗。
-	if world_context.battle_manager.has_any_active_battles():
-		push_error("战斗期间不能存档")
+	# 玩家参与的战斗不进入存档，避免丢失玩家战斗进度。
+	# 纯 NPC 离屏战斗是临时会话且本来就不写入存档，不应阻止保存；
+	# 否则世界中随时可能存在的 AI 交战会让“保存并且退出”持续返回 ERR_BUSY。
+	if world_context.battle_manager.has_player_involved_battle():
+		push_error("玩家战斗期间不能存档")
 		return ERR_BUSY
 	if not world_context.is_valid_world():
 		push_error("当前世界数据不完整，拒绝保存")

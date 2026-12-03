@@ -774,6 +774,7 @@ WorldSimulation 更新 PartyData.world_position
 - 每支停留部队显示一个家族旗帜徽章，**不绘制圆形底盘**；多个旗帜从左到右排列，单行超过 `MAX_ROW_WIDTH` 后自动换行并居中。
 - 停留判定只看**当前世界坐标**与建筑距离（`WorldMapManager.PARTY_SETTLEMENT_RADIUS`），不看移动目标；移动中、战斗中、无成员或不可用部队不算停留。`WorldMapManager.get_party_settlement_id()` 是与追踪失效共用的权威判定。
 - 停留部队从大地图普通圆形标记中隐藏，旗帜条出现；离开范围、解散、转移、被摧毁或恢复可移动后，圆形标记恢复、旗帜条对应条目移除。
+- 驻军旗帜条同时受玩家观测范围限制：以玩家 `world_position` 为圆心、`get_observation_radius()` 为半径，建筑在范围外时隐藏旗帜条，建筑图标与地点数据不受影响；DEBUG 全图视野开启时覆盖该限制。判定复用 `is_world_position_in_observation()`，不维护第二套半径，也不每帧重建旗帜节点。
 - 多支部队按 `party_id` 稳定排序，保证旗帜顺序可复现；不同地点的旗帜条互不合并。
 - 旗帜纹理优先取 `PartyData.banner_texture_path`，否则回退家族旗帜；缺失纹理时回退为颜色/默认图形。
 - 只读表现层：`WorldMap` 每帧根据 `PartyManager` 与 `BattleManager` 数据重建条目，不修改权威部队状态。
@@ -795,7 +796,7 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 16.5 建筑信息面板驻扎部队 Panel 与 ALT 提示（2026-12-03）
 
-- 地点名称上方每支驻扎部队使用独立 `PanelContainer`，统一 96×96、近似正方形；图标区统一 80×80 并等比居中，人数固定在 Panel 右下角。`HFlowContainer` 自动换行，不压缩任何 Panel。
+- 地点名称上方每支驻扎部队使用独立 `PanelContainer`，统一 88×88、近似正方形；士兵角色贴图按 168×168 绘制，水平居中并净上移 34px（上移 60px、下移 30px 后再上移 4px），由 `StationedContent.clip_contents` 裁剪为 88×88 的中央部分，超出部分不绘制到边框外；旗帜/通用图标为 80×80 居中且不位移。人数固定在 Panel 右下角。`HFlowContainer` 自动换行，不压缩任何 Panel。`EncounterPortrait.configure_preview()` 按士兵贴图尺寸同步缩放角色组合，保持宽高比例。
 - 城堡驻军使用城堡所属家族旗帜（优先 `owner_house_id` 对应家族，缺失时回退 `SettlementData.family_id`）；不再使用城堡建筑美术。旗帜资源缺失时使用项目现有通用家族旗帜，最后才回退通用部队图标。
 - NPC 领主/玩家/其他个人部队使用真实 `PartyData.leader_unit_id` 对应 `UnitVisual` 肖像；找不到有效单位时回退家族旗帜。
 - 普通悬浮显示名称、类型与当前人数；驻军额外显示所属城堡与家族。按住 ALT 立即切换为步兵/远程/骑兵人数，松开立即恢复普通提示，无需鼠标重新移入。
@@ -1012,10 +1013,11 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 22.1 观测范围可见性
 
-- 玩家部队周围为**圆形**观测区域，半径由 `Data/WorldMap/world_map_definition.tres` 的 `observation_radius` 统一配置，默认 `300.0` 世界像素；资源缺失/非法时回退到 `world_map.gd` 的 `PARTY_OBSERVATION_RADIUS_FALLBACK`。只影响部队图标表现。
+- 玩家部队周围为**圆形**观测区域，半径由 `Data/WorldMap/world_map_definition.tres` 的 `observation_radius` 统一配置，当前为 `600.0` 世界像素（原 `300.0` 的 2 倍）；资源缺失/非法时回退到 `world_map.gd` 的 `PARTY_OBSERVATION_RADIUS_FALLBACK`（同为 `600.0`）。该半径决定部队图标可见性，并为视野 UI 与圆形边界提供同一最终数值；不写入存档。
+- 视野数值的唯一入口为 `WorldMap.get_player_vision_breakdown()`：`基础视野 = observation_radius`，`斥候加成 = get_scout_vision_bonus()`（当前无斥候系统，返回 `0`，保留扩展点），`总计 = 基础 + 加成`。地图可见性、圆形边界与左上角视野 Tooltip 全部读取 `get_observation_radius()`（即总计），不维护第二套数值。
 - 判定只使用 `PartyData.world_position` 的世界坐标距离：`distance² <= radius²` 可见；不受摄像机位置、缩放或窗口分辨率影响。
 - 玩家部队始终显示；NPC 超出范围时隐藏图标。隐藏只改变表现节点，不停止移动、AI、交易、交战或世界模拟，也不从 `PartyManager` 删除部队。
-- 既有规则优先：参战部队、停留建筑部队、被俘玩家部队仍按原逻辑隐藏；观测范围在此基础上叠加。
+- 既有规则优先：参战部队、停留建筑部队、被俘玩家部队仍按原逻辑隐藏；观测范围在此基础上叠加。建筑下方的停留/驻军旗帜条同样按该圆形范围显隐，但建筑图标本身独立显示；DEBUG 全图视野对旗帜条同样生效。
 - 每帧由 `_update_party_visibility()` 维护 `_party_vision_alpha`，仅在目标状态变化时改变透明度，不重复创建动画。
 - 淡入/淡出时长 `PARTY_VISIBILITY_FADE_SECONDS = 0.28` 秒，作用于 `PartyIcon.modulate`，覆盖圆形底盘、旗帜与人数等全部子节点。
 - 淡入途中离开范围会从当前透明度反向淡出；淡出途中重新进入会反向淡入，不会闪烁或重建节点。
@@ -1032,3 +1034,11 @@ WorldSimulation 更新 PartyData.world_position
 - 瞬移使用 `get_global_mouse_position()` 得到的世界坐标，复用 `WorldMapManager.is_passable_position()` 与地图边界判定；非法目标拒绝且不改变位置。
 - 瞬移直接写玩家 `world_position` 并停止移动/跟随，不经过寻路、移动耗时或普通接敌流程；不改变当前基础倍率与暂停原因，随后观测中心与淡入淡出按新位置重新计算。
 - 测试：`Tests/SystemTests/world_map_observation_visibility_test.tscn` 覆盖圆形边界、淡入淡出反向切换、全图视野、面板折叠/勾选联动、非法与合法瞬移。
+
+### 22.3 视野 UI 与圆形边界提示
+
+- 左上角状态面板为两行四列：第一行金币/士兵/移速/视野，第二行食物/草料/声望/生命；使用 `GridContainer(columns=4)` 保证逐列对齐。
+- 视野状态项图标使用 `UI_视野.png`；普通悬浮显示「视野范围：总计」，按住左 Alt 显示「基本视野 / 斥候加成 / 总计视野范围」，与地图实际判断共用同一 breakdown。
+- 鼠标悬浮视野状态项时，`VisionRadiusIndicator` 在世界坐标中以玩家部队为圆心绘制白色圆形描边；半径取 `get_observation_radius()`，圆心每帧跟随玩家位置。移出后隐藏，不影响地图点击与其他交互。
+- 描边线宽按相机缩放换算（屏幕约 1.5 像素，略细于原 2 像素），相机移动/缩放时保持清晰；DEBUG 全图视野只覆盖可见性判断，不改变圆形边界的真实半径。
+- 大地图 UI 布局（2026-12-03）：世界时间/昼夜窗口保留在顶栏；暂停/1x/2x 移至世界时间正下方并整体水平居中；「已暂停」提示位于按钮下方；右上角保存/主菜单合并为「设置」，设置弹窗提供游戏设置、保存、保存并且退出、不保存并且退出，支持 ESC 开关，游戏设置进入独立场景 `Scenes/Settings/game_settings.tscn`。

@@ -114,13 +114,14 @@ else:                       基础倍率（1 或 2）
 | 夜晚 | 19:00–23:00 |
 | 深夜 | 23:00–05:00 |
 
-- 读档通过 `restore_world_time(seconds, base_speed)` 恢复累计时间和基础倍率；日期自动由累计时间换算。
+- 读档通过 `restore_world_time(seconds, SPEED_PAUSED)` 恢复累计时间并以暂停进入大地图；存档中的基础倍率不再继承。日期自动由累计时间换算。
 
 ### 4.1 新游戏与读档的初始时间状态
 
 - 新游戏：`start_session()` 后设置基础倍率 0，默认暂停。
-- 读档：`start_session()` 后恢复存档中的 `world_elapsed_seconds` 与 `world_base_speed`。
-- 读档会清除旧暂停原因；不恢复存档时的临时暂停原因。
+- 读档：`start_session()` 后恢复存档中的 `world_elapsed_seconds`，基础倍率统一设为 0（暂停），不继承存档保存时的 1x/2x。
+- 读档会清除旧暂停原因；不恢复存档时的临时暂停原因。玩家点击 1x/2x 按钮可正常恢复时间流动。
+- 存档仍保留 `world_base_speed` 以兼容旧档与格式，但读档流程不使用它作为初始倍率。
 
 ### 4.2 小时边界驱动的世界结算（阶段 13）
 
@@ -159,7 +160,7 @@ else:                       基础倍率（1 或 2）
 | `reset_session()` | 清零累计时间、倍率、暂停 |
 | `set_base_world_speed(speed)` | 0 / 1 / 2 |
 | `get_base_world_speed()` | 当前基础倍率（不受暂停原因影响） |
-| `restore_world_time(seconds, base_speed)` | 读档恢复累计时间与基础倍率 |
+| `restore_world_time(seconds, base_speed)` | 恢复累计时间与基础倍率；读档流程传入 0（暂停） |
 | `set_battle_mode(active)` | 历史 0.5 倍速覆盖接口，当前屏幕/离屏战斗均未使用 |
 | `push_pause(reason)` / `pop_pause(reason)` | 暂停原因栈 |
 | `clear_pauses()` | 清理所有暂停 |

@@ -124,6 +124,15 @@ func has_any_active_battles() -> bool:
 	return not get_active_battles().is_empty()
 
 
+## 是否有玩家参与的战斗。玩家战斗不允许存档；
+## 纯 NPC 离屏战斗是临时会话（不进入存档），不应阻止保存。
+func has_player_involved_battle() -> bool:
+	for session: BattleSession in get_active_battles():
+		if session.player_involved:
+			return true
+	return false
+
+
 ## 按 ID 查询进行中的战斗；已结束或不存在时返回 null。
 func get_battle(battle_id: String) -> BattleSession:
 	var session := active_battles.get(battle_id) as BattleSession
