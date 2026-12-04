@@ -37,6 +37,7 @@ func _run() -> void:
 		return
 	_assign_player_village()
 
+	_test_household_initialization()
 	_test_ownership()
 	_test_fief_recruitment()
 	_test_adventurer_recruitment()
@@ -44,8 +45,70 @@ func _run() -> void:
 	_test_candidate_refresh()
 	_test_ai_lord_recruitment()
 	_test_save_roundtrip()
+	_test_legacy_household_initialization()
 
 	_context.queue_free()
+
+
+## 新世界户数初始化：三种地点分别落在配置范围内，并全部标记为已初始化。
+func _test_household_initialization() -> void:
+	var config := _context.economy_config
+	var checked_village: bool = false
+	var checked_town: bool = false
+	var checked_castle: bool = false
+	var village_tax_ok: bool = true
+	var town_tax_ok: bool = true
+	var castle_tax_ok: bool = true
+	for settlement: SettlementData in \
+			_context.settlement_manager.get_all_settlements():
+		if settlement == null:
+			continue
+		_check(settlement.households_initialized, "地点户数已标记初始化")
+		var tax_ok: bool = is_equal_approx(
+			settlement.tax_income_per_day,
+			TaxCalculator.compute_daily_tax(
+				settlement.prosperity, config.tax_per_prosperity_per_day
+			)
+		)
+		match settlement.settlement_type:
+			SettlementData.SettlementType.VILLAGE:
+				checked_village = true
+				village_tax_ok = village_tax_ok and tax_ok
+				_check(
+					settlement.households >= config.village_households_min
+						and settlement.households <= config.village_households_max,
+					"村庄初始户数在 100–300"
+				)
+			SettlementData.SettlementType.TOWN:
+				checked_town = true
+				town_tax_ok = town_tax_ok and tax_ok
+				_check(
+					settlement.households >= config.town_households_min
+						and settlement.households <= config.town_households_max,
+					"城镇初始户数在 1000–2000"
+				)
+			SettlementData.SettlementType.CASTLE:
+				checked_castle = true
+				castle_tax_ok = castle_tax_ok and tax_ok
+				_check(
+					settlement.households >= config.castle_households_min
+						and settlement.households <= config.castle_households_max,
+					"城堡初始户数在 100–300"
+				)
+	_check(checked_village and checked_town and checked_castle,
+		"新世界包含村庄/城镇/城堡三类地点")
+	_check(village_tax_ok and town_tax_ok and castle_tax_ok,
+		"村庄/城镇/城堡税收均按户数与统一税率计算")
+	_check(
+		is_equal_approx(
+			_player_village().tax_income_per_day,
+			TaxCalculator.compute_daily_tax(
+				_player_village().prosperity,
+				config.tax_per_prosperity_per_day
+			)
+		),
+		"税收缓存按户数与统一税率计算"
+	)
 
 
 func _test_ownership() -> void:
@@ -71,8 +134,8 @@ func _test_ownership() -> void:
 	_check(player_village.fief_recruitment_stock == 4, "初始采邑储备为 4 组")
 	_check(player_village.adventurer_candidates.size() == 2, "村庄初始 2 名候选人")
 	var expected_tax := TaxCalculator.compute_daily_tax(
-		player_village.population, player_village.prosperity,
-		player_village.tax_base
+		player_village.prosperity,
+		_context.economy_config.tax_per_prosperity_per_day
 	)
 	_check(player_village.tax_income_per_day == expected_tax, "税收由统一计算器得出")
 
@@ -101,7 +164,8 @@ func _test_fief_recruitment() -> void:
 	var units_before: int = _context.unit_manager.get_all_units().size()
 	var members_before: int = party.member_unit_ids.size()
 	var population_before: int = village.population
-	var prosperity_before: int = village.prosperity
+	var households_before: int = village.households
+	var prosperity_before: float = village.prosperity
 	var log_before: int = _context.world_log_manager.get_entry_count()
 
 	_check(
@@ -122,25 +186,36 @@ func _test_fief_recruitment() -> void:
 		"征召扣除 4 点人口"
 	)
 	_check(
+		village.households == maxi(
+			0, households_before
+				- _context.fief_recruitment_manager.get_economy_config().fief_household_cost
+		),
+		"征召按配置扣除村庄户数"
+	)
+	_check(
 		village.prosperity == prosperity_before - 2,
 		"征召扣除 2 点繁荣度"
 	)
 	_check(
 		village.tax_income_per_day == TaxCalculator.compute_daily_tax(
-			village.population, village.prosperity, village.tax_base
+			village.prosperity,
+			_context.economy_config.tax_per_prosperity_per_day
 		),
-		"人口/繁荣度变化后重算税收"
+		"税收始终按当前户数与统一税率缓存"
 	)
 
 	var mounted_count: int = 0
 	var has_archer: bool = false
 	var has_veteran: bool = false
+	var recruited_sample: UnitData = null
 	for index: int in range(
 		party.member_unit_ids.size() - new_count, party.member_unit_ids.size()
 	):
 		var unit := _context.unit_manager.get_unit(party.member_unit_ids[index])
 		if unit == null:
 			continue
+		if recruited_sample == null:
+			recruited_sample = unit
 		if unit.is_mounted:
 			mounted_count += 1
 		if unit.config_id == "archer_militia":
@@ -149,6 +224,24 @@ func _test_fief_recruitment() -> void:
 			has_veteran = true
 	_check(mounted_count == 2, "编制包含 2 名骑乘士兵")
 	_check(has_archer and has_veteran, "编制包含弓箭手与三级骑兵")
+	_check(
+		recruited_sample != null
+			and recruited_sample.recruit_source == FiefRecruitmentManager.RECRUIT_SOURCE,
+		"采邑士兵记录真实征召来源"
+	)
+	_check(
+		recruited_sample != null
+			and recruited_sample.recruit_settlement_id == village.settlement_id,
+		"采邑士兵记录真实征召村庄"
+	)
+	_check(
+		recruited_sample != null
+			and is_equal_approx(
+				recruited_sample.joined_at_game_time,
+				TimeManager.world_elapsed_seconds
+			),
+		"采邑士兵记录征召时的世界时间"
+	)
 	_check(
 		_context.world_log_manager.get_entry_count() == log_before + 1,
 		"征召成功写入一条世界日志"
@@ -217,6 +310,24 @@ func _test_adventurer_recruitment() -> void:
 	_check(
 		recruited != null and recruited.appearance == candidate_appearance,
 		"招募单位沿用候选人持久化外观"
+	)
+	_check(
+		recruited != null
+			and recruited.recruit_source == AdventurerRecruitmentManager.RECRUIT_SOURCE,
+		"冒险者记录真实招募来源"
+	)
+	_check(
+		recruited != null
+			and recruited.recruit_settlement_id == village.settlement_id,
+		"冒险者记录真实招募村庄"
+	)
+	_check(
+		recruited != null
+			and is_equal_approx(
+				recruited.joined_at_game_time,
+				TimeManager.world_elapsed_seconds
+			),
+		"冒险者记录招募时的世界时间"
 	)
 	_check(
 		_context.world_log_manager.get_entry_count() == log_before + 1,
@@ -422,7 +533,8 @@ func _test_save_roundtrip() -> void:
 	var expected_candidate_count: int = village.adventurer_candidates.size()
 	var expected_stock: int = village.fief_recruitment_stock
 	var expected_population: int = village.population
-	var expected_prosperity: int = village.prosperity
+	var expected_prosperity: float = village.prosperity
+	var expected_households: int = village.households
 	var save := _context.to_save_data()
 	_check(not save.lords.is_empty(), "存档包含领主数据")
 	_check(
@@ -459,13 +571,18 @@ func _test_save_roundtrip() -> void:
 		)
 		_check(
 			restored_village.population == expected_population
-			and restored_village.prosperity == expected_prosperity,
-			"人口与繁荣度往返一致"
+			and restored_village.prosperity == expected_prosperity
+			and restored_village.households == expected_households,
+			"人口、户数与繁荣度往返一致"
+		)
+		_check(
+			restored_village.households_initialized,
+			"读档保留户数初始化标记，不重新随机"
 		)
 		_check(
 			restored_village.tax_income_per_day == TaxCalculator.compute_daily_tax(
-				expected_population, expected_prosperity,
-				restored_village.tax_base
+				restored_village.prosperity,
+				_context.economy_config.tax_per_prosperity_per_day
 			),
 			"恢复后税收缓存正确"
 		)
@@ -481,6 +598,58 @@ func _test_save_roundtrip() -> void:
 			)
 			break
 	restored.queue_free()
+
+
+## 旧存档缺少户数与初始化标记：读档时按稳定种子补齐一次，重复读同一存档结果一致。
+func _test_legacy_household_initialization() -> void:
+	var legacy := _context.to_save_data()
+	legacy.schema_version = 16
+	for settlement_id: Variant in legacy.settlements:
+		var payload: Variant = legacy.settlements[settlement_id]
+		if payload is Dictionary:
+			(payload as Dictionary).erase("households")
+			(payload as Dictionary).erase("households_initialized")
+	var first := _load_context(legacy, "LegacyHouseholdFirst")
+	var second := _load_context(legacy, "LegacyHouseholdSecond")
+	if first == null or second == null:
+		return
+	var config := _context.economy_config
+	for settlement: SettlementData in first.settlement_manager.get_all_settlements():
+		var range_min: int = config.village_households_min
+		var range_max: int = config.village_households_max
+		match settlement.settlement_type:
+			SettlementData.SettlementType.TOWN:
+				range_min = config.town_households_min
+				range_max = config.town_households_max
+			SettlementData.SettlementType.CASTLE:
+				range_min = config.castle_households_min
+				range_max = config.castle_households_max
+		_check(
+			settlement.households_initialized
+				and settlement.households >= range_min
+				and settlement.households <= range_max,
+			"旧存档补齐户数并标记初始化: %s" % settlement.display_name
+		)
+		var twin := second.settlement_manager.get_settlement(
+			settlement.settlement_id
+		)
+		_check(
+			twin != null and twin.households == settlement.households,
+			"同一旧存档重复读档户数一致: %s" % settlement.display_name
+		)
+	first.queue_free()
+	second.queue_free()
+
+
+func _load_context(save: SaveData, context_name: String) -> WorldContext:
+	var context := WorldContext.new()
+	context.name = context_name
+	add_child(context)
+	if not context.load_from_save_data(save):
+		_check(false, "旧存档户数补齐读档成功: %s" % context_name)
+		context.queue_free()
+		return null
+	return context
 
 
 func _assign_player_village() -> void:

@@ -22,10 +22,13 @@ var _player_profile: PlayerProfile = null
 var _config: DiplomacyConfig = null
 var _player_party_id: String = ""
 
+## 家族金库记录上限：超过后丢弃最早记录，避免存档无限增长。
+const MAX_TREASURY_RECORDS: int = 500
+
 ## 上一次完成税收结算的游戏日；-1 表示尚未初始化。
 var last_settled_day: int = -1
 ## 只读统计：最近一次税收结算实际发放总额，供测试/调试使用。
-var last_tax_distributed: int = 0
+var last_tax_distributed: float = 0.0
 
 
 func setup(
@@ -60,37 +63,148 @@ func initialize_last_day(day: int) -> void:
 func settle_day(day: int) -> void:
 	if day <= last_settled_day:
 		return
-	last_tax_distributed = 0
+	last_tax_distributed = 0.0
 	for house: HouseData in _house_manager.get_all_houses():
-		_settle_house_tax(house)
+		_settle_house_tax(house, day)
 	last_settled_day = day
 
 
-func _settle_house_tax(house: HouseData) -> void:
-	if house == null:
+## 单一家族税收结算：
+## - 先汇总该家族全部有效封地的实际税收；
+## - 有符合条件 NPC 贵族时，按经济成员（NPC + 同家族玩家）平均分配；
+## - 没有任何有效 NPC 贵族时，全部进入家族金库，绝不只发给玩家；
+## - 分配失败产生的余额同样进入金库。每个家族每日只结算一次。
+func _settle_house_tax(house: HouseData, day: int) -> void:
+	if house == null or day <= house.last_tax_settled_day:
 		return
-	var total_tax: int = 0
+	house.last_tax_settled_day = day
+	var total_tax: float = 0.0
 	for settlement: SettlementData in _house_manager.get_house_settlements(
 		house.house_id
 	):
 		if settlement == null or settlement.is_destroyed():
 			continue
-		total_tax += maxi(0, settlement.tax_income_per_day)
-	if total_tax <= 0:
+		total_tax += maxf(0.0, settlement.tax_income_per_day)
+	total_tax = GoldUtils.normalize(total_tax)
+	if total_tax <= 0.0:
 		return
-	var distributed: int = distribute_to_house_lords(house.house_id, total_tax)
-	house.treasury_gold = GoldUtils.normalize(
-		house.treasury_gold + float(total_tax - distributed)
+
+	var npc_lords: Array[NobleData] = get_valid_ai_lords_of_house(house.house_id)
+	var distributed: float = 0.0
+	if npc_lords.is_empty():
+		add_house_treasury(
+			house.house_id,
+			total_tax,
+			"封地税收（无可用 NPC 贵族）",
+			"tax",
+			day
+		)
+	else:
+		var lords: Array[NobleData] = get_valid_economic_lords_of_house(
+			house.house_id
+		)
+		distributed = _distribute_float_amount_to_lords(lords, total_tax)
+		var remainder: float = GoldUtils.normalize(total_tax - distributed)
+		if remainder > 0.0:
+			add_house_treasury(
+				house.house_id,
+				remainder,
+				"封地税收余额（成员发放失败）",
+				"tax",
+				day
+			)
+	last_tax_distributed = GoldUtils.normalize(
+		last_tax_distributed + distributed
 	)
-	last_tax_distributed += distributed
 
 
 ## 家族税收平均分配。返回实际写入成员个人金币的总额。
-func distribute_to_house_lords(house_id: String, total: int) -> int:
-	if total <= 0:
-		return 0
+func distribute_to_house_lords(house_id: String, total: float) -> float:
+	if total <= 0.0:
+		return 0.0
 	var lords: Array[NobleData] = get_valid_economic_lords_of_house(house_id)
-	return _distribute_amount_to_lords(lords, total)
+	return _distribute_float_amount_to_lords(lords, total)
+
+
+# ---------------------------------------------------------------------------
+# 家族金库（公共资金）
+# ---------------------------------------------------------------------------
+
+
+func get_house_treasury(house_id: String) -> float:
+	var house := _house_manager.get_house(house_id) if _house_manager != null else null
+	return house.treasury_gold if house != null else 0.0
+
+
+func get_house_treasury_records(house_id: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var house := _house_manager.get_house(house_id) if _house_manager != null else null
+	if house == null:
+		return result
+	for record: Dictionary in house.treasury_records:
+		result.append(record.duplicate(true))
+	return result
+
+
+## 金库收入：写入余额并记录来源。金额必须为正，写入前统一到两位小数。
+func add_house_treasury(
+	house_id: String,
+	amount: float,
+	reason: String,
+	record_type: String = "income",
+	day: int = -1
+) -> bool:
+	var house := _house_manager.get_house(house_id) if _house_manager != null else null
+	if house == null:
+		return false
+	var normalized: float = GoldUtils.normalize(amount)
+	if normalized <= 0.0:
+		return false
+	house.treasury_gold = GoldUtils.normalize(house.treasury_gold + normalized)
+	_append_treasury_record(house, record_type, normalized, reason, day)
+	return true
+
+
+## 金库支出：统一余额检查，失败不扣除任何金额；成功才记录用途。
+func spend_house_treasury(
+	house_id: String,
+	amount: float,
+	purpose: String,
+	day: int = -1
+) -> bool:
+	var house := _house_manager.get_house(house_id) if _house_manager != null else null
+	if house == null:
+		return false
+	var normalized: float = GoldUtils.normalize(amount)
+	if normalized <= 0.0:
+		return false
+	if not GoldUtils.can_afford(house.treasury_gold, normalized):
+		return false
+	house.treasury_gold = GoldUtils.normalize(house.treasury_gold - normalized)
+	_append_treasury_record(house, "expense", normalized, purpose, day)
+	return true
+
+
+func _append_treasury_record(
+	house: HouseData,
+	record_type: String,
+	amount: float,
+	reason: String,
+	day: int
+) -> void:
+	var parts: Dictionary = TimeManager.get_date_parts()
+	var settled_day: int = int(parts.get("total_days", 0)) if day < 0 else day
+	house.treasury_records.append({
+		"house_id": house.house_id,
+		"type": record_type,
+		"amount": GoldUtils.normalize(amount),
+		"reason": reason,
+		"day": settled_day,
+		"date_text": TimeManager.get_date_text(),
+		"world_seconds": TimeManager.world_elapsed_seconds,
+	})
+	while house.treasury_records.size() > MAX_TREASURY_RECORDS:
+		house.treasury_records.remove_at(0)
 
 
 ## 王国贡金收入平均分配；无有效成员时进入王国财政兜底。
@@ -308,24 +422,57 @@ func _distribute_amount_to_lords(lords: Array[NobleData], total: int) -> int:
 		var amount: int = shares[index]
 		if amount <= 0:
 			continue
-		if _add_gold_to_lord(lords[index], amount):
+		if _add_gold_to_lord(lords[index], float(amount)):
 			distributed += amount
 	return distributed
 
 
+## 小数金额平均分配：以“分”为单位拆分，余数分给前几位成员，总额精确不增不减。
+func _distribute_float_amount_to_lords(
+	lords: Array[NobleData], total: float
+) -> float:
+	if lords.is_empty() or total <= 0.0:
+		return 0.0
+	var shares: Array[float] = _split_evenly_cents(total, lords.size())
+	var distributed: float = 0.0
+	for index: int in range(lords.size()):
+		var amount: float = shares[index]
+		if amount <= 0.0:
+			continue
+		if _add_gold_to_lord(lords[index], amount):
+			distributed += amount
+	return GoldUtils.normalize(distributed)
+
+
+## 按“分”平均拆分小数金额；余数从第一位成员开始逐分补足。
+func _split_evenly_cents(total: float, count: int) -> Array[float]:
+	var result: Array[float] = []
+	if count <= 0:
+		return result
+	var cents: int = GoldUtils.to_cents(total)
+	@warning_ignore("integer_division")
+	var base: int = cents / count
+	var remainder: int = cents % count
+	for index: int in range(count):
+		result.append(GoldUtils.from_cents(
+			base + (1 if index < remainder else 0)
+		))
+	return result
+
+
 ## 金币写入唯一账户：玩家 → PlayerProfile；AI → 其 PartyData。
-func _add_gold_to_lord(noble: NobleData, amount: int) -> bool:
-	if noble == null or amount <= 0:
+func _add_gold_to_lord(noble: NobleData, amount: float) -> bool:
+	if noble == null or amount <= 0.0:
 		return false
 	if noble.is_player_lord:
 		if _player_profile == null:
 			return false
-		_player_profile.add_gold(float(amount))
+		_player_profile.add_gold(amount)
 		return true
 	var party := _party_manager.get_party(noble.party_id)
 	if party == null:
 		return false
-	party.add_gold(float(amount))
+	party.add_gold(amount)
 	return true
 
 

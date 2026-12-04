@@ -77,6 +77,7 @@ func _test_castle() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
+	await _test_small_scene_log(castle, "城堡")
 	_check(castle.get_settlement_name() == _castle_data.display_name,
 		"城堡名称来自地点数据")
 	_check(castle.world_size.x >= 2800.0 and castle.world_size.y >= 1900.0,
@@ -205,6 +206,30 @@ func _test_castle() -> void:
 	var destroyed: bool = castle.take_gate_damage(CastleScene.GATE_MAX_DURABILITY)
 	_check(destroyed and castle.get_gate().is_destroyed(), "城门耐久归零后被破坏")
 	_check(castle.get_gate().can_pass(), "城门破坏后恢复通行")
+
+	# 长按 TAB 无需站在边缘：满触发时长返回，松开立即取消。
+	var tab_castle := packed.instantiate() as CastleScene
+	add_child(tab_castle)
+	await get_tree().process_frame
+	tab_castle.set_auto_return_enabled(false)
+	tab_castle.set_test_tab_hold(true)
+	tab_castle.advance_tab_exit(0.5)
+	_check(
+		tab_castle.get_tab_hold_progress() > 0.4
+			and not tab_castle.is_returning_to_world(),
+		"长按 TAB 显示进度且尚未返回"
+	)
+	tab_castle.set_test_tab_hold(false)
+	tab_castle.advance_tab_exit(0.1)
+	_check(
+		is_zero_approx(tab_castle.get_tab_hold_progress()),
+		"松开 TAB 立即取消返回"
+	)
+	tab_castle.set_test_tab_hold(true)
+	tab_castle.advance_tab_exit(SettlementSceneBase.TAB_EXIT_HOLD_SECONDS + 0.1)
+	_check(tab_castle.is_returning_to_world(), "长按 TAB 满时返回大地图")
+	tab_castle.queue_free()
+	await get_tree().process_frame
 
 	# 四边出口：同一倒计时；城墙/城门不是出口；离开即取消。
 	_check(castle.is_inside_exit_area(Vector2(10.0, 950.0)), "城堡左边缘是出口")
@@ -349,6 +374,71 @@ func _test_town_stairs(town: TownScene) -> void:
 		"楼梯外半段墙体阻止城外进入")
 
 
+## 城镇/城堡复用大地图日志面板：同位置、同折叠规则，但只显示不接收鼠标交互。
+func _test_small_scene_log(scene: SettlementSceneBase, label: String) -> void:
+	var panel := scene.get_world_log_panel()
+	_check(panel != null, "%s创建共用的世界日志面板" % label)
+	if panel == null:
+		return
+	_check(panel.is_collapsible(), "%s日志沿用大地图折叠规则" % label)
+	_check(panel.is_collapsed(), "%s日志默认处于折叠状态" % label)
+	_check(not panel.is_interaction_enabled(), "%s日志禁用鼠标交互" % label)
+	_check(
+		panel.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"%s日志面板本身不拦截鼠标" % label
+	)
+	_check(is_equal_approx(panel.anchor_left, 0.0), "%s日志锚定左侧" % label)
+	_check(is_equal_approx(panel.anchor_top, 1.0), "%s日志锚定底部" % label)
+	_check(
+		is_equal_approx(
+			panel.offset_right - panel.offset_left,
+			WorldLogPanel.PANEL_WIDTH
+		),
+		"%s日志宽度与大地图一致" % label
+	)
+	_check(
+		is_equal_approx(-panel.offset_bottom, WorldLogPanel.BOTTOM_MARGIN),
+		"%s日志底边距与大地图一致" % label
+	)
+	var title := panel.find_child("WorldLogTitle", true, false) as Label
+	var scroll := panel.find_child("WorldLogScroll", true, false) as ScrollContainer
+	var collapsed := panel.find_child(
+		"WorldLogCollapsedText", true, false
+	) as Label
+	_check(
+		title != null and not title.visible
+			and scroll != null and not scroll.visible
+			and collapsed != null and collapsed.visible,
+		"%s日志折叠态保留事件文本" % label
+	)
+	if collapsed != null:
+		_check(
+			collapsed.get_theme_font_size("font_size")
+				== WorldLogPanel.COLLAPSED_FONT_SIZE,
+			"%s日志折叠字体与大地图一致" % label
+		)
+		_check(
+			collapsed.get_theme_color("font_color")
+				== WorldLogPanel.TONE_NEUTRAL_COLOR,
+			"%s日志事件颜色与大地图一致" % label
+		)
+	var all_ignore: bool = true
+	for node: Node in panel.find_children("*", "Control", true, false):
+		var control := node as Control
+		if control != null and control.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			all_ignore = false
+			break
+	_check(all_ignore, "%s日志所有子控件都不拦截鼠标" % label)
+
+	var entry_text: String = "%s只读日志测试" % label
+	_context.world_log_manager.add_event(WorldLogEntry.EventType.OTHER, entry_text)
+	await get_tree().process_frame
+	_check(
+		panel.get_collapsed_text().contains(entry_text),
+		"%s日志继续接收数据并显示最新文本" % label
+	)
+
+
 func _walk_to_castle_top(castle: CastleScene, stair: CastleStair) -> void:
 	castle.set_player_position(stair.get_base_center())
 	var result: Dictionary = await _walk_and_record(
@@ -468,6 +558,7 @@ func _test_town() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
+	await _test_small_scene_log(town, "城镇")
 	_check(town.get_settlement_name() == _town_data.display_name,
 		"城镇名称来自地点数据")
 	_check(town.world_size.x >= 2600.0 and town.world_size.y >= 1800.0,

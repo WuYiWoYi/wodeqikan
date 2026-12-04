@@ -8,11 +8,24 @@ extends RefCounted
 const PRECISION: float = 0.01
 ## 比较余额时允许的微小误差，避免 0.1 + 0.2 这类浮点误差导致误判。
 const EPSILON: float = 0.000001
+## 舍入补偿：避免 10.005 在二进制浮点中变成 10.004999... 后被错误舍去。
+const ROUNDING_EPSILON: float = 0.000000001
 
 
-## 统一到非负、两位小数。
+## 统一到非负、两位小数；第二位小数按四舍五入。
+## 使用整数分避免 snappedf 在 10.005 这类边界上受浮点误差影响。
 static func normalize(amount: float) -> float:
-	return snappedf(maxf(0.0, amount), PRECISION)
+	return from_cents(to_cents(maxf(0.0, amount)))
+
+
+## 金额 → 整数分；负值按 0 处理。所有跨系统金额分摊都用分计算，避免累计误差。
+static func to_cents(amount: float) -> int:
+	return maxi(0, int(floor(maxf(0.0, amount) * 100.0 + 0.5 + ROUNDING_EPSILON)))
+
+
+## 整数分 → 金币金额。
+static func from_cents(cents: int) -> float:
+	return maxf(0.0, float(cents) / 100.0)
 
 
 ## 金币显示：整数金额不显示小数，小数金额最多保留两位并去掉末尾 0。

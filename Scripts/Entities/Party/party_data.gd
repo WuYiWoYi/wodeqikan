@@ -50,6 +50,16 @@ enum PartyKind {
 	MERCHANT,
 	BANDIT,
 	GUARD,
+	## 村民队伍：每村一支，负责把村庄货物运往所属城镇/城堡。
+	VILLAGER,
+}
+
+## 村民队伍的日循环阶段（持久化）。夜间回到村庄后停在 AT_VILLAGE。
+enum CaravanPhase {
+	AT_VILLAGE,
+	TO_DESTINATION,
+	TRADING,
+	RETURNING,
 }
 
 ## 大地图行动意图：供悬浮面板展示，由现有权威字段推导。
@@ -114,6 +124,26 @@ var ai_route_settlement_ids: Array[String] = []
 ## 该部队专属的巡逻点（持久化）。为空时 AIManager 使用全局默认巡逻路线。
 ## 家族骑士与新增强盗使用独立路线，避免写死在某张地图的 AI 代码中。
 var ai_patrol_points: Array[Vector2] = []
+
+## 村民队伍专用（持久化）。village_id 是所属村庄的稳定地点 ID；
+## 只有 PartyKind.VILLAGER 使用这些字段，其他部队忽略。
+var village_id: String = ""
+var caravan_phase: CaravanPhase = CaravanPhase.AT_VILLAGE
+## 最近一次开始装货/出发的世界天数；同日不重复装货。
+var caravan_last_depart_day: int = -1
+## 当前目的地（村庄所属城镇/城堡的 settlement_id）。
+var caravan_target_settlement_id: String = ""
+## 是否已完成当日装货；出发去重仍以 caravan_last_depart_day 为准。
+var caravan_loaded: bool = false
+## 抵达目标地点的世界累计秒；-1 表示尚未抵达。
+var caravan_arrive_seconds: float = -1.0
+## 计划开始交易的世界累计秒；到达后经过最低停留才交易。
+var caravan_trade_seconds: float = -1.0
+## 计划离开目标地点的世界累计秒；不早于当日 15:00，并尽量 18:00 回村。
+var caravan_depart_seconds: float = -1.0
+## 最近一次完成交易对应的出发日（caravan_last_depart_day）。
+## 与出发日比较可防止同一趟行程重复交易，跨午夜也不会重复。
+var caravan_traded_day: int = -1
 
 ## 运行时攻击/拦截意图，不进入存档；由 AIManager 维护，供大地图遭遇判定使用。
 var attack_intent: bool = false
@@ -316,6 +346,8 @@ func get_kind_key() -> String:
 			return "BANDIT"
 		PartyKind.GUARD:
 			return "GUARD"
+		PartyKind.VILLAGER:
+			return "VILLAGER"
 		_:
 			return "GENERIC"
 
@@ -393,6 +425,15 @@ func to_dict() -> Dictionary:
 		"ai_route_index": ai_route_index,
 		"ai_route_settlement_ids": ai_route_settlement_ids.duplicate(),
 		"ai_patrol_points": _vector2_array_to_data(ai_patrol_points),
+		"village_id": village_id,
+		"caravan_phase": int(caravan_phase),
+		"caravan_last_depart_day": caravan_last_depart_day,
+		"caravan_target_settlement_id": caravan_target_settlement_id,
+		"caravan_loaded": caravan_loaded,
+		"caravan_arrive_seconds": caravan_arrive_seconds,
+		"caravan_trade_seconds": caravan_trade_seconds,
+		"caravan_depart_seconds": caravan_depart_seconds,
+		"caravan_traded_day": caravan_traded_day,
 		"inventory": inventory_data.to_dict(),
 		"gold": gold,
 		"supply_purchase_active": supply_purchase_active,
@@ -413,7 +454,7 @@ static func from_dict(data: Dictionary) -> PartyData:
 		control_value = ControlType.AI
 	party.control_type = control_value as ControlType
 	var kind_value: int = int(data.get("party_kind", PartyKind.GENERIC))
-	if kind_value < PartyKind.GENERIC or kind_value > PartyKind.GUARD:
+	if kind_value < PartyKind.GENERIC or kind_value > PartyKind.VILLAGER:
 		kind_value = PartyKind.GENERIC
 	party.party_kind = kind_value as PartyKind
 	party.banner_texture_path = str(data.get("banner_texture_path", ""))
@@ -467,6 +508,30 @@ static func from_dict(data: Dictionary) -> PartyData:
 	if patrol_values is Array:
 		for value: Variant in patrol_values:
 			party.ai_patrol_points.append(_read_vector2(value))
+
+	party.village_id = str(data.get("village_id", ""))
+	party.caravan_phase = _read_enum(
+		data.get("caravan_phase", CaravanPhase.AT_VILLAGE),
+		CaravanPhase.AT_VILLAGE,
+		CaravanPhase.RETURNING
+	) as CaravanPhase
+	party.caravan_last_depart_day = int(
+		data.get("caravan_last_depart_day", -1)
+	)
+	party.caravan_target_settlement_id = str(
+		data.get("caravan_target_settlement_id", "")
+	)
+	party.caravan_loaded = bool(data.get("caravan_loaded", false))
+	party.caravan_arrive_seconds = float(
+		data.get("caravan_arrive_seconds", -1.0)
+	)
+	party.caravan_trade_seconds = float(
+		data.get("caravan_trade_seconds", -1.0)
+	)
+	party.caravan_depart_seconds = float(
+		data.get("caravan_depart_seconds", -1.0)
+	)
+	party.caravan_traded_day = int(data.get("caravan_traded_day", -1))
 
 	# 阶段 12：旧存档没有部队背包/资金；默认空背包与 0 金币。
 	var inventory_value: Variant = data.get("inventory", {})

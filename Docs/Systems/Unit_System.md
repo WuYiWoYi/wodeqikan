@@ -45,6 +45,8 @@
 | `recruit_source` | String | 招募方式（村庄/任务等） | `PartyManager` |
 | `recruit_settlement_id` | String | 招募地点 ID | `PartyManager` |
 | `origin_faction_id` | String | 原始阵营 | `UnitManager` |
+| `battles_participated` | int | 已结算战斗的累计参战场次；每场结算各 +1，持久化 | `BattleManager._settle_session()` |
+| `kills` | int | 战斗中击杀敌方士兵的累计数；结算时累加本场击杀，持久化 | `BattleManager._settle_session()` |
 
 ## 3. 静态配置与运行时实例
 
@@ -160,7 +162,20 @@ HP 安全规则：
 - 升级后由 `UnitManager` 立即调用 `StatCalculator` 重算；最大 HP 提升，当前 HP 保留绝对值，不自动回满。
 - 生命加成只按当前经验等级派生，不累加写入 `UnitData.max_hp` 存档字段。读档、装备变化或反复重算都只会得到同一结果，不会重复叠加。
 - 目前只实现最大 HP 成长；攻击、防御、移速与跨 tier 晋升数值保持现有配置，不随战斗经验改变。
-- 士兵详情与士兵列表统一显示“战斗经验：新兵”形式；不再展示数值等级、`x / y` 经验进度或进度条。
+- 士兵详情显示“战斗经验称号（EXP：当前/下一级门槛）”，例如“老兵（EXP：100/300）”，门槛由 `UnitConfig.exp_to_next_level()` 提供；满级显示“已满级”。士兵列表只显示战斗经验称号，不显示数值等级或内部 ID。
+- 兵种等级与战斗经验等级分开展示：详情同时显示“兵种名称（兵种等级）”，列表第一行显示“姓名 - 兵种”。
+
+履历记录：
+
+- 所有招募入口（采邑征召、冒险者招募、酒馆雇佣兵、城堡驻军创建）统一调用 `UnitData.record_initial_recruitment(game_time, source, settlement_id, origin_faction)`，记录首次加入的世界时间、来源、地点与原阵营。
+- 该方法在已有 `joined_at_game_time`、`recruit_source` 或 `recruit_settlement_id` 时保持原值；转队、调入驻军再调回或重新加入不会覆盖原始首次加入记录。
+- 各入口不得自行写入不同的履历字段；新增招募方式必须复用同一初始化入口。
+
+履历战斗统计：
+
+- `battles_participated` 在 `BattleManager.finish_battle()` → `_settle_session()` 中按每个参战单位各累加一次；同一会话重复结算会被拒绝，不重复计数。`ABORTED`（战斗场景加载失败/无效会话清理）不计入，避免未实际交战的单位被统计。
+- `kills` 由 `BattleUnitState.kills` 在本场战斗内向敌方目标造成致死伤害时 +1，结算时一次性累加到 `UnitData.kills`；敌我关系按战斗侧判断，同侧友军与环境伤害不归属个人。击杀统计不写入经验或其它战斗规则。
+- 旧存档缺少这两个字段时默认 0；履历有记录的项目正常展示，缺失项目省略，完全没有记录时显示“暂无记录”，不推断或伪造历史。
 
 属性表示例（攻击不随经验等级成长）：
 
@@ -232,7 +247,8 @@ HP 安全规则：
 
 - **骑兵不是独立兵种。** 普通士兵装备 `MOUNT` 后进入骑乘状态；卸下后恢复步兵状态。
 - `is_mounted` 由 `UnitData.equipment["MOUNT"]` 派生，不允许与装备数据不一致。`UnitConfig.is_mounted` 仅保留为旧数据提示，不能单独创建骑兵。
-- 经济路径：`UnitManager.equip_mount(unit_id, equipment_id, profile)` 从 `PlayerProfile` 消耗 1 匹马；`unequip_mount(unit_id, profile)` 把马匹返还库存。
+- 经济路径：`UnitManager.equip_mount(unit_id, equipment_id, profile)` 从 `PlayerProfile` 消耗 1 匹马；`unequip_mount(unit_id, profile)` 把同一 `MountInstanceData`（实例 ID、外观、装备 ID 不变）原样返还库存。
+- 部队面板士兵详情提供坐骑装备/卸下入口：未骑乘时从背包选择具体马匹调用 `equip_mount_instance()`，已骑乘时调用 `unequip_mount()`，同一实例在背包与士兵间唯一归属。俘虏与雇佣兵按钮禁用，数据层仍会二次拒绝。
 - 库存不足、装备不是 MOUNT、单位已装备同一匹马时失败且不修改数据；替换坐骑时旧坐骑返还库存。
 - 同一匹马以库存数量表示，装备时会从库存扣除，因此不会被多个单位同时使用。
 - 数据层 `equip_item()` / `unequip_slot()` 仍可操作 MOUNT 槽（测试/内部使用），同样会同步 `is_mounted`。

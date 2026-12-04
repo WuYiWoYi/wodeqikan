@@ -422,7 +422,7 @@ func _collect_house_fiefs(house_id: String) -> Array[Dictionary]:
 			"type_priority": type_priority,
 			"owner_text": owner_house.house_name if owner_house != null else "无主",
 			"status_text": _settlement_status_text(settlement),
-			"detail": "人口 %d · 繁荣 %d" % [
+			"detail": "人口 %d · 繁荣 %.0f" % [
 				settlement.population, settlement.prosperity
 			],
 		})

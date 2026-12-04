@@ -99,7 +99,7 @@ func _collect_fief_events() -> Array[Dictionary]:
 			"title": "可征召采邑：%s" % settlement.display_name,
 			"detail": (
 				"村庄：%s\n可征召：%d 组（每组 6 人，容量 %d 组）\n"
-				+ "人口：%d · 繁荣度：%d\n前往该村庄打开地点面板即可征召。"
+				+ "人口：%d · 繁荣度：%.0f\n前往该村庄打开地点面板即可征召。"
 			) % [
 				settlement.display_name,
 				settlement.fief_recruitment_stock,

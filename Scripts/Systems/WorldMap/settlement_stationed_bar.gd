@@ -5,6 +5,7 @@ extends Control
 ## 每支停留在地点上的部队用一个家族旗帜表示，不绘制圆形底盘；
 ## 多支部队从左到右排列，超过一行宽度后换行，不同地点各自独立。
 ## 只负责表现，不读取/修改任何权威数据；纹理与颜色由 WorldMap 转入。
+## 旗帜只用于识别，不接收鼠标事件，也不提供悬浮信息面板。
 
 const TextureRegion = preload("res://Scripts/Core/World/texture_region_utils.gd")
 
@@ -55,6 +56,13 @@ func get_signature() -> String:
 	return _signature
 
 
+## 只读条目视图，供测试/调试确认旗帜纹理与颜色来源。
+func get_entry(index: int) -> Dictionary:
+	if index < 0 or index >= _entries.size():
+		return {}
+	return _entries[index].duplicate()
+
+
 func is_empty() -> bool:
 	return _entries.is_empty()
 
@@ -80,6 +88,25 @@ func _build_signature(entries: Array[Dictionary]) -> String:
 	return ";".join(parts)
 
 
+## 返回指定条目的本地矩形；绘制按该矩形统一排版。
+func get_entry_rect(index: int) -> Rect2:
+	if index < 0 or index >= _entries.size():
+		return Rect2()
+	var per_row: int = get_per_row_count()
+	var row: int = index / per_row
+	var column: int = index % per_row
+	var row_start: int = row * per_row
+	var row_count: int = mini(per_row, _entries.size() - row_start)
+	var row_width: float = (
+		row_count * BANNER_SIZE.x + maxf(0.0, row_count - 1) * BANNER_GAP
+	)
+	var origin := Vector2(
+		(size.x - row_width) * 0.5 + column * (BANNER_SIZE.x + BANNER_GAP),
+		row * (BANNER_SIZE.y + ROW_GAP)
+	)
+	return Rect2(origin, BANNER_SIZE)
+
+
 func _recompute_size() -> void:
 	var count: int = _entries.size()
 	if count <= 0:
@@ -97,21 +124,9 @@ func _recompute_size() -> void:
 func _draw() -> void:
 	if _entries.is_empty():
 		return
-	var per_row: int = get_per_row_count()
 	for index: int in range(_entries.size()):
 		var entry: Dictionary = _entries[index]
-		var row: int = index / per_row
-		var column: int = index % per_row
-		var row_start: int = row * per_row
-		var row_count: int = mini(per_row, _entries.size() - row_start)
-		var row_width: float = (
-			row_count * BANNER_SIZE.x + maxf(0.0, row_count - 1) * BANNER_GAP
-		)
-		var origin := Vector2(
-			(size.x - row_width) * 0.5 + column * (BANNER_SIZE.x + BANNER_GAP),
-			row * (BANNER_SIZE.y + ROW_GAP)
-		)
-		var rect := Rect2(origin, BANNER_SIZE)
+		var rect := get_entry_rect(index)
 
 		draw_rect(rect, BACK_COLOR, true)
 		var frame_color := entry.get("color", BORDER_COLOR) as Color
@@ -132,6 +147,6 @@ func _draw() -> void:
 		)
 		var flag_size := texture_size * factor
 		var flag_rect := Rect2(
-			origin + (BANNER_SIZE - flag_size) * 0.5, flag_size
+			rect.position + (BANNER_SIZE - flag_size) * 0.5, flag_size
 		)
 		draw_texture_rect(texture, flag_rect, false)

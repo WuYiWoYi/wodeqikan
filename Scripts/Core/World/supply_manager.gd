@@ -104,6 +104,32 @@ func get_food_items(party: PartyData) -> Array[Dictionary]:
 	return result
 
 
+## 全部有效食物的统一可用数量；判断是否缺粮只看该合计值。
+## 新增食物种类时只需扩展 FOOD_ITEM_IDS，状态、结算与日志同步生效。
+func get_food_total(party: PartyData) -> int:
+	var total: int = 0
+	for item: Dictionary in get_food_items(party):
+		total += int(item.get("count", 0))
+	return total
+
+
+## 按 FOOD_ITEM_IDS 顺序统一扣除食物；返回实际扣除数量。
+func _consume_food(holder: Variant, amount: int) -> int:
+	var remaining: int = maxi(0, amount)
+	if holder == null:
+		return 0
+	for item_id: String in FOOD_ITEM_IDS:
+		if remaining <= 0:
+			break
+		var available: int = int(holder.get_item_count(item_id))
+		var take: int = mini(available, remaining)
+		if take <= 0:
+			continue
+		if holder.remove_item(item_id, take):
+			remaining -= take
+	return maxi(0, amount - remaining)
+
+
 ## 草料每日消耗按来源拆分：已装备（骑乘）马匹与背包中的独立马匹。
 func get_fodder_breakdown(party: PartyData) -> Dictionary:
 	var equipped: int = get_equipped_mount_count(party)
@@ -160,10 +186,12 @@ func get_status(party: PartyData) -> Dictionary:
 	if holder != null:
 		bread_count = int(holder.get_item_count(BREAD_ID))
 		fodder_count = int(holder.get_item_count(FODDER_ID))
+	# 可用食物取统一合计值，避免只检查某一种食物而漏算其他有效食物。
+	var food_count: int = get_food_total(party)
 	var daily_bread: int = get_member_count(party) * BREAD_PER_SOLDIER
 	var daily_fodder: int = get_total_mount_count(party) * FODDER_PER_MOUNT
 	var food_days: float = (
-		float(bread_count) / float(daily_bread)
+		float(food_count) / float(daily_bread)
 		if daily_bread > 0 else NO_CONSUMPTION_DAYS
 	)
 	var fodder_days: float = (
@@ -172,6 +200,7 @@ func get_status(party: PartyData) -> Dictionary:
 	)
 	return {
 		"bread_count": bread_count,
+		"food_count": food_count,
 		"fodder_count": fodder_count,
 		"daily_bread_consumption": daily_bread,
 		"daily_fodder_consumption": daily_fodder,
@@ -179,6 +208,9 @@ func get_status(party: PartyData) -> Dictionary:
 		"fodder_days_remaining": fodder_days,
 		"is_food_low": daily_bread > 0 and food_days <= LOW_SUPPLY_DAYS,
 		"is_fodder_low": daily_fodder > 0 and fodder_days <= LOW_SUPPLY_DAYS,
+		# 真正耗尽与“低补给”分开：日志只在耗尽时提示。
+		"is_food_empty": daily_bread > 0 and food_count <= 0,
+		"is_fodder_empty": daily_fodder > 0 and fodder_count <= 0,
 		"bread_shortage": int(party.supply_bread_shortage) if party != null else 0,
 		"fodder_shortage": int(party.supply_fodder_shortage) if party != null else 0,
 	}
@@ -197,7 +229,7 @@ func get_purchase_needs(party: PartyData) -> Dictionary:
 	var target_bread: int = int(ceil(float(daily_bread) * TARGET_RESERVE_DAYS))
 	var target_fodder: int = int(ceil(float(daily_fodder) * TARGET_RESERVE_DAYS))
 	var needs: Dictionary = {}
-	var bread_need: int = maxi(0, target_bread - int(status["bread_count"]))
+	var bread_need: int = maxi(0, target_bread - int(status["food_count"]))
 	var fodder_need: int = maxi(0, target_fodder - int(status["fodder_count"]))
 	if bread_need > 0:
 		needs[BREAD_ID] = bread_need
@@ -236,6 +268,9 @@ func _settle_all_parties() -> void:
 	for party: PartyData in _party_manager.get_all_parties():
 		if party == null or party.member_unit_ids.is_empty():
 			continue
+		# 村民队伍背包里的是待交付货物，不是部队口粮；不参与每日补给消耗。
+		if party.party_kind == PartyData.PartyKind.VILLAGER:
+			continue
 		settle_party(party)
 
 
@@ -253,12 +288,10 @@ func settle_party(party: PartyData) -> Dictionary:
 
 	var bread_need: int = get_member_count(party) * BREAD_PER_SOLDIER
 	var fodder_need: int = get_total_mount_count(party) * FODDER_PER_MOUNT
-	var bread_available: int = int(holder.get_item_count(BREAD_ID))
 	var fodder_available: int = int(holder.get_item_count(FODDER_ID))
-	var bread_consumed: int = mini(bread_need, bread_available)
+	# 食物按统一列表依次扣除，扣除量与实际消耗量一致。
+	var bread_consumed: int = _consume_food(holder, bread_need)
 	var fodder_consumed: int = mini(fodder_need, fodder_available)
-	if bread_consumed > 0:
-		holder.remove_item(BREAD_ID, bread_consumed)
 	if fodder_consumed > 0:
 		holder.remove_item(FODDER_ID, fodder_consumed)
 
@@ -279,13 +312,19 @@ func _emit_status_changes() -> void:
 		if party == null or party.member_unit_ids.is_empty():
 			continue
 		var status := get_status(party)
-		var food_low: bool = bool(status["is_food_low"])
-		var fodder_low: bool = bool(status["is_fodder_low"])
+		# 日志只关心“真正耗尽”，低补给仍由 has_low_supply() 供 AI 查询。
+		var food_empty: bool = bool(status["is_food_empty"])
+		var fodder_empty: bool = bool(status["is_fodder_empty"])
 		var previous: Dictionary = _low_state.get(party.party_id, {})
 		var changed: bool = (
-			bool(previous.get("food", false)) != food_low
-			or bool(previous.get("fodder", false)) != fodder_low
+			bool(previous.get("food", false)) != food_empty
+			or bool(previous.get("fodder", false)) != fodder_empty
 		)
-		_low_state[party.party_id] = {"food": food_low, "fodder": fodder_low}
+		_low_state[party.party_id] = {
+			"food": food_empty,
+			"fodder": fodder_empty,
+		}
 		if changed:
-			EventBus.party_supply_changed.emit(party.party_id, food_low, fodder_low)
+			EventBus.party_supply_changed.emit(
+				party.party_id, food_empty, fodder_empty
+			)

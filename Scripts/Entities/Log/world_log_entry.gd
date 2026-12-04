@@ -39,6 +39,11 @@ enum EventType {
 	KINGDOM_POLICY_CHANGED,
 	## 玩家所属王国攻占敌方封地。
 	KINGDOM_SETTLEMENT_CAPTURED,
+	## 非王国玩家（独立家族或无家族个人）被目标王国宣战。
+	## 新事件类型只能追加在末尾，避免旧存档持久化的整数值发生偏移。
+	PLAYER_WAR_DECLARED,
+	## 玩家家族或玩家所属王国的领地遭到敌对势力攻击。
+	PLAYER_SETTLEMENT_UNDER_ATTACK,
 }
 
 ## 日志分类决定“是否与玩家相关”，由产生事实的系统按玩家身份判定；
@@ -57,7 +62,7 @@ enum Tone {
 	NEGATIVE,
 }
 
-const MAX_EVENT_TYPE: int = EventType.KINGDOM_SETTLEMENT_CAPTURED
+const MAX_EVENT_TYPE: int = EventType.PLAYER_SETTLEMENT_UNDER_ATTACK
 
 var event_type: EventType = EventType.OTHER
 var category: Category = Category.PUBLIC
@@ -76,8 +81,11 @@ static func default_category_for(type_value: EventType) -> Category:
 		EventType.SETTLEMENT_ENTERED, EventType.SETTLEMENT_EXITED, \
 		EventType.FIEF_RECRUITED, EventType.ADVENTURER_RECRUITED, \
 		EventType.PLAYER_TRADE, EventType.PLAYER_SUPPLY_LOW, \
-		EventType.PLAYER_CAPTURED, EventType.PLAYER_ESCAPED:
+		EventType.PLAYER_CAPTURED, EventType.PLAYER_ESCAPED, \
+		EventType.PLAYER_WAR_DECLARED:
 			return Category.PLAYER
+		EventType.PLAYER_SETTLEMENT_UNDER_ATTACK:
+			return Category.FAMILY
 		EventType.NOBLE_DIED, EventType.HOUSE_LEADER_CHANGED, \
 		EventType.DIPLOMACY_LORD_CAPTURED:
 			return Category.FAMILY
@@ -92,7 +100,8 @@ static func default_tone_for(type_value: EventType) -> Tone:
 	match type_value:
 		EventType.NOBLE_DIED, EventType.DIPLOMACY_LORD_CAPTURED, \
 		EventType.DIPLOMACY_SETTLEMENT_LOST, EventType.PLAYER_SUPPLY_LOW, \
-		EventType.PLAYER_CAPTURED:
+		EventType.PLAYER_CAPTURED, EventType.PLAYER_WAR_DECLARED, \
+		EventType.PLAYER_SETTLEMENT_UNDER_ATTACK:
 			return Tone.NEGATIVE
 		EventType.PLAYER_ESCAPED, EventType.KINGDOM_SETTLEMENT_CAPTURED:
 			return Tone.POSITIVE

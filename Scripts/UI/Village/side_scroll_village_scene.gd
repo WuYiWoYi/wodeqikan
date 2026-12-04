@@ -18,14 +18,7 @@ const WALK_MIN_X: float = 80.0
 const WALK_MAX_X: float = 3120.0
 ## 村庄头人在横板村庄中的固定站位。
 const SIDE_ELDER_X: float = 2400.0
-const TAB_EXIT_HOLD_SECONDS: float = 1.0
 const SIDE_CAMERA_FOLLOW_OFFSET := Vector2(0.0, -140.0)
-
-var _tab_hold_time: float = 0.0
-var _test_tab_hold: bool = false
-var _tab_panel: PanelContainer = null
-var _tab_progress: ProgressBar = null
-var _tab_label: Label = null
 
 
 func _ready() -> void:
@@ -35,7 +28,6 @@ func _ready() -> void:
 	if _context == null or _player_unit == null:
 		return
 	_apply_side_scroll_layout()
-	_build_tab_exit_ui()
 	queue_redraw()
 
 
@@ -155,37 +147,6 @@ func _read_side_input() -> float:
 	return axis
 
 
-## 长按 TAB 离开：持续满 1 秒触发返回；松开立即取消并清空进度。
-func _update_tab_exit(delta: float) -> void:
-	if _tab_panel == null:
-		return
-	var blocked: bool = _dialogue_open or _is_market_open()
-	var holding: bool = not blocked and (
-		_test_tab_hold or Input.is_physical_key_pressed(KEY_TAB)
-	)
-	if not holding:
-		_tab_hold_time = 0.0
-		_tab_panel.visible = false
-		return
-
-	_tab_hold_time = minf(
-		TAB_EXIT_HOLD_SECONDS, _tab_hold_time + maxf(0.0, delta)
-	)
-	_tab_panel.visible = true
-	if _tab_progress != null:
-		_tab_progress.value = (
-			_tab_hold_time / TAB_EXIT_HOLD_SECONDS * 100.0
-		)
-	if _tab_label != null:
-		_tab_label.text = "按住 TAB 离开村庄：%.1f / %.1f 秒" % [
-			_tab_hold_time, TAB_EXIT_HOLD_SECONDS
-		]
-	if _tab_hold_time >= TAB_EXIT_HOLD_SECONDS:
-		_tab_hold_time = 0.0
-		_tab_panel.visible = false
-		_request_exit()
-
-
 func _update_side_interaction_hint() -> void:
 	if _status_label == null or _dialogue_open:
 		return
@@ -222,49 +183,6 @@ func set_player_position(value: Vector2) -> void:
 		_player_position = Vector2(
 			clampf(value.x, WALK_MIN_X, WALK_MAX_X), GROUND_Y
 		)
-
-
-func _build_tab_exit_ui() -> void:
-	if _ui_root == null:
-		return
-	_tab_panel = PanelContainer.new()
-	_tab_panel.name = "VillageTabExitPanel"
-	_tab_panel.visible = false
-	_tab_panel.anchor_left = 0.5
-	_tab_panel.anchor_right = 0.5
-	_tab_panel.anchor_top = 1.0
-	_tab_panel.anchor_bottom = 1.0
-	_tab_panel.offset_left = -220.0
-	_tab_panel.offset_right = 220.0
-	_tab_panel.offset_top = -146.0
-	_tab_panel.offset_bottom = -96.0
-	_tab_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ui_root.add_child(_tab_panel)
-
-	var margin := MarginContainer.new()
-	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_bottom", 8)
-	_tab_panel.add_child(margin)
-
-	var column := VBoxContainer.new()
-	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_theme_constant_override("separation", 4)
-	margin.add_child(column)
-
-	_tab_label = _make_label("按住 TAB 离开村庄", 14)
-	_tab_label.name = "VillageTabExitLabel"
-	_tab_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	column.add_child(_tab_label)
-
-	_tab_progress = ProgressBar.new()
-	_tab_progress.name = "VillageTabExitProgress"
-	_tab_progress.show_percentage = false
-	_tab_progress.custom_minimum_size = Vector2(0.0, 12.0)
-	_tab_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_child(_tab_progress)
 
 
 func _draw() -> void:
@@ -323,20 +241,3 @@ func _draw() -> void:
 		Color(1.0, 1.0, 1.0, 0.08),
 		2.0
 	)
-
-
-# ---------------------------------------------------------------------------
-# 测试接口
-# ---------------------------------------------------------------------------
-
-
-func set_test_tab_hold(active: bool) -> void:
-	_test_tab_hold = active
-
-
-func get_tab_hold_progress() -> float:
-	return _tab_hold_time / TAB_EXIT_HOLD_SECONDS
-
-
-func advance_tab_exit(delta: float) -> void:
-	_update_tab_exit(delta)

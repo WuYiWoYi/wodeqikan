@@ -446,9 +446,17 @@ func _find_enemy_kingdom_in_result(
 func on_settlement_ownership_changed(
 	settlement_id: String, old_house_id: String, new_house_id: String
 ) -> void:
-	if old_house_id.is_empty() or new_house_id.is_empty() \
-			or old_house_id == new_house_id:
+	if settlement_id.is_empty() or old_house_id.is_empty() \
+			or new_house_id.is_empty() or old_house_id == new_house_id:
 		return
+	if _settlement_manager == null \
+			or _settlement_manager.get_settlement(settlement_id) == null:
+		return
+	# 所有权已经由调用方写入新归属；日志与提示统一订阅该既成事实。
+	EventBus.settlement_ownership_changed.emit(
+		settlement_id, old_house_id, new_house_id
+	)
+
 	var old_kingdom := _kingdom_manager.get_kingdom_for_house(old_house_id)
 	var new_kingdom := _kingdom_manager.get_kingdom_for_house(new_house_id)
 	if old_kingdom == null or new_kingdom == null:
@@ -464,37 +472,25 @@ func on_settlement_ownership_changed(
 		new_kingdom.kingdom_id,
 		_config.war_index_settlement_lost_penalty
 	)
-	# 世界日志只展示玩家所属王国的封地得失；其他王国的易主不进入日志。
-	var player_kingdom_id: String = _player_kingdom_id()
-	if player_kingdom_id.is_empty():
-		return
+
+
+## 围城/攻防流程在敌对部队开始攻击地点时调用；只广播事实，
+## 不修改所有权、围城标记或战争状态。当前世界尚无正式攻城入口。
+func report_settlement_under_attack(
+	settlement_id: String, attacker_house_id: String
+) -> bool:
+	if settlement_id.is_empty() or attacker_house_id.is_empty() \
+			or _settlement_manager == null or _house_manager == null:
+		return false
 	var settlement := _settlement_manager.get_settlement(settlement_id)
-	var settlement_name: String = settlement.display_name \
-		if settlement != null else "一处领地"
-	if old_kingdom.kingdom_id == player_kingdom_id:
-		_log(
-			WorldLogEntry.EventType.DIPLOMACY_SETTLEMENT_LOST,
-			"你的王国失去了%s。" % settlement_name,
-			{
-				"settlement_id": settlement_id,
-				"from_kingdom_id": old_kingdom.kingdom_id,
-				"to_kingdom_id": new_kingdom.kingdom_id,
-			},
-			int(WorldLogEntry.Category.KINGDOM),
-			int(WorldLogEntry.Tone.NEGATIVE)
-		)
-	elif new_kingdom.kingdom_id == player_kingdom_id:
-		_log(
-			WorldLogEntry.EventType.KINGDOM_SETTLEMENT_CAPTURED,
-			"你的王国攻占了%s。" % settlement_name,
-			{
-				"settlement_id": settlement_id,
-				"from_kingdom_id": old_kingdom.kingdom_id,
-				"to_kingdom_id": new_kingdom.kingdom_id,
-			},
-			int(WorldLogEntry.Category.KINGDOM),
-			int(WorldLogEntry.Tone.POSITIVE)
-		)
+	if settlement == null or settlement.owner_house_id.is_empty():
+		return false
+	if settlement.owner_house_id == attacker_house_id:
+		return false
+	if _house_manager.get_house(attacker_house_id) == null:
+		return false
+	EventBus.settlement_under_attack.emit(settlement_id, attacker_house_id)
+	return true
 
 
 func _deduct_war_index(
@@ -590,17 +586,8 @@ func _start_war(
 	record.clear_tribute()
 	var declaring := _kingdom_manager.get_kingdom(declaring_kingdom_id)
 	var target := _kingdom_manager.get_kingdom(target_id)
-	_log(
-		WorldLogEntry.EventType.DIPLOMACY_WAR_DECLARED,
-		"%s 向 %s 宣战。" % [
-			declaring.kingdom_name if declaring != null else "王国",
-			target.kingdom_name if target != null else "王国",
-		],
-		{
-			"declaring_kingdom_id": declaring_kingdom_id,
-			"target_kingdom_id": target_id,
-		}
-	)
+	# 宣战日志由 KingdomManager 的 kingdom_war_declared 事实统一生成，
+	# 避免自动外交与玩家主动攻击各写一套判定。
 	if had_tribute:
 		_log(
 			WorldLogEntry.EventType.DIPLOMACY_TRIBUTE_CANCELLED,
@@ -1036,15 +1023,6 @@ func _connect_events() -> void:
 			_on_battle_result_finalized
 		)
 	_connected = true
-
-
-func _player_kingdom_id() -> String:
-	if _house_manager == null:
-		return ""
-	var house := _house_manager.get_player_house()
-	if house == null or house.kingdom_id.is_empty():
-		return ""
-	return house.kingdom_id
 
 
 func _log(

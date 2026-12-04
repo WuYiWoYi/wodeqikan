@@ -213,6 +213,44 @@ func _test_village_market_ui() -> void:
 		_market.find_children("MarketGoodsRow_%s_*" % HORSE_ID, "PanelContainer", true, false).is_empty(),
 		"村庄市场不显示马匹"
 	)
+	# 右上角金币改为“图标 + 金额”，不再显示文字前缀。
+	var gold_row := _market.find_child(
+		"MarketGoldRow", true, false
+	) as HBoxContainer
+	var market_gold_label := _market.find_child(
+		"MarketGoldLabel", true, false
+	) as Label
+	_check(gold_row != null, "右上角金币使用图文行")
+	if gold_row != null:
+		var gold_icon := gold_row.find_child("Icon", true, false) as TextureRect
+		_check(gold_icon != null and gold_icon.texture != null,
+			"右上角金币使用金币图标")
+	_check(
+		market_gold_label != null
+			and market_gold_label.text == GoldUtils.format(
+				float(_context.player_profile.gold)
+			),
+		"右上角金币只显示金额并实时同步"
+	)
+	# 重置交易按钮位于操作区的居中容器内。
+	var reset_center := _market.find_child(
+		"MarketResetCenter", true, false
+	) as CenterContainer
+	var reset_button_node := _market.find_child(
+		"MarketResetButton", true, false
+	) as Button
+	_check(
+		reset_center != null and reset_button_node != null
+			and reset_button_node.get_parent() == reset_center,
+		"重置交易按钮在操作区水平居中"
+	)
+	var net_prefix := _market.find_child(
+		"MarketNetPrefixLabel", true, false
+	) as Label
+	_check(
+		net_prefix != null and net_prefix.text == "本次交易无需支付金币",
+		"零金额交易不显示支付/获得提示"
+	)
 
 	var bread_before: int = _context.player_profile.get_item_count("bread")
 	var stock_before: int = _context.market_manager.get_stock(
@@ -226,12 +264,34 @@ func _test_village_market_ui() -> void:
 		"面包批量购买按动态单价 0.3 计算，总价 3.0"
 	)
 	_check(
+		net_prefix != null and net_prefix.text == "本次交易需要支付",
+		"购入交易显示需要支付提示"
+	)
+	var net_amount := _market.find_child(
+		"MarketNetAmountLabel", true, false
+	) as Label
+	_check(
+		net_amount != null and net_amount.text == GoldUtils.format(3.0),
+		"交易提示金额来自本次交易净额"
+	)
+	var net_icon := _market.find_child(
+		"MarketNetGoldIcon", true, false
+	) as TextureRect
+	_check(
+		net_icon != null and net_icon.visible and net_icon.texture != null,
+		"交易提示使用金币图标"
+	)
+	_check(
 		_context.player_profile.get_item_count("bread") == bread_before,
 		"村庄交易预览不修改真实背包"
 	)
 	_press_button("MarketResetButton")
 	_check(_market.get_preview_purchase_count("bread") == 0, "重置交易恢复打开时状态")
 	_check(_market.get_purchase_total() == 0.0, "重置后金额归零")
+	_check(
+		net_prefix != null and net_prefix.text == "本次交易无需支付金币",
+		"重置后交易提示恢复零金额文案"
+	)
 
 	_press_button("MarketBuyButton_bread_10")
 	_press_button("MarketConfirmButton")

@@ -12,6 +12,8 @@ var alive: bool = true
 var wounded: bool = false
 var wounded_decided: bool = false
 var battle_position: Vector2 = Vector2.ZERO
+## 本场战斗中的击杀数；结算时一次性累加到 UnitData.kills，不重复计数。
+var kills: int = 0
 ## 增援标记只影响表现层出生位置与提示，不改变单位属性或战斗规则。
 var is_reinforcement: bool = false
 var reinforcement_battle_id: String = ""

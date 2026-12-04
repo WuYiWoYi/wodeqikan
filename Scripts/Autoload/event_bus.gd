@@ -28,7 +28,23 @@ signal faction_relations_changed()
 signal kingdom_policy_changed(kingdom_id: String, policy_id: String, enabled: bool)
 ## 王国双边外交数据（和平/战争指数、议和、贡金协议）发生变化的事实。
 signal kingdom_diplomacy_changed(kingdom_a_id: String, kingdom_b_id: String)
+## 两个王国由和平进入战争的事实（自动外交、玩家主动攻击等统一入口）。
+## 只在战争关系真正新增后广播；已处于战争状态时不会重复触发。
+signal kingdom_war_declared(declaring_kingdom_id: String, target_kingdom_id: String)
+## 非王国玩家（独立家族或无家族个人）主动攻击某王国后，
+## 目标王国向玩家家族/玩家个人宣战的事实。player_has_house 表示战争对象是家族还是个人。
+signal player_war_declared(
+	kingdom_id: String, target_house_id: String, player_has_house: bool
+)
+## 某处地点开始遭到敌对势力攻击的事实；由围城/攻防流程在攻击开始时调用。
+signal settlement_under_attack(settlement_id: String, attacker_house_id: String)
+## 某处地点所有权已经写入新归属后的既成事实。
+signal settlement_ownership_changed(
+	settlement_id: String, old_house_id: String, new_house_id: String
+)
 signal settlement_interaction_requested(settlement_id: String)
+## 某地点完成一次经济日结算（存粮/户数/繁荣度）；UI 只读刷新。
+signal settlement_economy_settled(settlement_id: String)
 ## 玩家实际进入/离开小场景的事实，供世界日志等系统消费。
 signal settlement_entered(settlement_id: String, party_id: String)
 signal settlement_exited(settlement_id: String, party_id: String)
@@ -94,10 +110,22 @@ signal mercenary_recruited(
 	is_player_recruiter: bool
 )
 
-## 阶段 12：部队每日补给状态发生变化（只在低补给状态切换时广播）。
-signal party_supply_changed(party_id: String, is_food_low: bool, is_fodder_low: bool)
+## 阶段 12：部队每日补给“耗尽”状态发生变化时广播；低补给仍由 SupplyManager 查询。
+signal party_supply_changed(
+	party_id: String, is_food_empty: bool, is_fodder_empty: bool
+)
 ## NPC 部队在市场中完成一次补给采购；只包含实际购买数量。
 signal npc_supply_purchased(party_id: String, bread_count: int, fodder_count: int)
+
+## 村民队伍在目标地点实际完成存粮交付或货物出售。
+## settlement_name 与 sold_items 均来自本次交易结果；没有实际交易时不得发送。
+signal villager_trade_completed(
+	party_id: String,
+	settlement_id: String,
+	settlement_name: String,
+	food_delivered: int,
+	sold_items: Dictionary
+)
 
 ## 玩家角色实际被某部队俘获的事实；只用于世界日志与提示，不携带部队对象。
 signal player_captured(captor_party_id: String)

@@ -6,10 +6,19 @@ extends RefCounted
 
 var _settlements: Dictionary = {}
 var _id_generator: IdGenerator = null
+## 地点集合变更版本号：新增/删除/读档时递增。
+## 供世界地图的“部队是否位于建筑内”空间索引判断是否需要重建；
+## 地点坐标本身创建后不再变化，因此只在地点集合成员变化时更新。
+var _revision: int = 0
 
 
 func setup(id_generator: IdGenerator) -> void:
 	_id_generator = id_generator
+
+
+## 当前地点集合版本；只读，不进入存档。
+func get_revision() -> int:
+	return _revision
 
 
 func create_settlement(
@@ -18,7 +27,7 @@ func create_settlement(
 	world_position: Vector2,
 	faction_id: String = "",
 	population: int = 0,
-	prosperity: int = 0,
+	prosperity: float = 0.0,
 	map_key: String = ""
 ) -> SettlementData:
 	if _id_generator == null:
@@ -37,7 +46,49 @@ func create_settlement(
 	# 户数暂以人口作为占位默认值，后续地图/地点配置可直接覆盖该字段。
 	settlement.households = maxi(0, population)
 	_settlements[settlement.settlement_id] = settlement
+	_revision += 1
 	return settlement
+
+
+## 新世界：按地点类型与配置范围生成一次户数，并标记为已初始化。
+## 返回生成结果；坏配置时回退为 0。
+func roll_households(
+	settlement: SettlementData,
+	config: SettlementEconomyConfig,
+	rng: RandomNumberGenerator
+) -> int:
+	if settlement == null or config == null or rng == null:
+		return 0
+	var range_min: int = config.village_households_min
+	var range_max: int = config.village_households_max
+	match settlement.settlement_type:
+		SettlementData.SettlementType.TOWN:
+			range_min = config.town_households_min
+			range_max = config.town_households_max
+		SettlementData.SettlementType.CASTLE:
+			range_min = config.castle_households_min
+			range_max = config.castle_households_max
+	settlement.households = rng.randi_range(range_min, range_max)
+	settlement.households_initialized = true
+	return settlement.households
+
+
+## 读档/旧档补齐：只处理未初始化且没有户数的地点。
+## 已有户数但没有标记的旧存档视为已初始化，不重新随机。
+func ensure_households(config: SettlementEconomyConfig) -> void:
+	if config == null:
+		return
+	for value: Variant in _settlements.values():
+		var settlement := value as SettlementData
+		if settlement == null or settlement.households_initialized:
+			continue
+		if settlement.households <= 0:
+			# 稳定种子：同一地点在保存前重复读档得到同一结果。
+			var rng := RandomNumberGenerator.new()
+			rng.seed = hash(settlement.settlement_id + "|households")
+			roll_households(settlement, config, rng)
+		else:
+			settlement.households_initialized = true
 
 
 func add_settlement(settlement: SettlementData) -> String:
@@ -49,6 +100,7 @@ func add_settlement(settlement: SettlementData) -> String:
 			return ""
 		settlement.settlement_id = _id_generator.next_id(IdGenerator.SETTLEMENT)
 	_settlements[settlement.settlement_id] = settlement
+	_revision += 1
 	return settlement.settlement_id
 
 
@@ -62,6 +114,7 @@ func has_settlement(settlement_id: String) -> bool:
 
 func remove_settlement(settlement_id: String) -> void:
 	_settlements.erase(settlement_id)
+	_revision += 1
 
 
 func get_all_settlements() -> Array[SettlementData]:
@@ -71,6 +124,82 @@ func get_all_settlements() -> Array[SettlementData]:
 		if settlement != null:
 			result.append(settlement)
 	return result
+
+
+## 为每个村庄补齐唯一头人人物数据。
+## 只创建缺失/无效的记录；已有头人（含旧存档）原样保留，不覆盖关系与身份。
+## 调用方：新世界初始化、读档恢复。百科等 UI 不得调用本方法。
+func ensure_village_elders(id_generator: IdGenerator) -> void:
+	if id_generator == null:
+		return
+	# 第一遍只收集已有有效 ID，生成新 ID 时必须避开全部已有 ID，
+	# 避免旧档计数器缺失/落后时把新头人写成与已有头人相同的 ID。
+	var existing_ids: Dictionary = {}
+	for settlement: SettlementData in get_all_settlements():
+		if settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+			continue
+		var elder := settlement.village_elder
+		if elder != null and not elder.elder_id.is_empty():
+			existing_ids[elder.elder_id] = true
+
+	var claimed_ids: Dictionary = {}
+	for settlement: SettlementData in get_all_settlements():
+		if settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+			continue
+		var elder := settlement.village_elder
+		if elder != null and not elder.elder_id.is_empty() \
+				and not claimed_ids.has(elder.elder_id):
+			claimed_ids[elder.elder_id] = true
+			if elder.village_id.is_empty():
+				elder.village_id = settlement.settlement_id
+			if elder.display_name.strip_edges().is_empty():
+				elder.display_name = _default_elder_name(settlement)
+			continue
+		var new_id: String = id_generator.next_id(IdGenerator.ELDER)
+		while existing_ids.has(new_id):
+			new_id = id_generator.next_id(IdGenerator.ELDER)
+		elder = VillageElderData.new()
+		elder.elder_id = new_id
+		elder.display_name = _default_elder_name(settlement)
+		elder.village_id = settlement.settlement_id
+		settlement.village_elder = elder
+		existing_ids[new_id] = true
+		claimed_ids[new_id] = true
+
+
+func get_village_elder(elder_id: String) -> VillageElderData:
+	if elder_id.is_empty():
+		return null
+	for settlement: SettlementData in get_all_settlements():
+		var elder := settlement.village_elder
+		if elder != null and elder.elder_id == elder_id:
+			return elder
+	return null
+
+
+func get_village_elder_for_village(village_id: String) -> VillageElderData:
+	var settlement := get_settlement(village_id)
+	return settlement.village_elder if settlement != null else null
+
+
+## 全部头人的只读视图；每个头人只出现一次。
+func get_all_village_elders() -> Array[VillageElderData]:
+	var result: Array[VillageElderData] = []
+	var seen: Dictionary = {}
+	for settlement: SettlementData in get_all_settlements():
+		var elder := settlement.village_elder
+		if elder == null or elder.elder_id.is_empty() or seen.has(elder.elder_id):
+			continue
+		seen[elder.elder_id] = true
+		result.append(elder)
+	return result
+
+
+func _default_elder_name(settlement: SettlementData) -> String:
+	var village_name: String = settlement.display_name.strip_edges()
+	if village_name.is_empty():
+		village_name = "村庄"
+	return "%s头人" % village_name
 
 
 ## 村庄破坏状态接口：状态由 SettlementData 持有，UI 不直接改。
@@ -193,6 +322,7 @@ func to_dict() -> Dictionary:
 
 func load_from_dict(payload: Dictionary) -> void:
 	_settlements.clear()
+	_revision += 1
 	for settlement_id: Variant in payload:
 		var value: Variant = payload[settlement_id]
 		if not value is Dictionary:

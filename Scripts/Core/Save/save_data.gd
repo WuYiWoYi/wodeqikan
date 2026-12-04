@@ -17,9 +17,17 @@ extends RefCounted
 ## v13 增加玩家与 AI 贵族的个人声望（prestige）。
 ## v14 增加城堡人口初始化标记与驻军初始化标记；驻军成员仍由
 ## SettlementData.garrison_unit_ids 保存，士兵数据沿用全局 units。
-## 读取时保留 v1 → v14 的浅迁移入口，缺失字段按安全默认值恢复。
+## v15 增加村庄头人人物数据与玩家-头人个人关系；旧档缺失时由
+## SettlementManager 为每个村庄补齐一次，不覆盖已有头人与关系。
+## v16 增加士兵履历累计统计（参战场次、击杀数），随 units 保存；
+## 旧档缺失时默认为 0，不推断或伪造历史。
+## v17 增加地点户数初始化标记与家族金库记录；户数仍沿用 settlements.households，
+## 金库余额沿用 houses.treasury_gold。
+## v18 增加地点存粮/户数与繁荣度日变化明细、村民队伍阶段与目的地；
+## 旧档缺存粮时城镇/城堡按满库存迁移，商队由读档流程按村庄补建。
+## 读取时保留 v1 → v18 的浅迁移入口，缺失字段按安全默认值恢复。
 
-const CURRENT_SCHEMA_VERSION: int = 14
+const CURRENT_SCHEMA_VERSION: int = 18
 ## 战斗经验等级上限；与 CombatExperience.MAX_LEVEL 保持一致。
 const MAX_COMBAT_LEVEL: int = 5
 
@@ -206,6 +214,22 @@ static func from_dict(payload: Dictionary) -> SaveData:
 	# 由 GarrisonManager 读档后只补一次，已有驻军列表视为已初始化。
 	if save.schema_version < 14:
 		save.schema_version = 14
+	# v14 -> v15：旧存档地点没有 village_elder；SettlementData 默认 null，
+	# 由 WorldContext 读档后为每个村庄补齐一次，关系默认 0。
+	if save.schema_version < 15:
+		save.schema_version = 15
+	# v15 -> v16：旧存档单位没有履历统计；UnitData 默认 0，不伪造参战/击杀。
+	if save.schema_version < 16:
+		save.schema_version = 16
+	# v16 -> v17：旧存档没有地点户数初始化标记与家族金库记录；
+	# SettlementData/HouseData 读取时按安全默认值补齐，由管理器读档后只补一次。
+	if save.schema_version < 17:
+		save.schema_version = 17
+	# v17 -> v18：旧存档没有存粮/户数动态/村民队伍字段；
+	# SettlementData 默认满存粮迁移，PartyData 默认无商队字段，
+	# 读档后由 VillageCaravanManager 为每个村庄补建一支，不伪造历史运货记录。
+	if save.schema_version < 18:
+		save.schema_version = 18
 	# v4 -> v5：旧存档只有 lords，没有独立 nobles/houses/kingdoms；
 	# 具体政治数据由 WorldContext 在加载后迁移，不在这里伪造实体。
 	return save

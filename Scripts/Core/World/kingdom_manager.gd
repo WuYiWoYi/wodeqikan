@@ -292,6 +292,7 @@ func declare_war(a_kingdom_id: String, b_kingdom_id: String) -> bool:
 	var b := get_kingdom(b_kingdom_id)
 	if a == null or b == null:
 		return false
+	var was_at_war: bool = a.is_at_war_with(b_kingdom_id)
 	var changed: bool = false
 	if not a.enemy_kingdom_ids.has(b_kingdom_id):
 		a.enemy_kingdom_ids.append(b_kingdom_id)
@@ -308,6 +309,9 @@ func declare_war(a_kingdom_id: String, b_kingdom_id: String) -> bool:
 		changed = true
 	if changed:
 		EventBus.faction_relations_changed.emit()
+		# 只有真正新增的战争才广播一次，重复宣战不会重复提示。
+		if not was_at_war:
+			EventBus.kingdom_war_declared.emit(a_kingdom_id, b_kingdom_id)
 	return true
 
 

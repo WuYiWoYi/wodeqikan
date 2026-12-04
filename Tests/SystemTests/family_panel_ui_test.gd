@@ -66,6 +66,7 @@ func _run() -> void:
 	_create_family_noble_and_party()
 	await _test_troop_page()
 	await _test_fief_page_and_locate()
+	await _test_treasury_tab()
 
 	_map.queue_free()
 	_context.queue_free()
@@ -124,6 +125,13 @@ func _test_commoner_family_panel() -> void:
 		fiefs_button.pressed.emit()
 		await get_tree().process_frame
 	_check(_panel.get_fief_entries().is_empty(), "平民家族封地为空")
+	var treasury_button := _map.find_child(
+		"FamilyTabTreasuryButton", true, false
+	) as Button
+	_check(
+		treasury_button != null and treasury_button.disabled,
+		"无家族时金库入口不可用"
+	)
 	var close_button := _map.find_child(
 		"FamilyPanelCloseButton", true, false
 	) as Button
@@ -154,6 +162,13 @@ func _test_entry_and_empty_state() -> void:
 	_check(
 		_panel.get_family_name() == WorldInitializer.PLAYER_HOUSE_NAME,
 		"面板标题显示玩家家族名"
+	)
+	var banner := _map.find_child(
+		"FamilyBannerIcon", true, false
+	) as TextureRect
+	_check(
+		banner != null and banner.visible and banner.texture != null,
+		"左上角显示当前家族旗帜"
 	)
 	var player_only_entries: Array[Dictionary] = _panel.get_troop_entries()
 	_check(
@@ -404,7 +419,18 @@ func _test_fief_page_and_locate() -> void:
 		"FamilyFiefEntry_%s" % player_village.settlement_id, true, false
 	) as Button
 	_check(fief_button != null, "封地条目可点击定位")
+	var fief_art := _map.find_child(
+		"FamilyFiefArt_%s" % player_village.settlement_id, true, false
+	) as Control
+	_check(
+		fief_art != null and _is_descendant_of(fief_art, fief_button),
+		"封地地点美术位于按钮内部"
+	)
 	if fief_button != null:
+		_check(
+			not fief_button.text.contains("管理者"),
+			"封地描述不再重复管理者家族"
+		)
 		fief_button.pressed.emit()
 		await get_tree().process_frame
 	_check(not _panel.visible, "点击封地后关闭家族面板")
@@ -422,6 +448,83 @@ func _test_fief_page_and_locate() -> void:
 		player_village.owner_house_id == owner_house_before,
 		"点击封地不修改地点归属"
 	)
+
+
+## 金库页：余额、收入记录与图标行；支出接口只提供能力，不生成无效按钮。
+func _test_treasury_tab() -> void:
+	if _house == null:
+		return
+	_context.family_economy_manager.add_house_treasury(
+		_house.house_id, 12.5, "测试收入"
+	)
+	_map.call("open_family_panel")
+	await get_tree().process_frame
+	var treasury_button := _map.find_child(
+		"FamilyTabTreasuryButton", true, false
+	) as Button
+	_check(treasury_button != null, "家族面板存在金库页签")
+	if treasury_button == null:
+		return
+	treasury_button.pressed.emit()
+	await get_tree().process_frame
+	_check(_panel.get_current_tab() == "treasury", "切换到金库页")
+	_check(
+		is_equal_approx(_panel.get_treasury_balance(), 12.5),
+		"金库余额读取当前家族数据"
+	)
+	var balance_label := _map.find_child(
+		"FamilyTreasuryBalanceLabel", true, false
+	) as Label
+	_check(
+		balance_label != null and balance_label.text.contains("12.5"),
+		"金库余额使用图标与金额展示"
+	)
+	_check(
+		_panel.get_treasury_entries().size() == 1,
+		"金库记录按家族 ID 保存"
+	)
+	# 支出接口：余额不足时不扣除部分金额。
+	_check(
+		not _context.family_economy_manager.spend_house_treasury(
+			_house.house_id, 99.0, "测试超额支出"
+		),
+		"金库余额不足时支出失败"
+	)
+	_check(
+		is_equal_approx(
+			_context.family_economy_manager.get_house_treasury(_house.house_id),
+			12.5
+		),
+		"支出失败不扣除任何金额"
+	)
+	_check(
+		_context.family_economy_manager.spend_house_treasury(
+			_house.house_id, 2.5, "测试支出"
+		),
+		"金库余额充足时可支出"
+	)
+	_panel.call("refresh", true)
+	_check(
+		_panel.get_treasury_entries().size() == 2,
+		"支出成功后写入支出记录"
+	)
+	var close_button := _map.find_child(
+		"FamilyPanelCloseButton", true, false
+	) as Button
+	if close_button != null:
+		close_button.pressed.emit()
+	await get_tree().process_frame
+
+
+func _is_descendant_of(node: Node, ancestor: Node) -> bool:
+	if node == null or ancestor == null:
+		return false
+	var current := node.get_parent()
+	while current != null:
+		if current == ancestor:
+			return true
+		current = current.get_parent()
+	return false
 
 
 func _find_troop_by_party(

@@ -44,11 +44,15 @@ var _legacy_owner_noble_id: String = ""
 var scene_path: String = ""
 
 var population: int = 0
-var prosperity: int = 0
+## 繁荣度保留小数：每日来源/消耗与盈余增长都可能产生小数。
+var prosperity: float = 0.0
 
-## 村庄户数：决定村庄库存上限。0 表示尚未配置，上限回退为目标库存。
-## 新游戏默认取人口作为占位；后续可由地图/地点配置覆盖。
+## 地点户数：决定村庄库存上限与每日基础税收。村庄/城镇/城堡统一使用。
+## 0 表示尚未初始化；新游戏按地点类型随机生成并持久保存。
 var households: int = 0
+## 户数是否已完成一次性初始化。旧存档缺失时为 false，由 SettlementManager
+## 补一次随机户数后置位，避免每次读档重新随机。
+var households_initialized: bool = false
 ## 该村庄的特产物品 ID；为空表示没有特产。
 ## 特产决定该村庄生产并出售哪些商品；库存上限与价格来自商品配置。
 var village_specialty_item_ids: Array[String] = []
@@ -57,8 +61,39 @@ var economic_state: EconomicState = EconomicState.NORMAL
 
 ## 封地经济参数与缓存。tax_income_per_day 必须由 TaxCalculator 计算；
 ## 不允许 UI 或场景节点自行维护另一套税收公式。
+## tax_base 为旧版字段，仅保留存档兼容，不参与现行按户税收计算。
 var tax_base: int = 20
-var tax_income_per_day: int = 0
+## 每日基础税收；按繁荣度与统一税率计算，保留两位小数。
+var tax_income_per_day: float = 0.0
+
+## 城镇/城堡存粮。村庄没有存粮，粮食由村民队伍运往所属城镇/城堡。
+var food_stock: float = 0.0
+var food_stock_capacity: float = 500.0
+## 最近一次日结算的净变化；用于地点面板“（+20）”显示。
+var food_stock_daily_change: float = 0.0
+## 最近一次日结算的逐项明细（来源/消耗/短缺/盈余等），JSON 可序列化。
+var food_report: Dictionary = {}
+## 已完成最近一次日结算的世界天数；同日不重复结算。
+var last_food_settled_day: int = -1
+## 连续缺粮天数；恢复供给后清零。用于报告与后续惩罚扩展。
+var food_shortage_days: int = 0
+## 城镇是否处于“短缺采购”状态；城堡永远不采购。
+var food_procurement_active: bool = false
+## 上次结算以来已入库的村民队伍粮食明细 {村庄名: 数量}。
+## 粮食已即时写入 food_stock，这里只保存来源供 UI 与跨存档追溯。
+var pending_caravan_deliveries: Dictionary = {}
+## 最近一次日结算的户数净变化与其明细。
+var household_daily_change: int = 0
+var household_report: Dictionary = {}
+## 上次结算以来由采邑征召等外部系统追加的户数变化 {来源: 数量}。
+## 结算时并入 household_report 后清空，避免跨日累加。
+var pending_household_changes: Dictionary = {}
+## 最近一次日结算的繁荣度净变化与其明细。
+var prosperity_daily_change: float = 0.0
+var prosperity_report: Dictionary = {}
+## 上次结算以来由外部系统追加的繁荣度变化 {来源: 数值}；
+## 结算时并入 prosperity_report 后清空。
+var pending_prosperity_changes: Dictionary = {}
 
 ## 采邑储备以“组”为单位；1 组固定生成 6 名士兵。
 var fief_recruitment_stock: int = 0
@@ -73,6 +108,10 @@ var adventurer_refresh_elapsed: float = 0.0
 ## 一旦生成即置位 noble_adventurer_spawned；被招募后不会因读档重新生成。
 var noble_adventurer_candidate: AdventurerCandidateData = null
 var noble_adventurer_spawned: bool = false
+
+## 村庄头人的人物数据；只有村庄使用。头人是独立人物对象，不是地点本身。
+## 由 SettlementManager.ensure_village_elders() 创建，百科/村庄场景只读取。
+var village_elder: VillageElderData = null
 
 ## 城堡驻军单位 ID；驻军单位仍由 UnitManager 持有，current_party_id 为空。
 ## 这是驻军成员关系的唯一权威列表，只能通过 GarrisonManager 修改。
@@ -158,10 +197,25 @@ func to_dict() -> Dictionary:
 		"population": population,
 		"prosperity": prosperity,
 		"households": households,
+		"households_initialized": households_initialized,
 		"village_specialty_item_ids": village_specialty_item_ids.duplicate(),
 		"economic_state": int(economic_state),
 		"tax_base": tax_base,
 		"tax_income_per_day": tax_income_per_day,
+		"food_stock": food_stock,
+		"food_stock_capacity": food_stock_capacity,
+		"food_stock_daily_change": food_stock_daily_change,
+		"food_report": food_report.duplicate(true),
+		"last_food_settled_day": last_food_settled_day,
+		"food_shortage_days": food_shortage_days,
+		"food_procurement_active": food_procurement_active,
+		"pending_caravan_deliveries": pending_caravan_deliveries.duplicate(true),
+		"household_daily_change": household_daily_change,
+		"household_report": household_report.duplicate(true),
+		"pending_household_changes": pending_household_changes.duplicate(true),
+		"prosperity_daily_change": prosperity_daily_change,
+		"prosperity_report": prosperity_report.duplicate(true),
+		"pending_prosperity_changes": pending_prosperity_changes.duplicate(true),
 		"fief_recruitment_stock": fief_recruitment_stock,
 		"fief_recruitment_capacity": fief_recruitment_capacity,
 		"fief_recruitment_elapsed": fief_recruitment_elapsed,
@@ -172,6 +226,9 @@ func to_dict() -> Dictionary:
 			if noble_adventurer_candidate != null else {}
 		),
 		"noble_adventurer_spawned": noble_adventurer_spawned,
+		"village_elder": (
+			village_elder.to_dict() if village_elder != null else {}
+		),
 		"garrison_unit_ids": garrison_unit_ids.duplicate(),
 		"population_initialized": population_initialized,
 		"garrison_initialized": garrison_initialized,
@@ -200,19 +257,81 @@ static func from_dict(data: Dictionary) -> SettlementData:
 	)
 	settlement.scene_path = str(data.get("scene_path", ""))
 	settlement.population = maxi(0, int(data.get("population", 0)))
-	settlement.prosperity = maxi(0, int(data.get("prosperity", 0)))
-	# 旧存档没有户数字段：以人口作为占位，保证库存上限至少为目标库存。
-	settlement.households = maxi(
-		0, int(data.get("households", settlement.population))
-	)
+	settlement.prosperity = maxf(0.0, float(data.get("prosperity", 0.0)))
+	# 旧存档没有户数字段：保持 0，由 SettlementManager 读档后按稳定种子补齐一次。
+	settlement.households = maxi(0, int(data.get("households", 0)))
+	# 旧存档没有初始化标记：只有明确存在户数字段且大于 0 才视为已初始化。
+	settlement.households_initialized = bool(data.get(
+		"households_initialized",
+		data.has("households") and settlement.households > 0
+	))
 	# 旧存档没有经济状态：按正常村庄恢复；被破坏状态由后续接口写入。
 	var state_value: int = int(data.get("economic_state", EconomicState.NORMAL))
 	settlement.economic_state = EconomicState.DESTROYED \
 		if state_value == int(EconomicState.DESTROYED) else EconomicState.NORMAL
 	settlement.tax_base = maxi(0, int(data.get("tax_base", 20)))
-	settlement.tax_income_per_day = maxi(
-		0, int(data.get("tax_income_per_day", 0))
+	settlement.tax_income_per_day = GoldUtils.normalize(
+		float(data.get("tax_income_per_day", 0.0))
 	)
+	# 旧存档没有存粮字段：城镇/城堡按满库存迁移，避免升级当天立即缺粮；
+	# 村庄没有存粮，保持 0。
+	settlement.food_stock_capacity = maxf(
+		1.0, float(data.get("food_stock_capacity", 500.0))
+	)
+	if data.has("food_stock"):
+		settlement.food_stock = clampf(
+			float(data.get("food_stock", 0.0)),
+			0.0,
+			settlement.food_stock_capacity
+		)
+	elif settlement.settlement_type != SettlementType.VILLAGE:
+		settlement.food_stock = settlement.food_stock_capacity
+	settlement.food_stock_daily_change = float(
+		data.get("food_stock_daily_change", 0.0)
+	)
+	settlement.last_food_settled_day = int(data.get("last_food_settled_day", -1))
+	settlement.food_shortage_days = maxi(
+		0, int(data.get("food_shortage_days", 0))
+	)
+	settlement.food_procurement_active = bool(
+		data.get("food_procurement_active", false)
+	)
+	var caravan_delivery_value: Variant = data.get(
+		"pending_caravan_deliveries", {}
+	)
+	if caravan_delivery_value is Dictionary:
+		settlement.pending_caravan_deliveries = (
+			caravan_delivery_value as Dictionary
+		).duplicate(true)
+	settlement.household_daily_change = int(
+		data.get("household_daily_change", 0)
+	)
+	settlement.prosperity_daily_change = float(
+		data.get("prosperity_daily_change", 0.0)
+	)
+	var food_report_value: Variant = data.get("food_report", {})
+	if food_report_value is Dictionary:
+		settlement.food_report = (food_report_value as Dictionary).duplicate(true)
+	var household_report_value: Variant = data.get("household_report", {})
+	if household_report_value is Dictionary:
+		settlement.household_report = (
+			household_report_value as Dictionary
+		).duplicate(true)
+	var pending_household_value: Variant = data.get("pending_household_changes", {})
+	if pending_household_value is Dictionary:
+		settlement.pending_household_changes = (
+			pending_household_value as Dictionary
+		).duplicate(true)
+	var prosperity_report_value: Variant = data.get("prosperity_report", {})
+	if prosperity_report_value is Dictionary:
+		settlement.prosperity_report = (
+			prosperity_report_value as Dictionary
+		).duplicate(true)
+	var pending_prosperity_value: Variant = data.get("pending_prosperity_changes", {})
+	if pending_prosperity_value is Dictionary:
+		settlement.pending_prosperity_changes = (
+			pending_prosperity_value as Dictionary
+		).duplicate(true)
 	settlement.fief_recruitment_capacity = maxi(
 		0, int(data.get("fief_recruitment_capacity", 4))
 	)
@@ -252,6 +371,13 @@ static func from_dict(data: Dictionary) -> SettlementData:
 			settlement.noble_adventurer_candidate != null
 		)
 	)
+
+	# 旧存档没有头人字段：保持 null，由 SettlementManager 读档后只补一次。
+	var elder_value: Variant = data.get("village_elder", {})
+	if elder_value is Dictionary and not (elder_value as Dictionary).is_empty():
+		var elder := VillageElderData.from_dict(elder_value as Dictionary)
+		if not elder.elder_id.is_empty():
+			settlement.village_elder = elder
 
 	var specialty_values: Variant = data.get("village_specialty_item_ids", [])
 	if specialty_values is Array:

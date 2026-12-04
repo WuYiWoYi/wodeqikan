@@ -1,0 +1,716 @@
+class_name VillageCaravanManager
+extends RefCounted
+## 村民队伍的唯一状态机：每村一支，按日循环运货。
+##
+## 规则：
+## - 只从村庄实际市场库存取货（比例与载量来自 SettlementEconomyConfig）；
+## - 目的地固定为村庄所属城镇/城堡（parent_settlement_id），不按距离推断；
+## - 抵达后先在地点停留，按时间窗口完成一次存粮交付与出售，再停留到允许返程；
+## - 城堡没有市场，剩余货物随村民队伍返回村庄后再按村庄市场出售；
+## - 移动只调用 WorldMapManager.set_party_target()，不直接写坐标；
+## - 发现敌对部队优先逃离，不主动追击；
+## - 阶段/日/目的地/停留时间持久化在 PartyData 上，读档不会重复装货或交易。
+
+## 必须与 `FactionManager.VILLAGER_FACTION_ID` 保持一致。
+## 这里保留同值字符串，避免首次导入前全局类常量缓存未刷新导致无法开档。
+const VILLAGER_FACTION_ID: String = "FACTION_VILLAGER"
+
+var _party_manager: PartyManager = null
+var _settlement_manager: SettlementManager = null
+var _market_manager: MarketManager = null
+var _economy_manager = null
+var _world_map_manager: WorldMapManager = null
+var _vision_manager: VisionManager = null
+var _unit_manager: UnitManager = null
+var _world_log_manager: WorldLogManager = null
+var _config: SettlementEconomyConfig = null
+
+## party_id -> 威胁部队 ID；仅在发现威胁期间存在，不进入存档。
+var _flee_threat: Dictionary = {}
+## party_id -> 村庄显示名；用于村民队伍被消灭时的日志文本。
+var _known_caravans: Dictionary = {}
+
+
+func setup(
+	party_manager: PartyManager,
+	settlement_manager: SettlementManager,
+	market_manager: MarketManager,
+	economy_manager,
+	world_map_manager: WorldMapManager,
+	vision_manager: VisionManager,
+	unit_manager: UnitManager,
+	config: SettlementEconomyConfig
+) -> void:
+	_party_manager = party_manager
+	_settlement_manager = settlement_manager
+	_market_manager = market_manager
+	_economy_manager = economy_manager
+	_world_map_manager = world_map_manager
+	_vision_manager = vision_manager
+	_unit_manager = unit_manager
+	_config = config
+
+
+func set_world_log_manager(world_log_manager: WorldLogManager) -> void:
+	_world_log_manager = world_log_manager
+
+
+## 新世界与读档后都调用：为每个缺少村民队伍的村庄补建一支。
+## 已存在的队伍（含旧存档）保持原位置与阶段，不重复创建。
+func ensure_caravans() -> void:
+	if _party_manager == null or _settlement_manager == null or _config == null:
+		return
+	_known_caravans.clear()
+	for party: PartyData in _party_manager.get_all_parties():
+		if _is_caravan(party) and not party.village_id.is_empty():
+			# 旧存档中的旧名称按新身份迁移；不改所属村庄或货物。
+			if party.party_name.contains("村民商队"):
+				party.party_name = party.party_name.replace(
+					"村民商队", "村民队伍"
+				)
+			# 村民速度/视野属于独立配置，读档时同步到当前配置；
+			# 不触碰其他部队，也不改所属村庄、货物或交易数据。
+			party.movement_speed = _config.caravan_move_speed
+			party.sight_range = _config.caravan_sight_range
+			_known_caravans[party.party_id] = {
+				"village_id": party.village_id,
+				"village_name": _village_name(party.village_id),
+			}
+	for settlement: SettlementData in _settlement_manager.get_all_settlements():
+		if settlement == null or settlement.is_destroyed():
+			continue
+		if settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+			continue
+		if _find_caravan_for_village(settlement.settlement_id) != null:
+			continue
+		_create_caravan(settlement)
+
+
+## 由 WorldSimulation 每个世界 tick 调用。
+func update(_world_delta: float) -> void:
+	if _party_manager == null or _config == null:
+		return
+	_cleanup_destroyed()
+	var day: int = _current_day()
+	var hour: int = _current_hour()
+	for party: PartyData in _party_manager.get_all_parties():
+		if not _is_caravan(party):
+			continue
+		if not party.is_available_for_world():
+			continue
+		_known_caravans[party.party_id] = {
+			"village_id": party.village_id,
+			"village_name": _village_name(party.village_id),
+		}
+		if _try_flee(party):
+			continue
+		_tick_caravan(party, day, hour)
+
+
+func _tick_caravan(party: PartyData, day: int, hour: int) -> void:
+	match party.caravan_phase:
+		PartyData.CaravanPhase.AT_VILLAGE:
+			_tick_at_village(party, day, hour)
+		PartyData.CaravanPhase.TO_DESTINATION:
+			_tick_to_destination(party, day)
+		PartyData.CaravanPhase.TRADING:
+			_tick_trading(party, day)
+		PartyData.CaravanPhase.RETURNING:
+			_tick_returning(party)
+		_:
+			party.caravan_phase = PartyData.CaravanPhase.AT_VILLAGE
+
+
+func _tick_at_village(party: PartyData, day: int, hour: int) -> void:
+	# 只在清晨窗口出发；傍晚/夜间回村后休息到次日。
+	if hour < _config.caravan_depart_hour \
+			or hour >= _config.caravan_return_hour:
+		return
+	if party.caravan_last_depart_day == day:
+		return
+	var village := _settlement_manager.get_settlement(party.village_id)
+	var destination := _destination_for(village)
+	if village == null or destination == null:
+		return
+	# 每次出发前从村庄补货到容量上限；上次未卖完的货物继续保留，
+	# _load_from_village 按剩余空间取货，不会重复装满。
+	_load_from_village(party, village)
+	_reset_stay(party)
+	party.caravan_target_settlement_id = destination.settlement_id
+	party.caravan_last_depart_day = day
+	party.caravan_phase = PartyData.CaravanPhase.TO_DESTINATION
+	_send_to(party, destination)
+
+
+func _tick_to_destination(party: PartyData, day: int) -> void:
+	var destination := _settlement_manager.get_settlement(
+		party.caravan_target_settlement_id
+	)
+	if destination == null:
+		party.caravan_phase = PartyData.CaravanPhase.RETURNING
+		return
+	var distance: float = party.world_position.distance_to(
+		destination.world_position
+	)
+	if distance <= WorldMapManager.PARTY_SETTLEMENT_RADIUS:
+		_begin_stay(party, destination, day)
+		return
+	# 寻路失败时 movement_state 会被置为 IDLE；重新下达目标尝试恢复。
+	if party.movement_state == PartyData.MovementState.IDLE:
+		_send_to(party, destination)
+
+
+## 地点停留：先等待最低停留时间，再实际交易；之后继续停留到允许返程。
+## 所有时间都使用 TimeManager 的世界累计秒，读档后按绝对时间继续。
+func _tick_trading(party: PartyData, day: int) -> void:
+	var destination := _settlement_manager.get_settlement(
+		party.caravan_target_settlement_id
+	)
+	var village := _village(party)
+	if destination == null or village == null \
+			or not _destination_still_valid(village, destination):
+		_abort_stay(party)
+		return
+	# 逃跑或战斗可能把队伍带离地点；离开后不得凭空交易。
+	var distance: float = party.world_position.distance_to(
+		destination.world_position
+	)
+	if distance > WorldMapManager.PARTY_SETTLEMENT_RADIUS:
+		_abort_stay(party)
+		return
+	# 旧存档若已有 TRADING 阶段但缺少停留时间：按当前时刻安全重算，
+	# 不能把缺失值当成“已到时间”而立刻补交易。
+	if party.caravan_trade_seconds < 0.0 \
+			or party.caravan_depart_seconds < 0.0:
+		_begin_stay(party, destination, day)
+		return
+	var now: float = TimeManager.world_elapsed_seconds
+	var trip_day: int = party.caravan_last_depart_day
+	if trip_day >= 0 and party.caravan_traded_day != trip_day \
+			and party.caravan_trade_seconds >= 0.0 \
+			and now >= party.caravan_trade_seconds:
+		party.caravan_traded_day = trip_day
+		_execute_trade(party, destination)
+	if now >= party.caravan_depart_seconds:
+		_leave_destination(party)
+
+
+## 进入地点：停止移动，按实际返程距离与当日时间计算交易/离开时刻。
+func _begin_stay(party: PartyData, destination: SettlementData, day: int) -> void:
+	if _world_map_manager != null:
+		_world_map_manager.stop_party(party.party_id)
+	var village := _village(party)
+	var now: float = TimeManager.world_elapsed_seconds
+	var hour_seconds: float = TimeManager.REAL_SECONDS_PER_GAME_HOUR
+	var day_start: float = _day_start_seconds(day)
+	var return_seconds: float = 0.0
+	if village != null and _world_map_manager != null:
+		var return_distance: float = destination.world_position.distance_to(
+			village.world_position
+		)
+		var speed: float = _world_map_manager.get_effective_movement_speed(party)
+		if speed > 0.0:
+			return_seconds = return_distance / speed
+	var trade_at: float = now + maxf(
+		0.0, _config.caravan_trade_delay_hours
+	) * hour_seconds
+	var base_depart: float = trade_at + maxf(
+		0.0, _config.caravan_post_trade_stay_hours
+	) * hour_seconds
+	var earliest_depart: float = day_start + float(
+		_config.caravan_earliest_depart_hour
+	) * hour_seconds
+	# 目标返村时刻倒推返程耗时；短途会接近 18:00 回村，长途允许晚归。
+	var target_depart: float = day_start + float(
+		_config.caravan_return_hour
+	) * hour_seconds - return_seconds
+	party.caravan_arrive_seconds = now
+	party.caravan_trade_seconds = trade_at
+	party.caravan_depart_seconds = maxf(
+		base_depart, maxf(earliest_depart, target_depart)
+	)
+	party.caravan_phase = PartyData.CaravanPhase.TRADING
+
+
+func _leave_destination(party: PartyData) -> void:
+	party.caravan_phase = PartyData.CaravanPhase.RETURNING
+	party.caravan_trade_seconds = -1.0
+	party.caravan_depart_seconds = -1.0
+	_send_to(party, _village(party))
+
+
+## 目标失效或队伍被带离：放弃本次交易并立即返村，不产生虚假交易。
+func _abort_stay(party: PartyData) -> void:
+	_leave_destination(party)
+
+
+func _reset_stay(party: PartyData) -> void:
+	party.caravan_arrive_seconds = -1.0
+	party.caravan_trade_seconds = -1.0
+	party.caravan_depart_seconds = -1.0
+
+
+func _tick_returning(party: PartyData) -> void:
+	var village := _village(party)
+	if village == null:
+		return
+	var distance: float = party.world_position.distance_to(
+		village.world_position
+	)
+	if distance <= WorldMapManager.PARTY_SETTLEMENT_RADIUS:
+		party.caravan_phase = PartyData.CaravanPhase.AT_VILLAGE
+		party.caravan_loaded = false
+		_world_map_manager.stop_party(party.party_id)
+		_sell_remaining_at_village(party, village)
+		return
+	if party.movement_state == PartyData.MovementState.IDLE:
+		_send_to(party, village)
+
+
+## 发现敌对部队时优先逃离；返回 true 表示本 tick 已被逃离行为接管。
+func _try_flee(party: PartyData) -> bool:
+	if _vision_manager == null:
+		return false
+	var threat := _vision_manager.get_nearest_visible_hostile(party.party_id)
+	if threat == null:
+		# 威胁解除后恢复原本的阶段目标。
+		if _flee_threat.erase(party.party_id):
+			_resume_phase_target(party)
+		return false
+	var previous_threat: String = str(
+		_flee_threat.get(party.party_id, "")
+	)
+	# 同一威胁持续存在时只在换威胁或路径走完时重下目标，
+	# 避免每 tick 重建 A* 路线。
+	if previous_threat != threat.party_id \
+			or party.movement_state == PartyData.MovementState.IDLE:
+		var away: Vector2 = party.world_position - threat.world_position
+		if away.length_squared() < 0.0001:
+			away = Vector2.LEFT
+		away = away.normalized()
+		var flee_target: Vector2 = party.world_position + away * 260.0
+		var village := _village(party)
+		# 优先朝远离方向脱离；若不可通行则退回村庄。
+		if _world_map_manager != null \
+				and not _world_map_manager.is_passable_position(flee_target) \
+				and village != null:
+			flee_target = village.world_position
+		if _world_map_manager != null:
+			_world_map_manager.set_party_target(party.party_id, flee_target)
+	_flee_threat[party.party_id] = threat.party_id
+	return true
+
+
+func _resume_phase_target(party: PartyData) -> void:
+	if _world_map_manager == null:
+		return
+	match party.caravan_phase:
+		PartyData.CaravanPhase.TO_DESTINATION:
+			var destination := _settlement_manager.get_settlement(
+				party.caravan_target_settlement_id
+			)
+			if destination != null:
+				_send_to(party, destination)
+		PartyData.CaravanPhase.TRADING:
+			# 逃离后回到地点附近则继续停留；被带离则放弃交易返村。
+			var destination := _settlement_manager.get_settlement(
+				party.caravan_target_settlement_id
+			)
+			var village := _village(party)
+			if destination != null and village != null \
+					and _destination_still_valid(village, destination) \
+					and party.world_position.distance_to(
+						destination.world_position
+					) <= WorldMapManager.PARTY_SETTLEMENT_RADIUS:
+				_world_map_manager.stop_party(party.party_id)
+			else:
+				_abort_stay(party)
+		PartyData.CaravanPhase.RETURNING:
+			var village := _village(party)
+			if village != null:
+				_send_to(party, village)
+		_:
+			pass
+
+
+## UI 只读查询：村民队伍当前是否因敌对部队而处于逃离状态。
+func is_fleeing(party_id: String) -> bool:
+	return _flee_threat.has(party_id)
+
+
+func _send_to(party: PartyData, settlement: SettlementData) -> void:
+	if _world_map_manager == null or settlement == null:
+		return
+	_world_map_manager.set_party_target(
+		party.party_id, settlement.world_position
+	)
+
+
+func _load_from_village(party: PartyData, village: SettlementData) -> void:
+	if _market_manager == null:
+		return
+	var market := _market_manager.get_market(village.settlement_id)
+	if market == null:
+		return
+	var capacity: int = maxi(0, _config.caravan_capacity)
+	var space: int = maxi(0, capacity - _cargo_count(party))
+	if space <= 0:
+		return
+	var stock: Dictionary = market.stock.duplicate()
+	var item_ids: Array[String] = []
+	for key: Variant in stock.keys():
+		item_ids.append(str(key))
+	# 食品优先装车，其余按 ID 稳定排序，避免读档后取货顺序漂移。
+	item_ids.sort_custom(func(a: String, b: String) -> bool:
+		var a_food: bool = a == SupplyManager.BREAD_ID
+		var b_food: bool = b == SupplyManager.BREAD_ID
+		if a_food != b_food:
+			return a_food
+		return a < b
+	)
+	for item_id: String in item_ids:
+		if space <= 0:
+			break
+		var available: int = int(stock.get(item_id, 0))
+		if available <= 0:
+			continue
+		var take: int = mini(
+			int(floor(float(available) * _config.caravan_load_ratio)), space
+		)
+		if take <= 0:
+			continue
+		if not _market_manager.remove_village_stock(
+			village.settlement_id, item_id, take
+		):
+			continue
+		if party.inventory_data.add_item(item_id, take):
+			space -= take
+		else:
+			# 理论上不会发生；回滚库存，保证数量守恒。
+			_market_manager.add_village_stock(
+				village.settlement_id, item_id, take
+			)
+	party.caravan_loaded = true
+
+
+## 实际执行一次目标地点交易。返回的明细只包含真正完成的交付/出售，
+## 由 EventBus 通知 UI 弹出与领主交易风格一致的浮动提示。
+func _execute_trade(
+	party: PartyData, destination: SettlementData
+) -> Dictionary:
+	var result: Dictionary = {
+		"settlement_id": destination.settlement_id,
+		"settlement_name": destination.display_name,
+		"food_delivered": 0,
+		"sold_items": {},
+	}
+	# 粮食 1:1 转入地点存粮；实际入库量由经济管理器统一结算。
+	var food_count: int = party.inventory_data.get_item_count(
+		SupplyManager.BREAD_ID
+	)
+	if food_count > 0 and _economy_manager != null:
+		var delivered: float = _economy_manager.record_caravan_delivery(
+			destination.settlement_id,
+			_village_name(party.village_id),
+			float(food_count)
+		)
+		var removed: int = mini(food_count, int(floor(delivered)))
+		if removed > 0:
+			party.inventory_data.remove_item(
+				SupplyManager.BREAD_ID, removed
+			)
+			result["food_delivered"] = removed
+	# 城镇有市场，剩余商品按现有规则出售；城堡没有市场，带货返回村庄。
+	if destination.settlement_type == SettlementData.SettlementType.TOWN:
+		result["sold_items"] = _sell_cargo_at(party, destination)
+	var food_delivered: int = int(result.get("food_delivered", 0))
+	var sold_items: Dictionary = result.get("sold_items", {})
+	var sold_total: int = 0
+	for value: Variant in sold_items.values():
+		sold_total += maxi(0, int(value))
+	if food_delivered > 0 or sold_total > 0:
+		EventBus.villager_trade_completed.emit(
+			party.party_id,
+			destination.settlement_id,
+			destination.display_name,
+			food_delivered,
+			sold_items.duplicate()
+		)
+	return result
+
+
+## 到达城堡后剩余货物在村庄市场出售；失败则留在队伍背包，次日继续。
+func _sell_remaining_at_village(
+	party: PartyData, village: SettlementData
+) -> void:
+	if _cargo_count(party) <= 0:
+		return
+	_sell_cargo_at(party, village)
+
+
+## 返回本次实际卖出的 { item_id: 数量 }；失败/无可售商品时为空字典。
+func _sell_cargo_at(
+	party: PartyData, settlement: SettlementData
+) -> Dictionary:
+	if _market_manager == null:
+		return {}
+	var sales: Dictionary = {}
+	for key: Variant in party.inventory_data.stackable_counts.keys():
+		var item_id: String = str(key)
+		var count: int = int(
+			party.inventory_data.stackable_counts.get(key, 0)
+		)
+		if count <= 0:
+			continue
+		var config := _market_manager.get_goods_config(item_id)
+		if config == null or not config.can_sell():
+			continue
+		if not _market_manager.is_goods_available_at(config, settlement):
+			continue
+		sales[item_id] = count
+	if sales.is_empty():
+		return {}
+	var trade_result: Dictionary = _market_manager.execute_npc_trade(
+		settlement.settlement_id, {}, sales, party
+	)
+	if not bool(trade_result.get("success", false)):
+		return {}
+	var sold: Variant = trade_result.get("sold_items", {})
+	return (sold as Dictionary).duplicate() if sold is Dictionary else {}
+
+
+func _destination_for(village: SettlementData) -> SettlementData:
+	if village == null:
+		return null
+	if not village.parent_settlement_id.is_empty():
+		return _settlement_manager.get_settlement(
+			village.parent_settlement_id
+		)
+	return _settlement_manager.get_parent_settlement(village.settlement_id)
+
+
+## 停留期间重新校验：目标仍存在、未毁灭，且仍是该村庄的所属城镇/城堡。
+func _destination_still_valid(
+	village: SettlementData, destination: SettlementData
+) -> bool:
+	if village == null or destination == null or destination.is_destroyed():
+		return false
+	if village.is_destroyed():
+		return false
+	var current := _destination_for(village)
+	return current != null and current.settlement_id == destination.settlement_id
+
+
+## 游戏日 00:00 对应的世界累计秒。1 游戏小时 = 2 世界秒。
+func _day_start_seconds(day: int) -> float:
+	return float(day) * 24.0 * TimeManager.REAL_SECONDS_PER_GAME_HOUR
+
+
+func _village(party: PartyData) -> SettlementData:
+	if party == null or party.village_id.is_empty():
+		return null
+	return _settlement_manager.get_settlement(party.village_id)
+
+
+func _village_name(village_id: String) -> String:
+	var village := _settlement_manager.get_settlement(village_id) \
+		if _settlement_manager != null else null
+	return village.display_name if village != null else "村庄"
+
+
+func _find_caravan_for_village(village_id: String) -> PartyData:
+	for party: PartyData in _party_manager.get_all_parties():
+		if _is_caravan(party) and party.village_id == village_id:
+			return party
+	return null
+
+
+func _create_caravan(village: SettlementData) -> void:
+	var destination := _destination_for(village)
+	# 新世界初始状态是“野外的普通队伍”：位置在村庄外围的野外，
+	# 不在建筑内部，也不显示驻留旗帜；AT_VILLAGE 只作为当日行程阶段，
+	# 让队伍在清晨按既有日程装货出发。旧存档中已有队伍不会重跑这里。
+	var spawn_position: Vector2 = _initial_field_position(village)
+	var party := _party_manager.create_party(
+		VILLAGER_FACTION_ID,
+		spawn_position,
+		"%s村民队伍" % village.display_name,
+		PartyData.PartyKind.VILLAGER
+	)
+	if party == null:
+		return
+	party.village_id = village.settlement_id
+	party.caravan_target_settlement_id = (
+		destination.settlement_id if destination != null else ""
+	)
+	party.caravan_phase = PartyData.CaravanPhase.AT_VILLAGE
+	party.caravan_last_depart_day = -1
+	party.caravan_loaded = false
+	party.movement_speed = _config.caravan_move_speed
+	party.sight_range = _config.caravan_sight_range
+	party.ai_type = PartyData.PartyAIType.NONE
+	party.gold = 0.0
+
+	if _unit_manager != null:
+		var unit_config := _unit_manager.get_unit_config(
+			_config.caravan_unit_config_id
+		)
+		if unit_config != null:
+			for _index: int in range(_config.caravan_member_count):
+				var unit := _unit_manager.create_unit(
+					unit_config, party.faction_id, "村民"
+				)
+				if unit == null:
+					continue
+				if _party_manager.add_member(party.party_id, unit.unit_id) \
+						and party.leader_unit_id.is_empty():
+					party.leader_unit_id = unit.unit_id
+	_known_caravans[party.party_id] = {
+		"village_id": village.settlement_id,
+		"village_name": village.display_name,
+	}
+
+
+## 新世界初始位置：围绕所属村庄的野外散布点。
+## 约束与贵族部队的初始散布一致：可通行、避开任意建筑占用区、
+## 与其他部队保持最小间距；多次随机失败后走确定性环形兜底。
+func _initial_field_position(village: SettlementData) -> Vector2:
+	if village == null:
+		return Vector2.ZERO
+	var settlement_positions: Array[Vector2] = []
+	if _settlement_manager != null:
+		for settlement: SettlementData in _settlement_manager.get_all_settlements():
+			if settlement != null:
+				settlement_positions.append(settlement.world_position)
+	var occupied_positions: Array[Vector2] = []
+	if _party_manager != null:
+		for party: PartyData in _party_manager.get_all_parties():
+			if party != null:
+				occupied_positions.append(party.world_position)
+	var rng := RandomNumberGenerator.new()
+	# 以村庄 ID 固定种子，保证同一世界重开时散布位置稳定可复现。
+	rng.seed = hash(village.settlement_id)
+	for _attempt: int in range(32):
+		var angle: float = rng.randf_range(0.0, TAU)
+		var distance: float = rng.randf_range(
+			_config.caravan_spawn_min_radius,
+			_config.caravan_spawn_max_radius
+		)
+		var candidate: Vector2 = village.world_position + Vector2(
+			cos(angle), sin(angle)
+		) * distance
+		if _is_valid_caravan_spawn(
+			candidate, settlement_positions, occupied_positions, true
+		):
+			return candidate
+	return _fallback_caravan_spawn(
+		village.world_position, settlement_positions, occupied_positions
+	)
+
+
+## 候选点是否适合作为村民队伍初始位置。
+func _is_valid_caravan_spawn(
+	candidate: Vector2,
+	settlement_positions: Array[Vector2],
+	occupied_positions: Array[Vector2],
+	enforce_spacing: bool
+) -> bool:
+	if _world_map_manager != null:
+		if _world_map_manager.world_bounds.has_area() \
+				and not _world_map_manager.world_bounds.has_point(candidate):
+			return false
+		if not _world_map_manager.is_passable_position(candidate):
+			return false
+	for settlement_position: Vector2 in settlement_positions:
+		if candidate.distance_to(settlement_position) \
+				< _config.caravan_spawn_settlement_clearance:
+			return false
+	if not enforce_spacing:
+		return true
+	for occupied: Vector2 in occupied_positions:
+		if candidate.distance_to(occupied) < _config.caravan_spawn_min_spacing:
+			return false
+	return true
+
+
+## 随机散布失败后的确定性兜底：从村庄向外按环搜索合法点。
+func _fallback_caravan_spawn(
+	village_position: Vector2,
+	settlement_positions: Array[Vector2],
+	occupied_positions: Array[Vector2]
+) -> Vector2:
+	var radius: float = _config.caravan_spawn_min_radius
+	var max_radius: float = maxf(_config.caravan_spawn_max_radius * 2.0, 1.0)
+	while radius <= max_radius:
+		var samples: int = maxi(8, int(ceil(TAU * radius / 45.0)))
+		for sample: int in range(samples):
+			var angle: float = TAU * float(sample) / float(samples)
+			var candidate: Vector2 = village_position + Vector2(
+				cos(angle), sin(angle)
+			) * radius
+			if _is_valid_caravan_spawn(
+				candidate, settlement_positions, occupied_positions, true
+			):
+				return candidate
+		radius += 40.0
+	# 仍失败时放宽部队间距，至少保证可通行且不落在建筑占用区。
+	radius = _config.caravan_spawn_min_radius
+	while radius <= max_radius:
+		var samples: int = maxi(8, int(ceil(TAU * radius / 45.0)))
+		for sample: int in range(samples):
+			var angle: float = TAU * float(sample) / float(samples)
+			var candidate: Vector2 = village_position + Vector2(
+				cos(angle), sin(angle)
+			) * radius
+			if _is_valid_caravan_spawn(
+				candidate, settlement_positions, occupied_positions, false
+			):
+				return candidate
+		radius += 40.0
+	return _nearest_passable_point(village_position + Vector2(0.0, 96.0))
+
+
+func _nearest_passable_point(position: Vector2) -> Vector2:
+	if _world_map_manager == null or _world_map_manager.terrain == null:
+		return position
+	return _world_map_manager.terrain.nearest_passable_point(position)
+
+
+func _cargo_count(party: PartyData) -> int:
+	if party == null:
+		return 0
+	var total: int = 0
+	for value: Variant in party.inventory_data.stackable_counts.values():
+		total += maxi(0, int(value))
+	return total
+
+
+func _cleanup_destroyed() -> void:
+	for party_id: String in _known_caravans.keys():
+		if _party_manager.get_party(party_id) != null:
+			continue
+		var info: Dictionary = _known_caravans[party_id] as Dictionary
+		var village_name: String = str(info.get("village_name", "村庄"))
+		var village_id: String = str(info.get("village_id", ""))
+		_known_caravans.erase(party_id)
+		_flee_threat.erase(party_id)
+		if _world_log_manager != null:
+			_world_log_manager.add_event(
+				WorldLogEntry.EventType.PARTY_ELIMINATED,
+				"%s的村民队伍被消灭，货物全部损失。" % village_name,
+				{"village_id": village_id},
+				int(WorldLogEntry.Category.PUBLIC),
+				int(WorldLogEntry.Tone.NEGATIVE)
+			)
+
+
+func _is_caravan(party: PartyData) -> bool:
+	return party != null and party.party_kind == PartyData.PartyKind.VILLAGER
+
+
+func _current_day() -> int:
+	return int(TimeManager.get_date_parts().get("total_days", 0))
+
+
+func _current_hour() -> int:
+	return int(TimeManager.get_date_parts().get("hour", 0))

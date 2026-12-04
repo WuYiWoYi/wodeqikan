@@ -109,6 +109,19 @@ func get_tier_display_name() -> String:
 	return tier_display_name(tier)
 
 
+## 仅等级序号，例如“二级”；与兵种名称组合为“军士（二级）”。
+static func tier_rank_name(value: int) -> String:
+	match value:
+		1:
+			return "一级"
+		2:
+			return "二级"
+		3:
+			return "三级"
+		_:
+			return "未知等级"
+
+
 ## 是否为最高兵种等级（没有晋升目标）。
 func is_max_tier() -> bool:
 	return promotion_target_config_id.strip_edges().is_empty()

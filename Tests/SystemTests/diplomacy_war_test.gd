@@ -384,8 +384,8 @@ func _test_family_tax() -> void:
 	_check(not _tax_house_id.is_empty(), "存在有税收的家族封地")
 	if _tax_house_id.is_empty():
 		return
-	var expected_tax: int = _house_expected_tax(_tax_house_id)
-	var before: int = _house_funds(_tax_house_id)
+	var expected_tax: float = _house_expected_tax(_tax_house_id)
+	var before: float = _house_funds(_tax_house_id)
 	# 第 4 天已跳过税收，直接结算第 5 天。
 	_check(family_economy.last_settled_day == 4, "家族税收结算日已对齐")
 	family_economy.settle_day(5)
@@ -397,7 +397,7 @@ func _test_family_tax() -> void:
 		family_economy.last_settled_day == 5,
 		"家族税收结算日推进"
 	)
-	var before_repeat: int = _house_funds(_tax_house_id)
+	var before_repeat: float = _house_funds(_tax_house_id)
 	family_economy.settle_day(5)
 	_check(
 		_house_funds(_tax_house_id) == before_repeat,
@@ -415,7 +415,10 @@ func _test_save_roundtrip() -> void:
 	record.set_peace_index(_attacker_id, 37, config)
 	record.set_peace_index(_defender_id, 64, config)
 	var save := _context.to_save_data()
-	_check(save.schema_version == 13, "存档版本为 v13")
+	_check(
+		save.schema_version == SaveData.CURRENT_SCHEMA_VERSION,
+		"存档版本为当前 Schema"
+	)
 	_check(not save.diplomacy.is_empty(), "存档包含外交容器")
 
 	var loaded := SaveData.from_dict(save.to_dict())
@@ -528,14 +531,14 @@ func _pick_tax_house() -> String:
 	return ""
 
 
-func _house_expected_tax(house_id: String) -> int:
-	var total: int = 0
+func _house_expected_tax(house_id: String) -> float:
+	var total: float = 0.0
 	for settlement: SettlementData in \
 			_context.house_manager.get_house_settlements(house_id):
 		if settlement == null or settlement.is_destroyed():
 			continue
-		total += maxi(0, settlement.tax_income_per_day)
-	return total
+		total += maxf(0.0, settlement.tax_income_per_day)
+	return GoldUtils.normalize(total)
 
 
 func _lords_total(lords: Array[NobleData]) -> int:
@@ -566,14 +569,17 @@ func _kingdom_funds(kingdom_id: String) -> int:
 	return total
 
 
-func _house_funds(house_id: String) -> int:
-	var total: int = _lords_total(
-		_context.family_economy_manager.get_valid_ai_lords_of_house(house_id)
-	)
+func _house_funds(house_id: String) -> float:
+	var total: float = 0.0
+	for noble: NobleData in \
+			_context.family_economy_manager.get_valid_ai_lords_of_house(house_id):
+		var party := _context.party_manager.get_party(noble.party_id)
+		if party != null:
+			total += maxf(0.0, party.gold)
 	var house := _context.house_manager.get_house(house_id)
 	if house != null:
-		total += int(floor(house.treasury_gold))
-	return total
+		total += maxf(0.0, house.treasury_gold)
+	return GoldUtils.normalize(total)
 
 
 func _check(condition: bool, label: String) -> void:

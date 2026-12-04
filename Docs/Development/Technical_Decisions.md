@@ -2139,7 +2139,7 @@
 ## D109 · 税收统一由 `TaxCalculator` 计算
 
 **日期：** 2026-11-22
-**状态：** 已确定
+**状态：** 已由 D182 取代（公式改为 `households × 每户税率`；`tax_base` 不再参与计算；“统一由 `TaxCalculator` 计算、UI 不重复公式”的原则仍有效）
 
 **决策：**
 
@@ -3352,3 +3352,20 @@
 **原因：** 传送式上下墙会跳坐标、绕过墙体，也无法保证碰撞一致；把墙体开口限制在楼梯内侧半段，既保证可走通道，又不允许从城外直接穿墙。四边出口复用同一倒计时避免出现第二套计时状态。
 
 **影响：** `Scripts/Entities/Castle/castle_stair.gd`、`Scripts/UI/Settlement/settlement_scene_base.gd`、`castle_scene.gd`、`town_scene.gd`、`Docs/Systems/Scene_System.md`、`settlement_scenes_test`。
+
+## D182 · 户数作为统一税收基础与家族金库兜底
+
+**日期：** 2026-12-04
+**状态：** 已确认
+
+**决策：**
+
+- 税收统一以 `SettlementData.households` 为唯一输入：`TaxCalculator.compute_daily_tax(households, rate_per_household)`，默认每户每日 0.1 金币；村庄、城镇、城堡同率。`tax_base` 仅保留为旧存档兼容字段，不参与计算。
+- 户数由 `SettlementManager.roll_households()` 在新世界按类型范围随机一次（村庄/城堡 100–300、城镇 1000–2000）并写入 `households_initialized`；旧存档只对无户数地点按 `settlement_id` 稳定种子补齐一次，已有户数视为已初始化，不重掷。
+- 金额统一走 `GoldUtils` 的整数分换算与两位小数取整，税收、交易、金库与个人金币使用同一舍入规则，避免浮点累积误差。
+- 家族税收由 `FamilyEconomyManager` 每日汇总：存在有效 NPC 贵族时，在与同家族玩家组成的有效经济成员间按整数分平均分配；**没有任何有效 NPC 贵族时整笔进入 `HouseData.treasury_gold`，不发给玩家**。每个家族用 `HouseData.last_tax_settled_day` 防重复结算。
+- 家族金库沿用 `HouseData.treasury_gold`，新增 `treasury_records`；只允许 `FamilyEconomyManager.add_house_treasury()` / `spend_house_treasury()` 写入，支出先做原子余额检查。金库与玩家 `PlayerProfile.gold`、NPC `PartyData.gold` 相互独立。
+
+**原因：** 旧公式同时依赖人口、繁荣度与 `tax_base`，城镇/城堡缺少税收，且无 NPC 贵族的家族会把全部税收发给同家族玩家。以户数为唯一基础可统一地点类型；把无 NPC 情况改为金库兜底，既满足“家族税收分给贵族”的规则，也避免玩家无条件拿走整笔税收。
+
+**影响：** `Scripts/Config/settlement_economy_config.gd`、`Scripts/Entities/Settlement/settlement_data.gd`、`Scripts/Entities/House/house_data.gd`、`Scripts/Core/World/settlement_manager.gd`、`world_initializer.gd`、`world_context.gd`、`fief_recruitment_manager.gd`、`family_economy_manager.gd`、`Scripts/Core/Gameplay/tax_calculator.gd`、`Scripts/Core/World/gold_utils.gd`、`Scripts/Core/Save/save_data.gd`、家族/交易/百科/大地图 UI、相关测试与文档。

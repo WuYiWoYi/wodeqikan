@@ -71,6 +71,11 @@ var recruit_source: String = ""
 var recruit_settlement_id: String = ""
 var origin_faction_id: String = ""
 
+## 履历用的累计战斗统计；由 BattleManager 在每场战斗结算时各累加一次。
+## 旧存档缺失时为 0，UI 在数值为 0 时不展示对应经历，不伪造历史。
+var battles_participated: int = 0
+var kills: int = 0
+
 ## 酒馆雇佣兵身份（持久化）。这是装备/坐骑管理权限的唯一判定依据，
 ## 不通过兵种名称或 tier 推断。旧存档缺失时由 recruit_source 回填。
 const MERCENARY_RECRUIT_SOURCE: String = "tavern_mercenary"
@@ -147,6 +152,24 @@ func mark_dead() -> void:
 	current_hp = 0
 
 
+## 记录首次加入部队的真实来源（世界时间、方式、地点、原阵营）。
+## 所有招募入口统一调用本方法；已有首次加入记录时保持原值，
+## 转队、调入驻军再调回或重新加入都不会覆盖原始履历。
+func record_initial_recruitment(
+	game_time: float,
+	source: String,
+	settlement_id: String,
+	origin_faction: String
+) -> void:
+	if joined_at_game_time > 0.0 or not recruit_source.is_empty() \
+			or not recruit_settlement_id.is_empty():
+		return
+	joined_at_game_time = maxf(0.0, game_time)
+	recruit_source = source
+	recruit_settlement_id = settlement_id
+	origin_faction_id = origin_faction
+
+
 ## 当前装备的武器是否为远程武器。攻击行为入口统一读取该派生值。
 func is_ranged_attacker() -> bool:
 	return attack_type == EquipmentConfig.AttackType.RANGED
@@ -206,6 +229,8 @@ func to_dict() -> Dictionary:
 		"recruit_source": recruit_source,
 		"recruit_settlement_id": recruit_settlement_id,
 		"origin_faction_id": origin_faction_id,
+		"battles_participated": battles_participated,
+		"kills": kills,
 		"is_mercenary": is_mercenary,
 	}
 
@@ -257,6 +282,9 @@ static func from_dict(data: Dictionary) -> UnitData:
 	unit.recruit_source = str(data.get("recruit_source", ""))
 	unit.recruit_settlement_id = str(data.get("recruit_settlement_id", ""))
 	unit.origin_faction_id = str(data.get("origin_faction_id", ""))
+	# 旧存档没有履历统计：保持 0，不推断或伪造战斗经历。
+	unit.battles_participated = maxi(0, int(data.get("battles_participated", 0)))
+	unit.kills = maxi(0, int(data.get("kills", 0)))
 	# 旧存档没有独立雇佣兵标记：按持久化的招募来源回填，避免权限丢失。
 	unit.is_mercenary = bool(data.get(
 		"is_mercenary", unit.recruit_source == MERCENARY_RECRUIT_SOURCE

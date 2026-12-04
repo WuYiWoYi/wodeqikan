@@ -13,11 +13,17 @@ const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
 const EncounterPortraitScript = preload(
 	"res://Scripts/UI/WorldMap/encounter_portrait.gd"
 )
+const SettlementBuildingPreviewScript = preload(
+	"res://Scripts/UI/WorldMap/settlement_building_preview.gd"
+)
+const TextureRegion = preload("res://Scripts/Core/World/texture_region_utils.gd")
 const WINDOW_RATIO := Vector2(0.80, 0.80)
 const MIN_WINDOW_SIZE := Vector2(1000.0, 620.0)
 const MAX_WINDOW_SIZE := Vector2(1560.0, 880.0)
 const TAB_TROOPS: String = "troops"
 const TAB_FIEFS: String = "fiefs"
+const TAB_TREASURY: String = "treasury"
+const BANNER_ICON_SIZE: int = 40
 
 var _context: WorldContext = null
 var _window_panel: PanelContainer = null
@@ -25,10 +31,14 @@ var _current_tab: String = TAB_TROOPS
 var _signature: String = ""
 var _troop_entries: Array[Dictionary] = []
 var _fief_entries: Array[Dictionary] = []
+var _treasury_entries: Array[Dictionary] = []
+var _treasury_balance: float = 0.0
 
+var _banner_icon: TextureRect = null
 var _family_name_label: Label = null
 var _troops_tab_button: Button = null
 var _fiefs_tab_button: Button = null
+var _treasury_tab_button: Button = null
 var _content: VBoxContainer = null
 var _empty_label: Label = null
 
@@ -51,6 +61,14 @@ func close() -> void:
 	closed.emit()
 
 
+func get_treasury_balance() -> float:
+	return _treasury_balance
+
+
+func get_treasury_entries() -> Array[Dictionary]:
+	return _treasury_entries.duplicate(true)
+
+
 ## 每帧调用安全；只有实时数据签名变化时才重建。
 func refresh_if_needed() -> void:
 	refresh(false)
@@ -61,15 +79,21 @@ func refresh(force: bool = false) -> void:
 		return
 	var troops: Array[Dictionary] = _collect_troops()
 	var fiefs: Array[Dictionary] = _collect_fiefs()
+	var treasury: Array[Dictionary] = _collect_treasury()
 	var family_name: String = _resolve_family_name()
-	var signature: String = _build_signature(family_name, troops, fiefs)
+	var signature: String = _build_signature(
+		family_name, troops, fiefs, treasury
+	)
 	if not force and signature == _signature:
 		return
 	_signature = signature
 	_troop_entries = troops
 	_fief_entries = fiefs
+	_treasury_entries = treasury
 	if _family_name_label != null:
 		_family_name_label.text = family_name if not family_name.is_empty() else "暂无家族"
+	_refresh_banner()
+	_update_tab_buttons()
 	_rebuild_content()
 
 
@@ -82,7 +106,10 @@ func get_current_tab() -> String:
 
 
 func set_tab(tab: String) -> void:
-	if tab != TAB_TROOPS and tab != TAB_FIEFS:
+	if tab != TAB_TROOPS and tab != TAB_FIEFS and tab != TAB_TREASURY:
+		return
+	# 没有家族时不提供金库入口，避免展示伪造的空家族账户。
+	if tab == TAB_TREASURY and _get_player_house() == null:
 		return
 	_current_tab = tab
 	_update_tab_buttons()
@@ -302,24 +329,51 @@ func _build_fief_entry(settlement: SettlementData) -> Dictionary:
 			type_priority = 2
 		_:
 			type_text = "地点"
-	var owner_text: String = ""
-	if not settlement.owner_house_id.is_empty() \
-			and _context.house_manager != null:
-		var owner_house := _context.house_manager.get_house(
-			settlement.owner_house_id
-		)
-		if owner_house != null:
-			owner_text = owner_house.house_name
 	return {
 		"settlement_id": settlement.settlement_id,
 		"name": settlement.display_name,
 		"type_text": type_text,
 		"type_priority": type_priority,
-		"detail": "%s · 人口 %d · 繁荣 %d" % [
-			type_text, settlement.population, settlement.prosperity
+		# 家族面板本身已表达归属，不再重复“管理者：XXX家族”。
+		"detail": "%s · %d 户 · 繁荣 %.0f" % [
+			type_text, settlement.households, settlement.prosperity
 		],
-		"owner_text": owner_text,
+		"households": settlement.households,
+		"prosperity": settlement.prosperity,
 	}
+
+
+## 家族金库记录：按时间倒序返回，供面板分收入/支出展示。
+func _collect_treasury() -> Array[Dictionary]:
+	_treasury_balance = 0.0
+	var house := _get_player_house()
+	if house == null or _context == null:
+		return []
+	_treasury_balance = _context.family_economy_manager.get_house_treasury(
+		house.house_id
+	)
+	var records: Array[Dictionary] = \
+		_context.family_economy_manager.get_house_treasury_records(house.house_id)
+	records.reverse()
+	return records
+
+
+## 家族旗帜：按 house.banner_id 读取真实资源；缺失时隐藏图标，不报错。
+func _refresh_banner() -> void:
+	if _banner_icon == null:
+		return
+	var texture: Texture2D = null
+	var house := _get_player_house()
+	if house != null and _context != null and _context.family_registry != null:
+		var family := _context.family_registry.get_config(house.banner_id)
+		if family != null and not family.banner_texture_path.is_empty() \
+				and ResourceLoader.exists(family.banner_texture_path):
+			var source := load(family.banner_texture_path) as Texture2D
+			texture = TextureRegion.get_square_icon_texture(
+				source, BANNER_ICON_SIZE
+			)
+	_banner_icon.texture = texture
+	_banner_icon.visible = texture != null
 
 
 func _resolve_family_name() -> String:
@@ -336,11 +390,14 @@ func _get_player_house() -> HouseData:
 func _build_signature(
 	family_name: String,
 	troops: Array[Dictionary],
-	fiefs: Array[Dictionary]
+	fiefs: Array[Dictionary],
+	treasury: Array[Dictionary]
 ) -> String:
+	var house := _get_player_house()
 	var parts: Array[String] = [
 		_current_tab,
 		family_name,
+		house.banner_id if house != null else "",
 	]
 	for entry: Dictionary in troops:
 		parts.append("%s|%s|%s|%s|%s" % [
@@ -352,10 +409,21 @@ func _build_signature(
 		])
 	parts.append("--fiefs--")
 	for entry: Dictionary in fiefs:
-		parts.append("%s|%s|%s" % [
+		parts.append("%s|%s|%s|%s|%s" % [
 			str(entry.get("settlement_id", "")),
 			str(entry.get("name", "")),
-			str(entry.get("owner_text", "")),
+			str(entry.get("households", "")),
+			str(entry.get("prosperity", "")),
+			str(entry.get("type_text", "")),
+		])
+	parts.append("--treasury--")
+	parts.append(GoldUtils.format(_treasury_balance))
+	for record: Dictionary in treasury:
+		parts.append("%s|%s|%s|%s" % [
+			str(record.get("type", "")),
+			str(record.get("amount", "")),
+			str(record.get("reason", "")),
+			str(record.get("day", "")),
 		])
 	return "||".join(parts)
 
@@ -404,6 +472,20 @@ func _build() -> void:
 	header.add_theme_constant_override("separation", 8)
 	column.add_child(header)
 
+	# 左上角家族旗帜：与家族 ID/banner_id 绑定，缺失资源时隐藏。
+	_banner_icon = TextureRect.new()
+	_banner_icon.name = "FamilyBannerIcon"
+	_banner_icon.custom_minimum_size = Vector2(
+		BANNER_ICON_SIZE, BANNER_ICON_SIZE
+	)
+	_banner_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_banner_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_banner_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_banner_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_banner_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner_icon.visible = false
+	header.add_child(_banner_icon)
+
 	var title := Label.new()
 	title.name = "FamilyPanelTitle"
 	title.text = "家族"
@@ -446,6 +528,15 @@ func _build() -> void:
 	_fiefs_tab_button.pressed.connect(set_tab.bind(TAB_FIEFS))
 	tabs.add_child(_fiefs_tab_button)
 
+	_treasury_tab_button = Button.new()
+	_treasury_tab_button.name = "FamilyTabTreasuryButton"
+	_treasury_tab_button.text = "金库"
+	_treasury_tab_button.toggle_mode = true
+	_treasury_tab_button.focus_mode = Control.FOCUS_NONE
+	_treasury_tab_button.custom_minimum_size = Vector2(110.0, 32.0)
+	_treasury_tab_button.pressed.connect(set_tab.bind(TAB_TREASURY))
+	tabs.add_child(_treasury_tab_button)
+
 	var body_panel := PanelContainer.new()
 	body_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(body_panel)
@@ -465,10 +556,17 @@ func _build() -> void:
 
 
 func _update_tab_buttons() -> void:
+	var has_house: bool = _get_player_house() != null
+	if not has_house and _current_tab == TAB_TREASURY:
+		_current_tab = TAB_TROOPS
 	if _troops_tab_button != null:
 		_troops_tab_button.button_pressed = _current_tab == TAB_TROOPS
 	if _fiefs_tab_button != null:
 		_fiefs_tab_button.button_pressed = _current_tab == TAB_FIEFS
+	if _treasury_tab_button != null:
+		_treasury_tab_button.disabled = not has_house
+		_treasury_tab_button.tooltip_text = "" if has_house else "暂无家族"
+		_treasury_tab_button.button_pressed = _current_tab == TAB_TREASURY
 
 
 func _rebuild_content() -> void:
@@ -485,8 +583,10 @@ func _rebuild_content() -> void:
 
 	if _current_tab == TAB_TROOPS:
 		_rebuild_troops()
-	else:
+	elif _current_tab == TAB_FIEFS:
 		_rebuild_fiefs()
+	else:
+		_rebuild_treasury()
 
 
 func _rebuild_troops() -> void:
@@ -609,20 +709,123 @@ func _add_troop_entry(entry: Dictionary) -> void:
 
 
 func _add_fief_entry(entry: Dictionary) -> void:
-	var button := Button.new()
 	var settlement_id: String = str(entry.get("settlement_id", ""))
+	var button := Button.new()
 	button.name = "FamilyFiefEntry_%s" % _safe_node_suffix(settlement_id)
-	button.text = "%s　%s" % [
-		str(entry.get("name", "未命名封地")),
-		str(entry.get("detail", "")),
-	]
-	if not str(entry.get("owner_text", "")).is_empty():
-		button.text += "　管理者：%s" % str(entry.get("owner_text", ""))
-	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.text = ""
 	button.focus_mode = Control.FOCUS_NONE
-	button.custom_minimum_size = Vector2(0.0, 40.0)
+	button.custom_minimum_size = Vector2(0.0, 64.0)
 	button.pressed.connect(func() -> void: settlement_selected.emit(settlement_id))
 	_content.add_child(button)
+
+	# 地点美术放在按钮内部左侧，与名称/信息同一行；子控件不拦截点击。
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 8)
+	margin.add_theme_constant_override("margin_right", 8)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 6)
+	button.add_child(margin)
+
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 10)
+	margin.add_child(row)
+
+	var settlement := _context.settlement_manager.get_settlement(settlement_id) \
+		if _context != null else null
+	var preview = SettlementBuildingPreviewScript.new()
+	preview.name = "FamilyFiefArt_%s" % _safe_node_suffix(settlement_id)
+	preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	preview.setup(settlement, Vector2(58.0, 50.0))
+	row.add_child(preview)
+
+	var info := VBoxContainer.new()
+	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info.add_theme_constant_override("separation", 2)
+	row.add_child(info)
+
+	var name_label := Label.new()
+	name_label.name = "FamilyFiefName_%s" % _safe_node_suffix(settlement_id)
+	name_label.text = str(entry.get("name", "未命名封地"))
+	name_label.add_theme_font_size_override("font_size", 16)
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info.add_child(name_label)
+
+	# 人口/繁荣度与大地图、百科共用同一图标与排版，不重复造数据。
+	var stats_row := HBoxContainer.new()
+	stats_row.name = "FamilyFiefStats_%s" % _safe_node_suffix(settlement_id)
+	stats_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_row.add_theme_constant_override("separation", 12)
+	info.add_child(stats_row)
+	stats_row.add_child(MapUiKitScript.make_icon_value_row(
+		MapUiKitScript.ICON_POPULATION_PATH,
+		"%d 户" % int(entry.get("households", 0)),
+		16.0,
+		13
+	))
+	stats_row.add_child(MapUiKitScript.make_icon_value_row(
+		MapUiKitScript.ICON_PROSPERITY_PATH,
+		"%.0f" % float(entry.get("prosperity", 0.0)),
+		16.0,
+		13
+	))
+
+
+## 金库页：余额图文行 + 收入/支出记录；不提供未接入的支出按钮。
+func _rebuild_treasury() -> void:
+	_add_section_header("家族金库")
+	var balance_row := MapUiKitScript.make_icon_value_row(
+		MapUiKitScript.ICON_GOLD_PATH,
+		"当前金库余额：%s" % GoldUtils.format(_treasury_balance),
+		24.0,
+		16,
+		"FamilyTreasuryBalanceLabel"
+	)
+	_content.add_child(balance_row)
+
+	var incomes: Array[Dictionary] = []
+	var expenses: Array[Dictionary] = []
+	for record: Dictionary in _treasury_entries:
+		if str(record.get("type", "")) == "expense":
+			expenses.append(record)
+		else:
+			incomes.append(record)
+
+	_add_section_header("收入记录（%d）" % incomes.size())
+	if incomes.is_empty():
+		_add_empty_label("暂无收入记录。")
+	else:
+		for record: Dictionary in incomes:
+			_add_treasury_record(record, false)
+
+	_add_section_header("支出记录（%d）" % expenses.size())
+	if expenses.is_empty():
+		_add_empty_label("暂无支出记录。")
+	else:
+		for record: Dictionary in expenses:
+			_add_treasury_record(record, true)
+
+
+func _add_treasury_record(record: Dictionary, is_expense: bool) -> void:
+	var amount: float = float(record.get("amount", 0.0))
+	var sign_text: String = "-" if is_expense else "+"
+	var row := Label.new()
+	row.name = "FamilyTreasuryRecord"
+	row.text = "%s　%s　%s%s" % [
+		str(record.get("date_text", "")),
+		str(record.get("reason", "")),
+		sign_text,
+		GoldUtils.format(amount),
+	]
+	row.add_theme_font_size_override("font_size", 13)
+	row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row.modulate = Color(1.0, 0.62, 0.52) if is_expense \
+		else Color(0.85, 0.95, 0.72)
+	_content.add_child(row)
 
 
 func _safe_node_suffix(value: String) -> String:

@@ -2,16 +2,20 @@ class_name TaxCalculator
 extends RefCounted
 ## 封地税收的唯一计算入口。
 ##
-## 只做纯计算，不读取或修改任何管理器：人口与繁荣度越高，预计每日税收越高；
-## 人口或繁荣度为 0 时税收为 0，结果永远不会为负数。
-## UI 与业务层都必须调用本类，不允许自行复制公式。
+## 统一按“繁荣度每日基础税率”计算，村庄/城镇/城堡使用同一公式：
+## 每日税收 = 繁荣度 × 每点繁荣度每日税率。
+## 户数不再直接参与税收；户数只影响粮食产出与短缺损失。
+## 税率来自 SettlementEconomyConfig，UI 与业务层不得自行复制公式。
+## 结果统一经 GoldUtils 保留两位小数；非正数返回 0，不允许负数。
+
+const DEFAULT_RATE_PER_PROSPERITY: float = 0.1
+## 兼容旧调用点的命名；新代码应使用 DEFAULT_RATE_PER_PROSPERITY。
+const DEFAULT_RATE_PER_HOUSEHOLD: float = DEFAULT_RATE_PER_PROSPERITY
 
 
 static func compute_daily_tax(
-	population: int, prosperity: int, tax_base: int
-) -> int:
-	if tax_base <= 0 or population <= 0 or prosperity <= 0:
-		return 0
-	var population_factor: float = float(population) / 100.0
-	var prosperity_factor: float = float(prosperity) / 100.0
-	return maxi(0, int(round(float(tax_base) * population_factor * prosperity_factor)))
+	prosperity: float, rate_per_prosperity: float = DEFAULT_RATE_PER_PROSPERITY
+) -> float:
+	if prosperity <= 0.0 or rate_per_prosperity <= 0.0:
+		return 0.0
+	return GoldUtils.normalize(prosperity * rate_per_prosperity)

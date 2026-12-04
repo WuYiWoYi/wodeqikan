@@ -118,7 +118,7 @@
 
 - `UnitData.can_manage_equipment()` 对雇佣兵返回 `false`。
 - `UnitManager` 的 `equip_item`、`unequip_slot`、`equip_mount_instance`、`unequip_mount`、`equip_item_from_holder`、`unequip_slot_to_holder` 统一拒绝雇佣兵并给出 warning。
-- 部队详情面板对雇佣兵隐藏“装备管理”和“坐骑管理”，显示“雇佣兵装备与坐骑由契约固定，无法更换。”。
+- 部队详情面板已整体移除装备管理与坐骑管理入口（对所有士兵均只读），因此雇佣兵也不再显示相关操作；数据层仍统一拒绝雇佣兵换装。
 - 限制只针对雇佣兵；普通招募士兵与封地征召士兵仍可更换装备与坐骑。
 - 雇佣兵已有的默认装备、属性与战斗表现不受限制影响。
 

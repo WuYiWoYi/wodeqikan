@@ -127,6 +127,8 @@ GameManager (Autoload)
 | `KingdomManager` | `KingdomData` 增删查、统治家族/国王/附庸、对称战争/结盟关系、战争传播 | 和平/战争指数、贡金结算、外交 UI、战役指挥 |
 | `DiplomacyManager` | 每对王国一条双边记录、双向和平/战争指数、道路接壤判定、每日自动宣战/议和、贡金协议与战争指数损失 | 修改 `KingdomManager` 的战争权威字段（除 `declare_war/end_war` 接口外）、UI |
 | `FamilyEconomyManager` | 家族税收每日发放、贡金按有效 AI 领主分摊/收取、家族/王国财政兜底 | 决定税率、修改封地税收缓存、UI |
+| `SettlementEconomyManager` | 地点存粮/户数/繁荣度每日结算、税收缓存刷新、来源明细与 `settlement_economy_settled` 广播 | 修改所有权/驻军/市场库存、UI |
+| `VillageCaravanManager` | 每村一支村民队伍的装货/出发/到达/返程/逃离状态机，调用现有移动与市场接口 | 直接写坐标、市场库存或地点存粮（交付经 `SettlementEconomyManager`） |
 | `GarrisonManager` | 城堡人口/驻军一次性初始化、驻军成员关系、玩家↔驻军双向调动、每日驻军工资结算 | 普通部队 AI、采邑征召、UI、战斗结算 |
 | `FactionManager` | 阵营与政治身份的统一关系查询（敌对/友好/中立）、玩家关系接口、玩家主动宣战记录与存档 | 修改家族/王国静态数据 |
 | `FiefRecruitmentManager` | 封地归属校验、采邑储备/补充、成组征召、资源成本、税收缓存 | UI、场景节点、世界日志 |
@@ -228,7 +230,10 @@ Manager → EventBus（只发事实）
 | 遭遇原因与待处理遭遇 | `EncounterManager` | UI 只读 `get_pending_encounter_reason()`，离场规则由 `can_leave_encounter()` 统一判定 |
 | `LordData` 目标与状态 | `AIManager` / 领主 AI | 通过明确方法 |
 | `SettlementData.owner_house_id` | `WorldInitializer` / 存档恢复 / 未来的领地系统 | 唯一所有权字段；UI 与征召只读 |
-| `SettlementData` 采邑储备/计时、人口/繁荣度、税收缓存 | `FiefRecruitmentManager` | 征召与 `WorldSimulation` 调用；UI 只读 |
+| `SettlementData` 采邑储备/计时、人口、税收缓存初始化 | `FiefRecruitmentManager` | 征召与 `WorldSimulation` 调用；UI 只读 |
+| `SettlementData.food_stock` / `food_stock_capacity` / `food_report` / `last_food_settled_day` / `food_shortage_days` / `food_procurement_active` | `SettlementEconomyManager`（商队到达经 `record_caravan_delivery()`） | UI 只读；村庄固定为 0 |
+| `SettlementData.households` / `household_daily_change` / `household_report` / `prosperity` / `prosperity_daily_change` / `prosperity_report` / `tax_income_per_day` | `SettlementEconomyManager`；采邑征召通过 `record_household_change()` / `record_prosperity_change()` 追加 | UI 只读；`FiefRecruitmentManager` 仅初始化/征召后同步缓存 |
+| `PartyData.village_id` / `caravan_phase` / `caravan_last_depart_day` / `caravan_target_settlement_id` / `caravan_loaded` | `VillageCaravanManager` | 大地图只读；AI/补给/市场不接管商队 |
 | `SettlementData.adventurer_candidates` / 刷新计时 | `AdventurerRecruitmentManager` | 村庄表现只读；离开时清理 |
 | 全局雇佣兵池 `MercenaryData`、池计时 | `MercenaryManager` | 酒馆 UI、NPC AI 只读；招募是唯一移除入口 |
 | `UnitData.is_mercenary` | `MercenaryManager` | `UnitManager` 据此拒绝装备写入；UI 只读 |
@@ -358,6 +363,10 @@ Continue / Load Game
 | `battle_result_finalized` | `battle_id`, `result_data`（`BattleResultData`） | `BattleManager.finish_battle()` | `DiplomacyManager`（阵亡/领主被俘战争指数）；只在回调期间读取，不长期保存 |
 | `battle_finished` | `battle_id`, `result` | `BattleManager` | UI、世界模拟 |
 | `kingdom_diplomacy_changed` | `kingdom_a_id`, `kingdom_b_id` | `DiplomacyManager`（宣战/议和/贡金/指数变化） | 王国系统界面、世界日志等事实订阅者 |
+| `kingdom_war_declared` | `declaring_kingdom_id`, `target_kingdom_id` | `KingdomManager.declare_war()`（仅在新增战争关系时） | 世界日志、重要事件提示 |
+| `player_war_declared` | `kingdom_id`, `target_house_id`, `player_has_house` | `FactionManager`（无王国玩家主动攻击后） | 世界日志、重要事件提示 |
+| `settlement_under_attack` | `settlement_id`, `attacker_house_id` | `DiplomacyManager.report_settlement_under_attack()`（围城/攻防流程入口） | 世界日志、重要事件提示 |
+| `settlement_ownership_changed` | `settlement_id`, `old_house_id`, `new_house_id` | `DiplomacyManager.on_settlement_ownership_changed()` | 世界日志、重要事件提示 |
 | `battle_participant_joined` | `battle_id`, `party_id`, `side_index` | `BattleManager` | UI、统计、后续战斗场景 |
 | `party_reinforced` | `battle_id`, `party_id`, `noble_id`, `side_index` | `BattleManager`（`try_join_battle` / `add_reinforcement`） | 战斗场景增援表现、日志、统计 |
 | `fief_recruited` | `recruiter_party_id`, `settlement_id`, `groups`, `is_player_recruiter` | `FiefRecruitmentManager` | 世界日志、部队 UI |

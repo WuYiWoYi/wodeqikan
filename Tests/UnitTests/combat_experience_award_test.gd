@@ -23,9 +23,11 @@ func _ready() -> void:
 
 
 func _test_damage_awards() -> void:
-	var attacker := _make_controller("UNIT_ATTACKER", 100)
-	var second_attacker := _make_controller("UNIT_ATTACKER_2", 100)
-	var target := _make_controller("UNIT_TARGET", 30)
+	var attacker := _make_controller("UNIT_ATTACKER", 100, "PARTY_ATTACKER", 0)
+	var second_attacker := _make_controller(
+		"UNIT_ATTACKER_2", 100, "PARTY_ATTACKER", 0
+	)
+	var target := _make_controller("UNIT_TARGET", 30, "PARTY_TARGET", 1)
 	attacker.experience_callback = _on_experience
 	second_attacker.experience_callback = _on_experience
 
@@ -46,11 +48,13 @@ func _test_damage_awards() -> void:
 		"击杀获得 1 + 10 经验"
 	)
 	_check(not target.is_alive(), "目标进入阵亡状态")
+	_check(attacker.state.kills == 1, "击杀敌方目标累计 1 次击杀")
 	target.apply_damage(50, attacker)
 	_check(_awards.size() == 2, "已死亡目标不重复发放经验")
+	_check(attacker.state.kills == 1, "已死亡目标不重复累计击杀")
 
 	# 击杀经验只给实际击杀者，不给之前造成伤害的其他人。
-	var target_b := _make_controller("UNIT_TARGET_B", 8)
+	var target_b := _make_controller("UNIT_TARGET_B", 8, "PARTY_TARGET", 1)
 	target_b.apply_damage(3, attacker)
 	target_b.apply_damage(5, second_attacker)
 	_check(
@@ -60,11 +64,14 @@ func _test_damage_awards() -> void:
 		],
 		"击杀奖励只发给最后一击的攻击者"
 	)
+	_check(attacker.state.kills == 1, "未完成最后一击的攻击者不累计击杀")
+	_check(second_attacker.state.kills == 1, "最后一击的攻击者累计击杀")
 
-	# 自伤不发放经验。
+	# 自伤不发放经验，也不累计击杀。
 	var before_size: int = _awards.size()
 	attacker.apply_damage(1, attacker)
 	_check(_awards.size() == before_size, "自身伤害不发放经验")
+	_check(attacker.state.kills == 1, "自身伤害不累计击杀")
 
 
 func _test_battle_manager_bridge() -> void:
@@ -94,15 +101,20 @@ func _test_battle_manager_bridge() -> void:
 	_check(unit.level == 2 and unit.exp == 0, "0 经验不写回")
 
 
-func _make_controller(unit_id: String, hp: int) -> UnitController:
+func _make_controller(
+	unit_id: String, hp: int, party_id: String = "", side_index: int = 0
+) -> UnitController:
 	var data := UnitData.new()
 	data.unit_id = unit_id
 	var state := BattleUnitState.new()
 	state.unit_id = unit_id
+	state.party_id = party_id
 	state.battle_hp = hp
 	state.alive = true
 	var controller := UnitController.new()
 	controller.setup(data, state, false, null, Rect2(0.0, 0.0, 1000.0, 1000.0))
+	# 敌我关系以战斗侧为唯一依据，与 CombatRules.is_hostile 保持一致。
+	controller.side_index = side_index
 	return controller
 
 

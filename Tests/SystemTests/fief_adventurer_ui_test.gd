@@ -209,20 +209,77 @@ func _test_world_map_panel() -> void:
 	_check(stationed_box != null, "建筑面板顶部存在驻扎部队区域")
 	_check(
 		population_label != null
-		and population_label.text.contains(str(_player_village.population)),
-		"面板显示人口"
+		and population_label.text.contains(
+			"%d 户" % _player_village.households
+		),
+		"面板以户数显示人口"
 	)
 	_check(
 		prosperity_label != null
-		and prosperity_label.text.contains(str(_player_village.prosperity)),
+		and prosperity_label.text.contains("%.0f" % _player_village.prosperity),
 		"面板显示繁荣度"
 	)
 	_check(
 		tax_label != null and tax_label.text.contains(
-			str(_player_village.tax_income_per_day)
+			GoldUtils.format(_player_village.tax_income_per_day)
 		),
 		"面板显示统一计算的税收"
 	)
+	var population_row := _map.find_child(
+		"SettlementPopulationRow", true, false
+	) as Control
+	var prosperity_row := _map.find_child(
+		"SettlementProsperityRow", true, false
+	) as Control
+	_check(population_row != null and prosperity_row != null,
+		"人口与繁荣度使用图文混排行")
+	var population_icon: TextureRect = null
+	if population_row != null:
+		population_icon = population_row.find_child(
+			"Icon", true, false
+		) as TextureRect
+	var prosperity_icon: TextureRect = null
+	if prosperity_row != null:
+		prosperity_icon = prosperity_row.find_child(
+			"Icon", true, false
+		) as TextureRect
+	_check(
+		population_icon != null and population_icon.texture != null,
+		"人口行使用统一人口图标"
+	)
+	_check(
+		prosperity_icon != null and prosperity_icon.texture != null,
+		"繁荣度行使用统一繁荣度图标"
+	)
+	# 悬浮说明使用独立提示面板，不再插入建筑信息面板内部。
+	_check(
+		_map.find_child("SettlementStatHintLabel", true, false) == null,
+		"建筑面板内部不再插入悬浮说明"
+	)
+	_map.call("_on_settlement_stat_hover", "population", true, population_row)
+	_check(
+		bool(_map.call("is_settlement_stat_tooltip_visible")),
+		"人口悬浮显示独立提示面板"
+	)
+	_check(
+		str(_map.call("get_settlement_stat_tooltip_text")).contains(
+			"%d 户" % _player_village.households
+		),
+		"人口提示绑定当前户数"
+	)
+	_map.call("_on_settlement_stat_hover", "population", false, population_row)
+	_check(
+		not bool(_map.call("is_settlement_stat_tooltip_visible")),
+		"移出人口图标后关闭独立提示"
+	)
+	_map.call("_on_settlement_stat_hover", "prosperity", true, prosperity_row)
+	_check(
+		str(_map.call("get_settlement_stat_tooltip_text")).contains(
+			"当前：%.0f" % _player_village.prosperity
+		),
+		"繁荣度提示绑定当前数值"
+	)
+	_map.call("_on_settlement_stat_hover", "prosperity", false, prosperity_row)
 
 	var button := _map.find_child(
 		"SettlementRecruitFiefButton", true, false
@@ -233,6 +290,9 @@ func _test_world_map_panel() -> void:
 		return
 	var members_before: int = _context.get_player_party().member_unit_ids.size()
 	var stock_before: int = _player_village.fief_recruitment_stock
+	var households_before: int = _player_village.households
+	var prosperity_before: float = _player_village.prosperity
+	var economy := _context.fief_recruitment_manager.get_economy_config()
 	button.pressed.emit()
 	await get_tree().process_frame
 	_check(
@@ -242,6 +302,16 @@ func _test_world_map_panel() -> void:
 	_check(
 		_player_village.fief_recruitment_stock == stock_before - 1,
 		"UI 征召消耗封地储备"
+	)
+	_check(
+		_player_village.households
+			== maxi(0, households_before - economy.fief_household_cost),
+		"UI 征召按配置减少村庄户数"
+	)
+	_check(
+		_player_village.prosperity
+			== maxf(0.0, prosperity_before - float(economy.fief_prosperity_cost)),
+		"UI 征召保留原有繁荣度扣减"
 	)
 	_check(not button.disabled, "仍有储备时可继续征召")
 	var icon := _map.call(

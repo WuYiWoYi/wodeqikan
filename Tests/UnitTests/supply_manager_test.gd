@@ -47,6 +47,7 @@ func _run() -> void:
 	_test_multi_day_catch_up()
 	_test_shortage_never_negative()
 	_test_npc_holder_and_purchase_needs()
+	_test_food_empty_status_and_signal()
 
 
 func _setup_fixture() -> bool:
@@ -205,6 +206,32 @@ func _test_npc_holder_and_purchase_needs() -> void:
 	_check(int(needs.get(BREAD_ID, 0)) == 12, "目标储备 7 天，需补 12 份面包")
 	_check(int(needs.get(FODDER_ID, 0)) == 7, "目标储备 7 天，需补 7 份草料")
 	_check(_supply.has_low_supply(npc), "低补给状态可被 AI 查询")
+
+
+## 食物合计为 0 时才标记真正缺粮，并通过耗尽状态信号通知日志层。
+func _test_food_empty_status_and_signal() -> void:
+	var bread: int = _profile.get_item_count(BREAD_ID)
+	if bread > 0:
+		_profile.remove_item(BREAD_ID, bread)
+	var events: Array = []
+	var listener := func(
+		party_id: String, food_empty: bool, _fodder_empty: bool
+	) -> void:
+		if party_id == _player_party.party_id:
+			events.append(food_empty)
+	EventBus.party_supply_changed.connect(listener)
+	_advance_days(1)
+	_supply.update_daily()
+	EventBus.party_supply_changed.disconnect(listener)
+
+	var status := _supply.get_status(_player_party)
+	_check(int(status["food_count"]) == 0, "面包耗尽后食物合计为 0")
+	_check(bool(status["is_food_empty"]), "食物合计为 0 时标记真正缺粮")
+	var emitted_empty: bool = false
+	for food_empty_value: Variant in events:
+		if bool(food_empty_value):
+			emitted_empty = true
+	_check(emitted_empty, "食物耗尽时广播耗尽状态供日志层使用")
 
 
 func _advance_days(days: int) -> void:

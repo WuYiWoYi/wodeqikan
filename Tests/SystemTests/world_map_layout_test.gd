@@ -9,7 +9,9 @@ const EXPECTED_SETTLEMENT_COUNT: int = 61
 const EXPECTED_HOUSE_COUNT: int = 17
 const EXPECTED_KINGDOM_COUNT: int = 6
 const EXPECTED_NOBLE_COUNT: int = 51
-const EXPECTED_PARTY_COUNT: int = 55
+const EXPECTED_PARTY_COUNT: int = 91
+## 家族贵族部队数量；村民队伍等其他部队不参与驻地散布校验。
+const EXPECTED_FAMILY_PARTY_COUNT: int = 50
 const MIN_SETTLEMENT_SPACING: float = 250.0
 const MIN_BOUNDARY_CLEARANCE_REFERENCE: float = 1.0
 ## 1 游戏小时 = 2 世界秒；玩家原始速度 450 × 0.08 = 36 世界像素/秒。
@@ -441,8 +443,8 @@ func _test_family_party_distribution() -> void:
 				> WorldInitializer.FAMILY_PARTY_SCATTER_MAX_RADIUS * 2.0 + 1.0:
 			near_seat = false
 	_check(
-		parties.size() == EXPECTED_PARTY_COUNT - 5,
-		"%d 支家族部队参与初始散布" % (EXPECTED_PARTY_COUNT - 5)
+		parties.size() == EXPECTED_FAMILY_PARTY_COUNT,
+		"%d 支家族部队参与初始散布" % EXPECTED_FAMILY_PARTY_COUNT
 	)
 	_check(all_passable, "家族部队初始位置全部位于可通行区域")
 	_check(clear_of_settlements, "家族部队初始位置避开建筑占用区域")

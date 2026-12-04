@@ -210,6 +210,24 @@ func _run() -> void:
 		"交易日志文本可以序列化恢复"
 	)
 
+	# 补给日志只在真正耗尽时触发；低补给但仍有食物不得误报。
+	var back_before: String = str(_log.get_entries().back().text)
+	EventBus.party_supply_changed.emit(player.party_id, false, false)
+	_check(
+		_log.get_entries().back().text == back_before,
+		"低补给但食物未耗尽不写无食物日志"
+	)
+	EventBus.party_supply_changed.emit(player.party_id, true, false)
+	_check(
+		_log.get_entries().back().text == "你的部队没有东西吃了！",
+		"食物真正耗尽时仍写入无食物日志"
+	)
+	EventBus.party_supply_changed.emit(player.party_id, false, true)
+	_check(
+		_log.get_entries().back().text == "你的部队缺少草料了！",
+		"草料真正耗尽时写入缺草料日志"
+	)
+
 
 func _setup_fixture() -> void:
 	_ids = IdGenerator.new()

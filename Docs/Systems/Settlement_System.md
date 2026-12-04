@@ -2,7 +2,7 @@
 
 **核心数据：** `Scripts/Entities/Settlement/settlement_data.gd`
 **核心逻辑：** `Scripts/Core/World/settlement_manager.gd`
-**状态：** 数据仓储、地图图标、基础交互面板、村庄/城镇/城堡独立小场景入口、封地归属、采邑储备、冒险者候选人、村庄/城镇市场入口、村庄特产/户数/经济状态、城镇酒馆入口、城堡人口与驻军初始化、城镇巡逻守军与双向调动已实现
+**状态：** 数据仓储、地图图标、基础交互面板、村庄/城镇/城堡独立小场景入口、封地归属、采邑储备、冒险者候选人、村庄头人人物数据、村庄/城镇市场入口、村庄特产/户数/经济状态、全地点户数初始化、按繁荣度统一税收、城镇/城堡存粮与户数/繁荣度每日动态、城镇酒馆入口、城堡人口与驻军初始化、城镇巡逻守军与双向调动已实现
 
 ---
 
@@ -21,19 +21,29 @@
 | `population` | 人口；采邑征召成本与补充周期因子。城堡新档/旧档初始化一次为 80–120 |
 | `population_initialized` | 城堡人口是否已完成一次性初始化；持久化，避免读档重复随机 |
 | `garrison_initialized` | 城堡驻军是否已完成一次性初始化；持久化，避免读档重复生成 |
-| `prosperity` | 繁荣度；采邑征召成本与补充周期因子 |
-| `tax_base` | 税收基数，默认来自经济配置 |
-| `tax_income_per_day` | `TaxCalculator` 计算后的每日税收缓存 |
+| `prosperity` | 繁荣度（浮点）；税收、粮食消耗、采邑补充周期与高/低繁荣户数规则的输入 |
+| `households` | 户数；粮食产出、缺粮/低繁荣损失与 UI 人口口径；不再直接决定税收 |
+| `food_stock` / `food_stock_capacity` | 城镇/城堡存粮与容量（默认 500）；村庄固定为 0 |
+| `food_stock_daily_change` / `food_report` | 当日存粮净变化与来源明细 |
+| `last_food_settled_day` / `food_shortage_days` / `food_procurement_active` | 最近结算日、连续缺粮天数、城镇市场采购状态 |
+| `pending_caravan_deliveries` | 上次结算以来已入库的村民队伍粮食明细 `{村庄名: 数量}`；粮食已计入 `food_stock`，该字段只用于追溯并随存档保存 |
+| `household_daily_change` / `household_report` | 最近一次结算的户数日变化与来源明细 |
+| `pending_household_changes` / `pending_prosperity_changes` | 上次结算以来由采邑征召等外部系统追加的待结算明细；结算时并入日报后清空，避免跨日累计 |
+| `prosperity_daily_change` / `prosperity_report` | 最近一次结算的繁荣度日变化与来源明细 |
+| `tax_base` | 兼容保留字段；当前税收计算已不使用 |
+| `tax_income_per_day` | `TaxCalculator` 按繁荣度 × 税率计算后的每日税收缓存（浮点，两位小数） |
 | `fief_recruitment_stock` | 当前可征召采邑组数 |
 | `fief_recruitment_capacity` | 采邑储备上限；城镇/城堡为 0 |
 | `fief_recruitment_elapsed` | 距离下一组储备补充的累计世界秒 |
 | `adventurer_candidates` | 村庄冒险者候选人列表 |
 | `adventurer_refresh_elapsed` | 距离下一名候选人的累计世界秒 |
+| `village_elder` | 村庄头人 `VillageElderData`；仅村庄使用，稳定 `ELDER_*` ID，由 `SettlementManager.ensure_village_elders()` 创建/补齐；头人个人关系独立保存 |
 | `garrison_unit_ids` | 驻军单位 ID |
 | `is_under_siege` | 是否被围城 |
 | `map_key` | 大地图定义的稳定地点 key；用于匹配村庄特产配置，旧存档缺失时按显示名回退 |
 | `parent_settlement_id` | 村庄所属城堡/城镇的运行时 `settlement_id`；由 `SettlementManager` 依据地图虚线唯一推导，仅村庄使用，空表示未确定 |
-| `households` | 村庄户数；决定村庄动态库存上限。旧存档缺失时以 `population` 为占位默认值 |
+| `households` | 地点户数；决定村庄动态库存上限、粮食产出与缺粮/低繁荣损失。村庄/城镇/城堡均使用，新世界按类型随机一次并持久化，不因进出场景或读档重掷 |
+| `households_initialized` | 户数是否已完成一次性初始化；持久化，旧存档缺失时只补一次 |
 | `village_specialty_item_ids` | 村庄特产物品 ID 列表；由 `VillageSpecialtyConfig` 按 `map_key` 配置，旧存档自动补齐 |
 | `economic_state` | `NORMAL` / `DESTROYED`；破坏村庄停止产出与补货但保留库存 |
 
@@ -48,6 +58,8 @@
 - `to_dict()` / `load_from_dict()` 存档序列化。
 - `apply_village_attachments(definition)`：依据 `WorldMapDefinition.roads` 中剩余的村庄—城堡/城镇虚线，重建 `parent_settlement_id`；0 个或多个候选端点时保持为空，不猜测。
 - `get_parent_settlement(village_id)` / `get_villages_of(settlement_id)`：只读查询，城堡与城镇允许没有附属村庄。
+- `ensure_village_elders(id_generator)`：为每个村庄补齐唯一 `VillageElderData`；已有有效头人原样保留，重复调用不重建，新 ID 避开全部已有 ID。
+- `get_village_elder(elder_id)` / `get_village_elder_for_village(village_id)` / `get_all_village_elders()`：只读查询，按稳定 ID 去重。
 - `validate_village_attachments()` / `build_village_attachment_report()`：完整性检查与调试报告。
 - 不负责地图图标、交互面板或地点模拟。
 
@@ -177,7 +189,7 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
 
 - 人口自然增长/减少。
 - 繁荣度自然变化。
-- 每日税收实际扣除。
+- 地点自身的金币扣除（税收已按日结算给家族成员或家族金库，地点数据不保存金币）。
 - 驻军自然补充、被围城、归属变更。
 
 后续由 `WorldSimulation` 按较低频率推进时，频率必须低于世界 tick（例如每游戏日一次），不得每 0.1 秒计算。
@@ -203,7 +215,11 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
 | 城堡人口 | 已实现（新档/旧档一次性初始化 80–120，持久化） |
 | 驻军 | 已实现（`GarrisonManager`；城堡 15–25 人、城镇 5–8 人初始化，城堡双向调动，每日工资结算） |
 | 城堡驻军管理入口 | 已实现（仅城堡所属家族；双栏界面） |
-| 人口/繁荣度自然变化与每日税收扣除 | 未实现 |
+| 户数初始化 | 已实现（村庄/城堡 100–300、城镇 1000–2000；新世界随机一次，旧存档稳定补齐一次） |
+| 每日税收 | 已实现（`TaxCalculator` 按繁荣度 × 0.1 计算；`FamilyEconomyManager` 按家族结算发放） |
+| 存粮（城镇/城堡） | 已实现（容量 500、每日产出/采购/消耗/缺粮/盈余结算；村庄没有存粮） |
+| 户数与繁荣度日变化 | 已实现（`SettlementEconomyManager`；自然增长、低繁荣流失、缺粮损失、盈余转繁荣度） |
+| 人口自然变化（旧字段） | 未实现（`population` 仍保留，不参与存粮与户数日结算） |
 
 ## 8. 待确认
 
@@ -229,8 +245,10 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
   - 名称、类型；
   - 所有者家族显示名（无主时显示“无主”）；
   - 家族显示名；
-  - 人口、繁荣度；
-  - `TaxCalculator` 计算后的每日税收缓存；
+  - 人口、繁荣度（图 + 数值）；
+  - 户数（图 + “X 户”）；
+  - 城镇/城堡存粮（图 + “存粮：当前/容量（日变化）”；村庄不显示）；
+  - `TaxCalculator` 按繁荣度计算后的每日税收缓存；
   - 采邑储备与补充状态。
 - 只要玩家贵族所属家族等于 `owner_house_id` 即可显示“征召采邑”按钮；家族领袖、男爵、骑士与普通成员一致。按钮在储备为 0 或地点非村庄时禁用。
 - 村庄头人对话只在玩家家族拥有该村庄且有储备时追加同一征召动作。
@@ -270,9 +288,38 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
 ## 13. 村庄特产、户数与库存（2026-11-28 升级）
 
 - `SettlementData.map_key`：大地图定义的稳定 key，持久化。新游戏由 `WorldInitializer` 写入；旧存档缺失时由 `VillageSpecialtyConfig` 按显示名回退。
-- `SettlementData.households`：村庄户数，持久化。新游戏优先使用特产配置中的可选户数，未配置时以人口占位；户数变化只重算动态上限，不清空现有库存。
+- `SettlementData.households`：地点户数，持久化。新世界按类型随机一次：村庄 100–300、城镇 1000–2000、城堡 100–300（含端点，整数）；村庄特产配置中的可选户数仍可覆盖。旧存档缺失户数时按稳定种子补齐一次并写入 `households_initialized`；已有户数视为已初始化，进出场景与读档不重掷。户数变化只重算库存上限与粮食产出，不清空现有库存。
 - `SettlementData.village_specialty_item_ids`：村庄特产列表，持久化；由 `Data/Settlements/village_specialties.tres` 按 `map_key` 写入 35 个村庄的特产。旧存档缺失时自动补齐，已有列表视为权威。
 - `SettlementData.economic_state`：`NORMAL` / `DESTROYED`；破坏村庄停止每日产出与补货，但保留现有库存。当前没有玩家可触发的破坏入口。
 - 价格区间、每百户上限、基础保底、初始库存比例与每日补货比例属于商品静态配置（`MarketGoodsConfig`），不写入 `SettlementData`；`SettlementData` 只提供户数、特产身份与经济状态。
 - 村庄库存的完整规则（动态上限、每日 25% 补货、按库存比例定价、猪/肉关联、大地图特产图标）见 [Inventory_Economy_System.md](Inventory_Economy_System.md) 第 4.4 节。
 - 城镇不参与村庄库存机制；城堡仍然没有市场。
+
+## 14. 存粮、户数与繁荣度每日模拟（2026-12-04 新增）
+
+**权威入口：** `SettlementEconomyManager`（由 `WorldContext` 装配，`WorldSimulation` 每日驱动）。它只写 `SettlementData` 的存粮/户数/繁荣度字段、税收缓存与明细，不修改所有权、驻军成员或市场库存归属。
+
+**每日顺序（每个地点每天一次，按 `last_food_settled_day` 去重）：**
+
+1. 村民队伍已完成的当日行动与到达交付（`VillageCaravanManager` 先于本结算执行，粮食已即时入库）；
+2. 农户产出：`户数 × food_per_household_per_day`（默认 0.15）；
+3. 城镇市场短缺采购：仅城镇，存粮低于 `food_shortage_threshold`（默认 100）时每天买入 `food_purchase_per_day`（默认 125，约 4 天补满 500）；城堡永不采购；
+4. 驻军消耗：`驻军人数 × food_per_garrison_per_day`（默认 2）；
+5. 繁荣度消耗：`繁荣度 × food_per_prosperity_per_day`（默认 0.1）；
+6. 缺粮：净存粮小于 0 时钳制到 0，户数损失 `max(1, round(户数 × 1%))`，并累计 `food_shortage_days`；补足后计数清零；
+7. 盈余转繁荣度：存粮超过容量时，`繁荣度 += (库存 − 容量) / 50`（一位小数），存粮本身不保留超出部分；
+8. 户数变化：和平且非高繁荣地点自然 +1/天；低于全局平均繁荣度一半的地点额外流失 `max(1, round(户数 × 0.5%))`；高繁荣（> 平均 × 1.5）停止自然增长；围城停止自然增长；
+9. 应用、写入 `food_report` / `household_report` / `prosperity_report` 与当日变化量；`pending_household_changes` / `pending_prosperity_changes` 已并入当日后清空，然后 `EventBus.settlement_economy_settled` 通知 UI。
+
+**范围与默认值：**
+
+- 只有城镇/城堡有存粮；`food_stock_capacity` 默认 500，村庄存粮强制为 0。
+- 旧存档缺少存粮字段时，城镇/城堡按满容量迁移，村庄为 0；`last_food_settled_day` 缺失时以读档当天为起点，不补算历史日期。
+- 户数、繁荣度、存粮明细随 `SettlementData.to_dict()` 持久化；读档后同一天不会重复结算。
+- 采邑征召等外部户数/繁荣度变化通过 `record_household_change()` / `record_prosperity_change()` 追加，结算时与自然变化合并，UI 明细不自行拼凑。
+
+**UI：**
+
+- 地点面板显示 `存粮：20/500（+20）`，图标来自 `MapUiKit.ICON_FOOD_PATH`；悬浮按“农户产出 / 村民运送（逐村）/ 市场采购 / 驻军消耗 / 繁荣度消耗 / 缺粮损失 / 盈余转化”列出明细。
+- 户数显示 `120 户（+1）`，繁荣度显示 `1200（+2.5）`；悬浮分别显示自然增长、采邑征召、缺粮损失、低繁荣流失与盈余/采邑带来的繁荣度变化。
+- 详情只读，刷新由 `EventBus.settlement_economy_settled` 驱动，不改变时间倍率或暂停状态。

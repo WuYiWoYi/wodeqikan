@@ -138,9 +138,9 @@
 
 ## 4.1 封地税收与招募费用（阶段 7 新增）
 
-- 每日税收统一由 `TaxCalculator.compute_daily_tax(population, prosperity, tax_base)` 计算；UI 不实现第二套公式。
-- `SettlementData.tax_income_per_day` 是缓存值，读档与征召后重算。
-- 当前只展示税收，不按日把金币加入 `PlayerProfile`，也不从封地扣除。
+- 每日税收统一由 `TaxCalculator.compute_daily_tax(households, rate_per_household)` 计算，默认每户每日 0.1 金币；UI 不实现第二套公式。
+- `SettlementData.tax_income_per_day` 是缓存值（浮点，两位小数），读档与征召后重算；村庄、城镇、城堡使用同一税率。
+- 每日由 `FamilyEconomyManager` 按家族汇总封地税收并结算：存在有效 NPC 贵族时，在与同家族玩家共同组成的有效经济成员间平均分配；没有任何有效 NPC 贵族时，即使玩家属于该家族，整笔也进入家族金库，不发给玩家（详见 4.5）。
 - 普通招募统一价格由 `RecruitmentConfig` 提供：Tier1 = 5 金币，Tier3（贵族冒险者）= 400 金币；从招募者金币扣除，失败不扣款。
 - 采邑征召：不消耗金币，消耗村庄 `fief_recruitment_stock` 1 组、人口、繁荣度；马匹由配置直接装备，不消耗玩家背包。
 - 采邑征召士兵的日薪按 tier 使用 UnitConfig：Tier1 / 2 / 3 = 1 / 3 / 7。
@@ -160,7 +160,7 @@
 - 收入项来自玩家授权封地的 `SettlementData.tax_income_per_day` 缓存；支出项来自
   `PartyManager.get_total_wage(player_party_id)`。
 - 返回 `income_total`、`expense_total`、`net` 与逐项 `items`（标签 + 带符号金额）。
-- 该接口只汇总现有缓存，不新增经济公式，也不实际扣除金币；工资与税收的定期结算仍为未实现项。
+- 该接口只汇总现有缓存，不新增经济公式，也不结算金币；封地税收已由 `FamilyEconomyManager` 按日结算，工资的定期扣除仍未实现。
 
 ## 4.2 玩家背包 UI（阶段 11 新增）
 
@@ -231,7 +231,8 @@
 - 可堆叠商品提供批量购买按钮（`ItemConfig.batch_purchase_amounts`，当前为 10 / 50）；马匹与猪没有批量按钮。
 - 每行最左侧固定显示图标：普通物品使用 `ItemConfig.icon_texture_path`，商品配置可用 `icon_texture_path` 覆盖（马匹没有普通 `ItemConfig`，由商品配置提供），仍缺失时使用 `MountThumbnail` 或占位。图标框固定 40×40、等比缩放，不挤压文字与按钮。
 - 金币、单价与总额全部按小数显示（`GoldUtils.format`），购买/出售按钮在金币不足时拒绝。
-- “重置交易”把预览恢复到本次打开市场时的快照（不是反向重放），可直接从任意中间状态复位。
+- 面板右上角金币只显示金币图标 + 金额，不带“当前金币：”文字前缀，金额变化时同步刷新；面板底部按本次净额显示“本次交易需要支付 + 金币图标 + 金额”或“本次交易将得到 + 金币图标 + 金额”，净额为零时沿用“本次交易无需支付金币”且不显示图标/金额。
+- “重置交易”位于操作区 `CenterContainer` 中水平居中，不影响左侧关闭与右侧取消/确认按钮；它把预览恢复到本次打开市场时的快照（不是反向重放），可直接从任意中间状态复位。
 - “取消”关闭面板并丢弃全部预览；“确认交易”才调用结算。未确认的预览不写入任何权威数据，也不会进入存档。
 
 ### 交易规则
@@ -281,7 +282,7 @@
 ### 特产数据
 
 - `Data/Settlements/village_specialties.tres`（`VillageSpecialtyConfig`）按大地图稳定 `map_key` 配置 35 个村庄的特产：马、面包、草料、猪、鱼、铁、盐、木材中的一种。
-- 三个平行数组 `settlement_keys` / `display_names` / `specialty_item_ids` 一一对应；`households` 为可选户数覆盖，当前为空，村庄户数仍沿用 `SettlementData.households`（旧数据以 `population` 占位）。
+- 三个平行数组 `settlement_keys` / `display_names` / `specialty_item_ids` 一一对应；`households` 为可选户数覆盖，当前为空，村庄户数仍沿用 `SettlementData.households`（新世界随机初始化，旧档缺失时按稳定种子补齐）。
 - 当前配置覆盖 35 个村庄；现有地图中未列入配置的村庄（奥林）不产特产，只出售基础面包/草料。
 - 大地图村庄名称旁的特产图标：马匹使用 `MountThumbnail.build_icon_texture()` 复用现有马身/马腿/马头/马鞍部件合成整马图标（棕马 + 1 号马鞍），不直接显示 `mount_horse_01_goods.tres` 中仅作回退的“马身体”路径；其他特产继续使用 `icon_texture_path` / `ItemConfig`。
 - 新游戏：`WorldInitializer` 创建地点时通过 `apply_to_settlement(settlement, map_key)` 写入特产与可选户数。
@@ -373,16 +374,27 @@
 - `SettlementData.EconomicState` 当前只有 `NORMAL` / `DESTROYED`；破坏后停止产出、保留库存。
 - 繁荣度、人口增长、城镇供需、贸易路线、商队与税收结算尚未接入本模型，后续可在现有配置与接口上扩展，不需要重写交易或存档结构。
 
-## 4.5 家族税收与贡金经济（2026-12-02，玩家接入 2026-12-02）
+## 4.5 家族税收、金库与贡金经济（2026-12-02，玩家接入 2026-12-02，2026-12-04 统一税收与金库）
 
 - **权威金币账户**：NPC 领主个人金币沿用 `PartyData.gold`，不另建账户；玩家金币始终为 `PlayerProfile.gold`，玩家部队的 `PartyData.gold` 不参与家族税收/贡金。仅保留兜底字段 `HouseData.treasury_gold` 与 `KingdomData.treasury_gold`。
 - **统一经济成员**：`FamilyEconomyManager.get_valid_economic_lords_of_house()` / `get_valid_economic_lords_of_kingdom()` 是税收与贡金的唯一成员查询。AI 仍要求存活、非玩家、拥有可用个人部队；玩家只要拥有存活贵族记录并属于该家族/王国即计入，且按 `lord_id` 去重、家族领袖也只计一次。政治归属每次从贵族→家族→王国实时解析，玩家改换家族/王国或未来建立家族/王国后自动加入新体系，不会同时从旧家族/王国领取。
 - **家族税收**：每个游戏日汇总该家族全部未毁封地的 `tax_income_per_day` 缓存，按统一经济成员平均发放；玩家份额写入 `PlayerProfile.gold`，AI 份额写入 `PartyData.gold`。整除余数给第一位有效成员；无有效成员或存在无法写入的余额时进入家族财政，保证总额不丢失。
+- **无 NPC 贵族例外**：若家族没有任何有效 AI 贵族，即使玩家属于该家族，整笔税收也不发给玩家，而是进入 `HouseData.treasury_gold`，并写入金库收入记录“封地税收（无可用 NPC 贵族）”。这修复了旧逻辑把家族税收全部发给玩家的问题。
+- **家族金库**：`HouseData.treasury_gold` 是家族金库余额，独立于玩家个人金币，按 `house_id` 归属并随存档持久化。`FamilyEconomyManager` 提供 `get_house_treasury()` / `get_house_treasury_records()` / `add_house_treasury()` / `spend_house_treasury()`；支出先做原子余额检查，失败不扣任何金额，成功才写入用途记录。当前没有真实支出功能入口，家族面板只展示余额与收支记录。
+- **金库记录**：每条记录包含 `house_id`、`type`（`income` / `expense` / `tax`）、`amount`、`reason`、`day`、`date_text`、`world_seconds`；按写入顺序保存，最多保留 500 条，超出时淘汰最旧记录。旧存档缺失时为 0 余额与空记录，不补发历史税收。
 - **贡金支付**：支付方按统一经济成员平均分摊，逐人只扣除 `min(应缴份额, floor(账户金币))`；玩家最多扣到 0，绝不扣物品、不产生负数。不足部分写入 `DIPLOMACY_TRIBUTE_SHORTAGE` 世界日志。无有效成员时从王国财政扣除，仍不足则记录短缺。
 - **贡金收入**：实际收到的金额按统一经济成员平均发放；玩家份额同样进入 `PlayerProfile.gold`。无有效成员或存在余额时进入王国财政，发放总额等于实收贡金。
 - **AI 不受影响**：玩家未加入的家族/王国仍只按原有 AI 有效领主分配；玩家加入只增加一份平均份额，不改变发放总额与短缺规则。
 - **策略预留**：`tribute_payment_distribution_policy` / `tribute_income_distribution_policy` / `family_tax_distribution_policy` 已在 `DiplomacyConfig` 中预留，当前只实现 `AVERAGE`。
-- **结算日**：税收由 `FamilyEconomyManager.last_settled_day` 去重；外交日结算由 `DiplomacyManager` 在 `WorldSimulation` 的每日 tick 中统一驱动。读档恢复两个结算日，不补发历史日期。
+- **结算日**：全局税收由 `FamilyEconomyManager.last_settled_day` 去重；每个家族另有 `HouseData.last_tax_settled_day`，保证同一家族同一天只结算一次，避免读档或重复 tick 重复发税。外交日结算由 `DiplomacyManager` 在 `WorldSimulation` 的每日 tick 中统一驱动。读档恢复结算日，不补发历史日期。
+
+## 4.6 繁荣度税收与地点存粮（2026-12-04 新增）
+
+- **基础税收**：`TaxCalculator.compute_daily_tax(繁荣度, 税率)`，默认 `繁荣度 × 0.1`；户数不再直接决定税收。税率唯一来源为 `SettlementEconomyConfig.tax_per_prosperity_per_day`，`FamilyEconomyManager` 只汇总 `tax_income_per_day` 缓存，不复制公式。
+- **缓存写入**：`SettlementEconomyManager` 每日按最新繁荣度刷新缓存；`FiefRecruitmentManager` 在新世界/读档边界与征召后也用同一 `TaxCalculator` 刷新，避免两地缓存过期。
+- **存粮**：城镇/城堡 `food_stock` 上限 500；来源为农户产出、村民队伍到达、城镇市场采购；消耗为驻军与繁荣度；缺粮损失户数，盈余转化为繁荣度。完整公式、顺序与旧档迁移见 [Settlement_System.md](Settlement_System.md) 第 14 节。
+- **村庄**：没有存粮，也不参与市场采购；村民队伍属于村庄的对外运输，不改变村庄库存上限或税收公式。
+- **明细**：`food_report` / `household_report` / `prosperity_report` 是 UI 的唯一展示来源；采邑征召等外部变化通过 `SettlementEconomyManager.record_*_change()` 记录，UI 不自行拼接来源。
 
 ## 5. 存档兼容
 
@@ -402,16 +414,23 @@
 | `UnitData.mount_instance` | 缺失时按 `unit_id + equipment_id` 确定性生成外观 |
 | `markets[].initialized_items` | 缺失时视为已初始化，避免读档补满已售罄商品 |
 | `markets[].daily_production_day` | 缺失时保持 -1，读档后首个 tick 以当前游戏日为起点，不补发历史产出 |
-| `settlements[].households` | 缺失时以 `population` 作为占位默认值 |
+| `settlements[].households` | 缺失时按 `settlement_id` 稳定种子一次性补齐并持久化；已有户数视为已初始化，不重掷 |
+| `settlements[].households_initialized` | 缺失时按是否有户数推断；有户数视为已初始化 |
 | `settlements[].map_key` | 缺失时按建筑显示名回退到特产配置；仍为空则无特产 |
 | `settlements[].village_specialty_item_ids` | 缺失时由 `VillageSpecialtyConfig` 按 `map_key` / 名称补齐；已有列表权威 |
 | `settlements[].economic_state` | 缺失时为 `NORMAL`（未破坏） |
+| `settlements[].food_stock` / `food_stock_capacity` | 缺失时城镇/城堡按满容量迁移，村庄为 0；容量默认 500 |
+| `settlements[].food_report` / `household_report` / `prosperity_report` | 缺失时为空；不伪造历史明细 |
+| `settlements[].last_food_settled_day` | 缺失时为 -1；读档后以当前游戏日为起点，不补算历史结算 |
+| `parties[].village_id` / `caravan_*` | 缺失时为空/默认阶段；旧档由 `VillageCaravanManager` 为每个村庄补建一支商队 |
 | `player.gold` / `PartyData.gold` | 旧整数金币直接读为浮点；写入统一两位小数 |
 | `SaveData.supply_last_settled_day` | 缺失（v5 及更早）时以存档时刻所在游戏日为起点 |
 | `houses[].treasury_gold` / `kingdoms[].treasury_gold` | 缺失时为 0；旧档不补发历史税收/贡金 |
+| `houses[].treasury_records` | 缺失时为空数组；旧档不补发历史记录 |
+| `houses[].last_tax_settled_day` | 缺失时为 -1；读档后从当前游戏日继续，不补发历史税收 |
 | `SaveData.diplomacy` | 缺失时以存档时刻作为外交/税收结算起点；已有战争/和平关系保持不变 |
 
-当前存档 Schema 为 v14（v12 新增外交容器、家族/王国财政；v13 新增玩家/AI 贵族个人声望；v14 新增城堡人口/驻军初始化标记；金币仍为小数、市场含 `item_instances`、地点含 `map_key` / `economic_state`）；v13 及更早存档读取时补安全默认值，不重建世界、不重置已有库存或既有战争状态（详见 `Save_System.md`）。
+当前存档 Schema 为 v18（v12 新增外交容器、家族/王国财政；v13 新增玩家/AI 贵族个人声望；v14 新增城堡人口/驻军初始化标记；v17 新增地点户数初始化标记、家族金库记录与家族税收结算日；v18 新增地点存粮/户数与繁荣度日变化明细、村民队伍阶段与目的地；金币仍为小数、市场含 `item_instances`、地点含 `map_key` / `economic_state`）；旧存档读取时补安全默认值，不重建世界、不重置已有库存或既有战争状态（详见 `Save_System.md`）。
 
 ## 6. 实现状态
 
@@ -427,8 +446,11 @@
 | 消耗物品晋升 | 已实现（数据层 + 部队面板按钮） |
 | 士兵工资与部队总额 | 已实现（统计/显示，不扣除） |
 | 工资定期扣除 | 未实现 |
-| 封地税收缓存 | 已实现（统一 `TaxCalculator`；缓存仍由封地系统维护） |
-| 家族税收每日发放 | 已实现（`FamilyEconomyManager`；平均发给统一经济成员，含玩家；无成员时入家族财政） |
+| 封地税收缓存 | 已实现（统一 `TaxCalculator`：繁荣度 × 0.1；`SettlementEconomyManager` 每日刷新，封地系统边界同步） |
+| 城镇/城堡存粮 | 已实现（容量 500；农户产出、商队到达、市场采购、驻军/繁荣度消耗、缺粮与盈余；明细入档） |
+| 户数/繁荣度每日动态 | 已实现（自然增长、低繁荣流失、缺粮损失、盈余转繁荣度；围城停止增长） |
+| 家族税收每日发放 | 已实现（`FamilyEconomyManager`；平均发给统一经济成员，含玩家；无有效 NPC 时整笔入家族金库） |
+| 家族金库余额/收支记录 | 已实现（`HouseData.treasury_gold` + `treasury_records`，按家族持久化；支出原子检查） |
 | 王国贡金支付/收入分摊 | 已实现（支付方按统一经济成员平均扣除、接收方平均发放，玩家同样参与；短缺记录日志） |
 | 每日收支预览 | 已实现（`WorldContext.get_daily_balance_preview`，复用工资与税收缓存，不结算） |
 | 普通招募金币 | 已实现（Tier1 = 5，Tier3 = 400，失败回滚） |

@@ -494,10 +494,12 @@ func _recruit_candidate_into_party(
 		last_error = "金币不足，招募失败。"
 		return null
 
-	unit.joined_at_game_time = TimeManager.world_elapsed_seconds
-	unit.recruit_source = RECRUIT_SOURCE
-	unit.recruit_settlement_id = settlement.settlement_id
-	unit.origin_faction_id = party.faction_id
+	unit.record_initial_recruitment(
+		TimeManager.world_elapsed_seconds,
+		RECRUIT_SOURCE,
+		settlement.settlement_id,
+		party.faction_id
+	)
 
 	candidate.status = AdventurerCandidateData.Status.RECRUITED_PENDING_DEPARTURE
 	candidate.unit_id = unit.unit_id

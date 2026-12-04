@@ -469,6 +469,9 @@ static func create_new_world(
 
 	# 地点：名称/类型/坐标/视觉家族全部来自地图定义。
 	var settlements_by_key: Dictionary = {}
+	# 新世界为每个地点生成一次户数（村庄/城镇/城堡统一由配置范围决定）。
+	var household_rng := RandomNumberGenerator.new()
+	household_rng.randomize()
 	for value: Dictionary in definition.get_world_settlements():
 		var key: String = str(value.get("key", ""))
 		var settlement_type: int = int(value.get("type", 0))
@@ -485,6 +488,11 @@ static func create_new_world(
 		if settlement == null:
 			push_error("地点创建失败: %s" % key)
 			return false
+		# 户数先按地点类型随机生成并持久化；特产配置的显式户数覆盖仍优先。
+		if context.economy_config != null:
+			context.settlement_manager.roll_households(
+				settlement, context.economy_config, household_rng
+			)
 		# 特产与户数来自静态配置，只影响村庄经济，不写入地图定义。
 		if context.village_specialty_config != null:
 			context.village_specialty_config.apply_to_settlement(settlement, key)
@@ -503,6 +511,9 @@ static func create_new_world(
 	context.settlement_manager.apply_village_attachments(definition)
 	for message: String in context.settlement_manager.validate_village_attachments():
 		push_warning("[WorldInitializer] %s" % message)
+
+	# 每个村庄拥有一个持久化头人人物；只在创建世界时补齐一次。
+	context.settlement_manager.ensure_village_elders(context.id_generator)
 
 	# 封地所有权全部由家族配置显式给出；地图定义未列出的地点保持无主。
 	# family_id（旗帜）与 owner_house_id（政治归属）仍是两个字段，
@@ -604,6 +615,8 @@ static func create_new_world(
 	if not context.garrison_manager.initialize_for_world():
 		push_error("城堡人口/驻军初始化失败")
 		return false
+	# 每村一支村民队伍；此时村庄、所属城镇/城堡与市场都已建立。
+	context.village_caravan_manager.ensure_caravans()
 
 	return context.is_valid_world()
 
@@ -1155,7 +1168,13 @@ static func initialize_fief_economy(context: WorldContext) -> bool:
 		else:
 			settlement.fief_recruitment_capacity = 0
 			settlement.fief_recruitment_stock = 0
+			# 城镇/城堡初始为满存粮，避免新世界第一天立即缺粮。
+			settlement.food_stock_capacity = (
+				context.economy_config.food_stock_capacity
+			)
+			settlement.food_stock = settlement.food_stock_capacity
 			context.fief_recruitment_manager.clamp_settlement(settlement)
+	context.settlement_economy_manager.ensure_initialized()
 	return true
 
 
@@ -1608,7 +1627,7 @@ static func _create_settlement(
 	settlement_type: SettlementData.SettlementType,
 	world_position: Vector2,
 	population: int,
-	prosperity: int,
+	prosperity: float,
 	map_key: String = "",
 	faction_id: String = LOCAL_FACTION_ID
 ) -> SettlementData:

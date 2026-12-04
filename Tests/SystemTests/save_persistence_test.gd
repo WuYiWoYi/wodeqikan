@@ -36,8 +36,8 @@ func _run() -> void:
 	if not context.is_valid_world():
 		return
 	_check(
-		SaveData.CURRENT_SCHEMA_VERSION == 14,
-		"存档 Schema 版本为 14"
+		SaveData.CURRENT_SCHEMA_VERSION == 18,
+		"存档 Schema 版本为 18"
 	)
 
 	var player := context.get_player_party()
@@ -86,9 +86,32 @@ func _run() -> void:
 	_check(family_settlement != null, "找到带家族的地点")
 	var saved_settlement_position: Vector2 = Vector2.ZERO
 	var saved_settlement_family: String = ""
+	var saved_households: int = 0
 	if family_settlement != null:
 		saved_settlement_position = family_settlement.world_position
 		saved_settlement_family = family_settlement.family_id
+		saved_households = family_settlement.households
+		_check(
+			saved_households > 0 and family_settlement.households_initialized,
+			"存档前地点户数已初始化"
+		)
+
+	# 家族金库余额与记录随存档往返，且与玩家个人金币相互独立。
+	var treasury_house: HouseData = null
+	for candidate: HouseData in context.house_manager.get_all_houses():
+		if candidate != null:
+			treasury_house = candidate
+			break
+	_check(treasury_house != null, "存在可测试的家族金库")
+	var saved_treasury_amount: float = 0.0
+	if treasury_house != null:
+		_check(
+			context.family_economy_manager.add_house_treasury(
+				treasury_house.house_id, 7.25, "存档测试收入"
+			),
+			"存档前写入家族金库"
+		)
+		saved_treasury_amount = treasury_house.treasury_gold
 
 	# 村庄附属关系随地点存档往返；伯克纳应归属于伯克纳尼亚城镇。
 	var attachment_village := _find_settlement(context, "伯克纳")
@@ -380,6 +403,31 @@ func _run() -> void:
 			_check(
 				restored_settlement.display_name == family_settlement.display_name,
 				"恢复地点名称"
+			)
+			_check(
+				restored_settlement.households == saved_households
+					and restored_settlement.households_initialized,
+				"恢复地点户数与初始化标记"
+			)
+
+	if treasury_house != null:
+		var restored_house := restored.house_manager.get_house(
+			treasury_house.house_id
+		)
+		_check(restored_house != null, "恢复家族数据")
+		if restored_house != null:
+			_check(
+				is_equal_approx(restored_house.treasury_gold, saved_treasury_amount),
+				"恢复家族金库余额"
+			)
+			var records: Array[Dictionary] = \
+				restored.family_economy_manager.get_house_treasury_records(
+					treasury_house.house_id
+				)
+			_check(
+				records.size() == 1
+					and str(records[0].get("reason", "")) == "存档测试收入",
+				"恢复家族金库收入记录"
 			)
 
 	_check_sanitize_invalid_battle_state(loaded)

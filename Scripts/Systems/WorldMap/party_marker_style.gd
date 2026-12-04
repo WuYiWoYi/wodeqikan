@@ -39,6 +39,7 @@ const BASELINE_OUTLINE_WIDTH: float = 1.5
 	"FACTION_MERCHANT": Color("#c7992e"),
 	"FACTION_BANDIT": Color("#b94b42"),
 	"FACTION_GUARD": Color("#338c8f"),
+	"FACTION_VILLAGER": Color("#8a9a4b"),
 }
 
 @export_category("Flag")

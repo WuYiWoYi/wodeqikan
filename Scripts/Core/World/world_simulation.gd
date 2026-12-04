@@ -28,6 +28,10 @@ var _captivity_manager: CaptivityManager = null
 var _diplomacy_manager: DiplomacyManager = null
 ## 城堡驻军工资的每日入口；只在游戏日边界结算一次。
 var _garrison_manager: GarrisonManager = null
+## 城镇/城堡存粮、户数与繁荣度的每日结算。
+var _settlement_economy_manager = null
+## 每村一支村民队伍的日循环状态机。
+var _village_caravan_manager = null
 
 
 func bind(
@@ -46,7 +50,9 @@ func bind(
 	captivity_manager: CaptivityManager = null,
 	market_manager: MarketManager = null,
 	diplomacy_manager: DiplomacyManager = null,
-	garrison_manager: GarrisonManager = null
+	garrison_manager: GarrisonManager = null,
+	settlement_economy_manager = null,
+	village_caravan_manager = null
 ) -> void:
 	_unit_manager = unit_manager
 	_party_manager = party_manager
@@ -64,6 +70,8 @@ func bind(
 	_market_manager = market_manager
 	_diplomacy_manager = diplomacy_manager
 	_garrison_manager = garrison_manager
+	_settlement_economy_manager = settlement_economy_manager
+	_village_caravan_manager = village_caravan_manager
 
 
 func on_world_tick(fixed_delta: float) -> void:
@@ -97,6 +105,14 @@ func on_world_tick(fixed_delta: float) -> void:
 	# 保证 NPC 采购决策看到的是本 tick 已补货的库存。
 	if _market_manager != null:
 		_market_manager.tick_village_stock(fixed_delta)
+
+	# 村民队伍：装货/出发/到达交付/返程只按世界时间推进；移动由 WorldMapManager 执行。
+	if _village_caravan_manager != null:
+		_village_caravan_manager.update(fixed_delta)
+
+	# 存粮/户数/繁荣度日结算先于家族税收，保证税基使用当天最新繁荣度。
+	if _settlement_economy_manager != null:
+		_settlement_economy_manager.update_daily()
 
 	# 每日世界模拟：家族税收 → 和平指数 → 自动宣战 → 议和 → 贡金。
 	# 只按游戏日推进；暂停不调用 tick，2 倍速也只结算一次/日。

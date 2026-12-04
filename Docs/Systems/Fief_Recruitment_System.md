@@ -39,7 +39,8 @@ WorldLogManager / WorldMap 浮动提示（只读订阅）
 | `fief_recruitment_capacity` | 储备上限；读档/配置变化时按 `fief_max_stock` 修正 |
 | `fief_recruitment_elapsed` | 距离下一组补充的累计世界秒 |
 | `population` / `prosperity` | 征召成本与补充周期的影响因子 |
-| `tax_base` / `tax_income_per_day` | 统一税收计算的输入与缓存结果 |
+| `households` | 粮食产出与缺粮/低繁荣损失的实际输入；不再直接决定税收 |
+| `tax_base` / `tax_income_per_day` | `tax_base` 为兼容保留字段；`tax_income_per_day` 是按繁荣度 × 0.1 计算的缓存结果，由 `SettlementEconomyManager` 每日刷新、`FiefRecruitmentManager` 在边界同步 |
 
 ## 3. 一组采邑的固定编制
 
@@ -65,13 +66,13 @@ WorldLogManager / WorldMap 浮动提示（只读订阅）
 1. `can_recruit()` 校验：村庄存在且为村庄、贵族存在且存活、`lord.house_id == owner_house_id`、储备 > 0、部队存在且 `is_available_for_world()`。
 2. 校验编制人数与配置一致。
 3. 依次创建 6 个单位、写入招募来源、生成外观、装备马匹、加入部队。
-4. 全部成功后一次性扣除储备、人口、繁荣度，重置补充计时并重算税收缓存。
+4. 全部成功后一次性扣除储备、人口、户数、繁荣度，重置补充计时并重算税收缓存。
 5. 发出 `EventBus.fief_recruited(party_id, settlement_id, 1, is_player_recruiter)`。
 
 任何一步失败：
 
 - 已创建的单位先从部队移除，再从 `UnitManager` 删除；
-- 储备、人口、繁荣度、计时均不扣除；
+- 储备、人口、户数、繁荣度、计时均不扣除；
 - `last_error` 给出可展示原因；
 - 不发出事件，不写日志。
 
@@ -92,10 +93,11 @@ interval = refill_base_interval
 
 ## 6. 人口、繁荣度与税收
 
-- 成功征召一组：`population -= fief_population_cost`（默认 4），`prosperity -= fief_prosperity_cost`（默认 2），均按配置下限 clamp。
-- 税收统一由 `TaxCalculator.compute_daily_tax(population, prosperity, tax_base)` 计算，结果缓存到 `tax_income_per_day`。
+- 成功征召一组：`population -= fief_population_cost`（默认 4），`households -= fief_household_cost`（默认 2，最低 0），`prosperity -= fief_prosperity_cost`（默认 2），均按配置下限 clamp。
+- 地点面板显示的人口是 `households`，因此每次成功征召后户数立即减少 2；失败或取消不扣除。
+- 税收统一由 `TaxCalculator.compute_daily_tax(households, rate_per_household)` 计算，默认每户每日 0.1 金币，结果缓存到 `tax_income_per_day`（浮点，两位小数）；村庄、城镇、城堡同一税率。
 - UI 不得自行拼公式，只读取缓存值或调用 `FiefRecruitmentManager.get_tax_income()`。
-- 当前只统计与展示税收，不按日扣除金币。
+- 每日由 `FamilyEconomyManager` 汇总家族封地税收并结算给家族成员或家族金库，地点本身不扣除金币；规则见 [Inventory_Economy_System.md](Inventory_Economy_System.md) 第 4.5 节。
 
 ## 7. 玩家入口
 
@@ -116,13 +118,13 @@ interval = refill_base_interval
 - 找到后设置 `LordData.current_state = "RECRUITING"`、`current_goal = "FIEF_RECRUIT"` 与 `current_target_settlement_id`，部队前往该村。
 - 抵达后调用同一个 `recruit_group()`；成功或失败都清除 `RECRUITING` 状态，恢复普通 AI。
 - `RECRUITING` 期间部队战术 AI 跳过，避免巡逻/追击覆盖征召目标。
-- AI 征召同样消耗储备、人口、繁荣度，并写世界日志；日志按事件事实生成，不重复记录。
+- AI 征召同样消耗储备、人口、户数、繁荣度，并写世界日志；日志按事件事实生成，不重复记录。
 - 若没有可用采邑储备，但自有村庄仍有普通冒险者候选人且部队付得起费用，AI 改为 `current_goal = "ADVENTURER_RECRUIT"`，抵达后调用 `AdventurerRecruitmentManager.recruit_normal_candidates_for_party()`。所有权通过 `is_authorized_owner()` 判断；贵族冒险者不参与 NPC 招募。
 - 玩家或 NPC 成功招募冒险者都会发出 `EventBus.adventurers_recruited`；大地图复用 `PartyIcon.show_floating_text()` 显示“招募了 N 个兵种”提示，与采邑征召共享同一套表现。
 
 ## 9. 持久化
 
-- `SettlementData.to_dict()/from_dict()` 只保存 `owner_house_id`、储备/容量/计时、人口/繁荣度、税收缓存与冒险者候选人；旧存档的 `owner_noble_id` / `owner_lord_id` 只作为迁移输入，不在新存档中写出。
+- `SettlementData.to_dict()/from_dict()` 只保存 `owner_house_id`、储备/容量/计时、人口/繁荣度、户数与初始化标记、税收缓存与冒险者候选人；旧存档的 `owner_noble_id` / `owner_lord_id` 只作为迁移输入，不在新存档中写出。
 - 存档 Schema v4 新增顶层 `lords`；Schema v5 继续保留并由 `nobles` 同源提供贵族数据。读档先恢复领主/贵族，再恢复地点，随后调用 `initialize_settlement(settlement)` 修正边界但不覆盖储备与计时。
 - 读档校验：每个非空 `owner_house_id` 必须指向存在的家族；旧存档个人所有者由 `WorldContext._migrate_political_data()` 解析为贵族所属家族后清空；玩家贵族必须存在且 `is_player_lord == true`；失败则拒绝加载，不自动改写存档。
 - 当前配置参数（周期、成本、编制、上限）是静态资源，不进入存档。

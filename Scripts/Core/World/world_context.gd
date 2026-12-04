@@ -92,6 +92,16 @@ var adventurer_recruitment_manager: AdventurerRecruitmentManager = \
 var mercenary_manager: MercenaryManager = MercenaryManager.new()
 ## 城堡人口与驻军的唯一写入接口；驻军工资由世界每日结算驱动。
 var garrison_manager: GarrisonManager = GarrisonManager.new()
+## 城镇/城堡存粮、户数与繁荣度的每日结算唯一入口。
+const SettlementEconomyManagerScript = preload(
+	"res://Scripts/Core/World/settlement_economy_manager.gd"
+)
+const VillageCaravanManagerScript = preload(
+	"res://Scripts/Core/World/village_caravan_manager.gd"
+)
+var settlement_economy_manager = SettlementEconomyManagerScript.new()
+## 每村一支村民队伍的日循环状态机。
+var village_caravan_manager = VillageCaravanManagerScript.new()
 ## 俘虏恢复与玩家被俘/逃脱：世界 tick 驱动的唯一结算入口。
 var captivity_manager: CaptivityManager = CaptivityManager.new()
 var vision_manager: VisionManager = VisionManager.new()
@@ -508,17 +518,17 @@ func _unit_class_composition(units: Array[UnitData]) -> Dictionary:
 ## items 中收入为正、支出为负；顺序为支出在前、收入在后。
 func get_daily_balance_preview() -> Dictionary:
 	var items: Array[Dictionary] = []
-	var expense_total: int = 0
-	var income_total: int = 0
+	var expense_total: float = 0.0
+	var income_total: float = 0.0
 
 	var wage: int = party_manager.get_total_wage(player_party_id) \
 		if not player_party_id.is_empty() else 0
 	if wage > 0:
-		items.append({"label": "部队工资", "amount": -wage})
-		expense_total += wage
+		items.append({"label": "部队工资", "amount": -float(wage)})
+		expense_total += float(wage)
 
 	for settlement: SettlementData in get_player_owned_settlements():
-		if settlement.tax_income_per_day <= 0:
+		if settlement.tax_income_per_day <= 0.0:
 			continue
 		items.append({
 			"label": "%s税收" % settlement.display_name,
@@ -817,6 +827,8 @@ func load_from_save_data(save: SaveData) -> bool:
 		settlement_manager.apply_village_attachments(world_map_definition)
 		for message: String in settlement_manager.validate_village_attachments():
 			push_warning("[WorldContext] %s" % message)
+	# 旧存档没有村庄头人字段：读档后按村庄只补一次，保留已有头人与关系。
+	settlement_manager.ensure_village_elders(id_generator)
 	# 市场库存按村庄/城镇独立恢复；旧存档缺失时 ensure_markets() 只补初始库存。
 	market_manager.load_from_dict(save.markets)
 	if not market_manager.ensure_markets():
@@ -902,6 +914,9 @@ func load_from_save_data(save: SaveData) -> bool:
 	if not mercenary_manager.is_initialized():
 		mercenary_manager.initialize_world(true)
 
+	# 旧存档/缺失地点户数：只补一次并持久化，已有户数不会在读档时重新随机。
+	settlement_manager.ensure_households(economy_config)
+
 	# 采邑容量/税收与候选人生成都来自同一经济配置；读档只修正边界，
 	# 不覆盖存档中的储备与刷新计时。
 	for settlement: SettlementData in settlement_manager.get_all_settlements():
@@ -912,6 +927,11 @@ func load_from_save_data(save: SaveData) -> bool:
 	if not garrison_manager.initialize_for_world():
 		push_error("[WorldContext] 城堡人口/驻军初始化失败")
 		return false
+
+	# 旧存档缺少存粮字段时按城镇/城堡满库存迁移；同日不重复结算。
+	settlement_economy_manager.ensure_initialized()
+	# 旧存档没有村民队伍时按村庄补建；已有队伍保留阶段、位置与停留时间。
+	village_caravan_manager.ensure_caravans()
 
 	# 读档以当前静态配置、持久化等级与装备为准重算最终属性；
 	# 无效装备引用会在 UnitManager 中报告并清理，不会静默生成错误属性。
@@ -1231,7 +1251,8 @@ func _wire_managers() -> void:
 		noble_manager,
 		house_manager,
 		kingdom_manager,
-		settlement_manager
+		settlement_manager,
+		relationship_manager
 	)
 	vision_manager.setup(party_manager, faction_manager, unit_manager)
 	world_map_manager.setup(party_manager, vision_manager)
@@ -1309,6 +1330,25 @@ func _wire_managers() -> void:
 		family_economy_manager,
 		world_log_manager
 	)
+	# 存粮/户数/繁荣度结算只写 SettlementData；商队状态只写 PartyData。
+	settlement_economy_manager.setup(
+		settlement_manager,
+		market_manager,
+		garrison_manager,
+		economy_config
+	)
+	settlement_economy_manager.set_world_log_manager(world_log_manager)
+	village_caravan_manager.setup(
+		party_manager,
+		settlement_manager,
+		market_manager,
+		settlement_economy_manager,
+		world_map_manager,
+		vision_manager,
+		unit_manager,
+		economy_config
+	)
+	village_caravan_manager.set_world_log_manager(world_log_manager)
 	diplomacy_manager.setup(
 		kingdom_manager,
 		house_manager,
@@ -1329,6 +1369,9 @@ func _wire_managers() -> void:
 		lord_manager,
 		family_registry,
 		economy_config
+	)
+	fief_recruitment_manager.set_economy_manager(
+		settlement_economy_manager
 	)
 	adventurer_recruitment_manager.setup(
 		unit_manager,
@@ -1385,6 +1428,8 @@ func _wire_managers() -> void:
 		captivity_manager,
 		market_manager,
 		diplomacy_manager,
-		garrison_manager
+		garrison_manager,
+		settlement_economy_manager,
+		village_caravan_manager
 	)
 	event_center.setup(self)

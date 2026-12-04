@@ -33,6 +33,9 @@ var _collapsed_height: float = COLLAPSED_MIN_HEIGHT
 ## 大地图日志默认折叠为纯事件文本；村庄等场景保持完整面板。
 var _collapsible: bool = false
 var _expanded: bool = true
+## 小场景只读模式：保留全部显示内容，但整块面板不接收鼠标事件。
+var _interaction_enabled: bool = true
+var _saved_mouse_filters: Dictionary = {}
 
 
 func _ready() -> void:
@@ -191,6 +194,43 @@ func is_collapsed() -> bool:
 	return _collapsible and not _expanded
 
 
+## 小场景复用同一面板时关闭鼠标交互。
+## 只改 Control.mouse_filter，不改文本、可见性、折叠状态或日志数据。
+func set_interaction_enabled(value: bool) -> void:
+	if _interaction_enabled == value:
+		return
+	_interaction_enabled = value
+	if value:
+		_restore_mouse_filters()
+	else:
+		_suppress_mouse_filters()
+	_apply_visibility_state()
+
+
+func is_interaction_enabled() -> bool:
+	return _interaction_enabled
+
+
+func _suppress_mouse_filters() -> void:
+	_saved_mouse_filters.clear()
+	var controls: Array[Control] = [self]
+	for node: Node in find_children("*", "Control", true, false):
+		var control := node as Control
+		if control != null:
+			controls.append(control)
+	for control: Control in controls:
+		_saved_mouse_filters[control.get_instance_id()] = int(control.mouse_filter)
+		control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+func _restore_mouse_filters() -> void:
+	for instance_id_value: Variant in _saved_mouse_filters:
+		var control := instance_from_id(int(instance_id_value)) as Control
+		if control != null:
+			control.mouse_filter = int(_saved_mouse_filters[instance_id_value])
+	_saved_mouse_filters.clear()
+
+
 func expand() -> void:
 	if not _collapsible or _expanded:
 		return
@@ -218,8 +258,11 @@ func _apply_visibility_state() -> void:
 	_collapsed_box.visible = not expanded
 	if expanded:
 		remove_theme_stylebox_override("panel")
-		mouse_filter = Control.MOUSE_FILTER_STOP if _collapsible \
-			else Control.MOUSE_FILTER_PASS
+		if not _interaction_enabled:
+			mouse_filter = Control.MOUSE_FILTER_IGNORE
+		else:
+			mouse_filter = Control.MOUSE_FILTER_STOP if _collapsible \
+				else Control.MOUSE_FILTER_PASS
 		offset_top = -BOTTOM_MARGIN - PANEL_HEIGHT
 		offset_bottom = -BOTTOM_MARGIN
 	else:

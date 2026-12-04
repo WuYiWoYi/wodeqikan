@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Tests/SystemTests/villager_settlement_station_test.gd" id="1_villager_station"]
+
+[node name="VillagerSettlementStationTest" type="Node"]
+script = ExtResource("1_villager_station")

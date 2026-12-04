@@ -245,6 +245,18 @@ func _test_player_recruitment() -> void:
 		unit.recruit_source == UnitData.MERCENARY_RECRUIT_SOURCE,
 		"招募来源记录为酒馆雇佣兵"
 	)
+	_check(
+		unit.recruit_settlement_id == tavern.settlement_id,
+		"雇佣兵记录真实招募地点"
+	)
+	_check(
+		unit.origin_faction_id == party.faction_id,
+		"雇佣兵记录加入时的部队阵营"
+	)
+	_check(
+		is_equal_approx(unit.joined_at_game_time, TimeManager.world_elapsed_seconds),
+		"雇佣兵记录招募时的世界时间"
+	)
 	_check(unit.level == level, "保留雇佣兵初始战斗经验")
 	_check(
 		unit.appearance == expected_appearance,

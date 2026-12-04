@@ -973,6 +973,9 @@ func _player_lost_battle(
 
 
 func _settle_session(session: BattleSession) -> void:
+	# ABORTED 只用于战斗场景加载失败/无效会话清理，单位并未真正参战，
+	# 不计入履历；RETREATED/DRAW 等真实结束的战斗仍正常累计。
+	var count_history: bool = session.result != BattleSession.BattleResult.ABORTED
 	for value: Variant in session.unit_states.values():
 		var state := value as BattleUnitState
 		if state == null:
@@ -980,6 +983,11 @@ func _settle_session(session: BattleSession) -> void:
 		var unit := _unit_manager.get_unit(state.unit_id)
 		if unit == null:
 			continue
+
+		# 每场战斗结算时各累加一次；结算入口已保证同一会话只执行一次。
+		if count_history:
+			unit.battles_participated = maxi(0, unit.battles_participated) + 1
+			unit.kills = maxi(0, unit.kills) + maxi(0, state.kills)
 
 		var final_hp: int = clampi(state.battle_hp, 0, unit.max_hp)
 		if not state.alive or final_hp <= 0:

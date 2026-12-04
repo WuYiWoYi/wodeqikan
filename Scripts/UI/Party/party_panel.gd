@@ -12,6 +12,13 @@ const WINDOW_RATIO := Vector2(0.84, 0.82)
 const MIN_WINDOW_SIZE := Vector2(1280.0, 660.0)
 const MAX_WINDOW_SIZE := Vector2(1640.0, 920.0)
 
+## 士兵列表排序方式；二选一，不允许同时按经验与兵种等级组合排序。
+## LEVEL 指 UnitConfig.tier（兵种等级），不是 UnitData.level（战斗经验等级）。
+enum SortMode {
+	EXPERIENCE,
+	LEVEL,
+}
+
 var _context: WorldContext = null
 var _window: PanelContainer = null
 var _party: PartyData = null
@@ -20,20 +27,21 @@ var _member_items: Dictionary = {}
 ## 当前部队携带的俘虏条目；与成员列表分开管理，但共用同一选中逻辑。
 var _prisoner_items: Dictionary = {}
 
-var _party_name_label: Label = null
-var _faction_label: Label = null
-var _member_count_label: Label = null
-var _speed_label: Label = null
-var _state_label: Label = null
-var _movement_label: Label = null
-var _target_label: Label = null
-var _gold_label: Label = null
+var _class_counts_label: Label = null
 var _wage_label: Label = null
+var _member_header: Label = null
+var _prisoner_header: Label = null
 var _member_list: GridContainer = null
 var _prisoner_list: GridContainer = null
 var _empty_label: Label = null
 var _prisoner_empty_label: Label = null
 var _detail_panel: UnitDetailPanel = null
+
+## 排序只改变列表显示顺序，不写回 PartyData.member_unit_ids。
+var _sort_mode: SortMode = SortMode.EXPERIENCE
+var _sort_descending: bool = true
+var _sort_option: OptionButton = null
+var _sort_direction_button: Button = null
 
 
 func setup(context: WorldContext) -> void:
@@ -67,30 +75,12 @@ func refresh() -> void:
 	var valid_ids: Array[String] = []
 	valid_ids.append_array(member_ids)
 	valid_ids.append_array(prisoner_ids)
-	_party_name_label.text = _party.party_name
-	_faction_label.text = "阵营：%s" % _faction_display_name(_party.faction_id)
-	_member_count_label.text = "成员：%d　俘虏：%d" % [
-		_party.member_unit_ids.size(), _party.prisoner_unit_ids.size()
-	]
-	_speed_label.text = "移动速度：%.1f" % _party.movement_speed
-	_state_label.text = "部队状态：%s" % _battle_state_text(_party.battle_state)
-	_gold_label.text = "金币：%s" % GoldUtils.format(
-		float(_context.player_profile.gold)
-	)
+	_class_counts_label.text = _class_counts_text(member_ids)
 	_wage_label.text = "每日工资：%d" % _context.party_manager.get_total_wage(
 		_party.party_id
 	)
-
-	if _party.movement_state == PartyData.MovementState.MOVING:
-		_movement_label.text = "移动状态：移动中"
-		_target_label.text = "目标：(%d, %d)" % [
-			int(round(_party.target_position.x)), int(round(_party.target_position.y))
-		]
-	else:
-		_movement_label.text = "移动状态：待命"
-		_target_label.text = "目标：%s" % (
-			_party.current_target_id if not _party.current_target_id.is_empty() else "无"
-		)
+	_member_header.text = "士兵（%d）" % member_ids.size()
+	_prisoner_header.text = "俘虏（%d）" % prisoner_ids.size()
 
 	if valid_ids.is_empty():
 		_selected_unit_id = ""
@@ -145,7 +135,8 @@ func _build() -> void:
 	header.add_theme_constant_override("separation", 10)
 	column.add_child(header)
 
-	var title := _make_label("部队管理", 24)
+	var title := _make_label("部队", 24)
+	title.name = "PartyPanelTitle"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 
@@ -157,47 +148,18 @@ func _build() -> void:
 	close_button.pressed.connect(close)
 	header.add_child(close_button)
 
-	# 部队概览
-	var overview := GridContainer.new()
+	# 部队概况：兵种数量同一行，每日工资单独一行。
+	var overview := VBoxContainer.new()
 	overview.name = "PartyPanelOverview"
-	overview.columns = 3
-	overview.add_theme_constant_override("h_separation", 24)
-	overview.add_theme_constant_override("v_separation", 4)
+	overview.add_theme_constant_override("separation", 4)
 	column.add_child(overview)
 
-	_party_name_label = _make_label("", 17)
-	_party_name_label.name = "PartyPanelNameLabel"
-	overview.add_child(_party_name_label)
+	_class_counts_label = _make_label("", 15)
+	_class_counts_label.name = "PartyPanelClassCounts"
+	_class_counts_label.clip_text = true
+	overview.add_child(_class_counts_label)
 
-	_faction_label = _make_label("", 14)
-	_faction_label.name = "PartyPanelFactionLabel"
-	overview.add_child(_faction_label)
-
-	_member_count_label = _make_label("", 14)
-	_member_count_label.name = "PartyPanelMemberCountLabel"
-	overview.add_child(_member_count_label)
-
-	_speed_label = _make_label("", 14)
-	_speed_label.name = "PartyPanelSpeedLabel"
-	overview.add_child(_speed_label)
-
-	_state_label = _make_label("", 14)
-	_state_label.name = "PartyPanelStateLabel"
-	overview.add_child(_state_label)
-
-	_movement_label = _make_label("", 14)
-	_movement_label.name = "PartyPanelMovementLabel"
-	overview.add_child(_movement_label)
-
-	_target_label = _make_label("", 14)
-	_target_label.name = "PartyPanelTargetLabel"
-	overview.add_child(_target_label)
-
-	_gold_label = _make_label("", 14)
-	_gold_label.name = "PartyPanelGoldLabel"
-	overview.add_child(_gold_label)
-
-	_wage_label = _make_label("", 14)
+	_wage_label = _make_label("", 15)
 	_wage_label.name = "PartyPanelWageLabel"
 	overview.add_child(_wage_label)
 
@@ -215,7 +177,33 @@ func _build() -> void:
 	list_column.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(list_column)
 
-	list_column.add_child(_make_label("士兵列表", 16))
+	_member_header = _make_label("士兵（0）", 16)
+	_member_header.name = "PartyPanelMemberHeader"
+	list_column.add_child(_member_header)
+
+	var sort_row := HBoxContainer.new()
+	sort_row.name = "PartyMemberSortControls"
+	sort_row.add_theme_constant_override("separation", 8)
+	list_column.add_child(sort_row)
+
+	sort_row.add_child(_make_label("排序方式：", 14))
+	_sort_option = OptionButton.new()
+	_sort_option.name = "PartySortModeOption"
+	_sort_option.focus_mode = Control.FOCUS_NONE
+	_sort_option.custom_minimum_size = Vector2(132.0, 32.0)
+	_sort_option.add_item("按经验", int(SortMode.EXPERIENCE))
+	_sort_option.add_item("按兵种等级", int(SortMode.LEVEL))
+	_sort_option.select(int(_sort_mode))
+	_sort_option.item_selected.connect(_on_sort_mode_selected)
+	sort_row.add_child(_sort_option)
+
+	_sort_direction_button = Button.new()
+	_sort_direction_button.name = "PartySortDirectionButton"
+	_sort_direction_button.focus_mode = Control.FOCUS_NONE
+	_sort_direction_button.custom_minimum_size = Vector2(104.0, 32.0)
+	_sort_direction_button.pressed.connect(_on_sort_direction_pressed)
+	sort_row.add_child(_sort_direction_button)
+	_update_sort_direction_text()
 
 	var list_scroll := ScrollContainer.new()
 	list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -238,7 +226,9 @@ func _build() -> void:
 	list_column.add_child(_empty_label)
 
 	list_column.add_child(HSeparator.new())
-	list_column.add_child(_make_label("俘虏列表", 16))
+	_prisoner_header = _make_label("俘虏（0）", 16)
+	_prisoner_header.name = "PartyPanelPrisonerHeader"
+	list_column.add_child(_prisoner_header)
 
 	var prisoner_scroll := ScrollContainer.new()
 	prisoner_scroll.name = "PartyPrisonerScroll"
@@ -289,11 +279,7 @@ func _rebuild_member_list() -> Array[String]:
 		_empty_label.visible = true
 		return valid_ids
 
-	var seen: Dictionary = {}
-	for unit_id: String in _party.member_unit_ids:
-		if seen.has(unit_id):
-			continue
-		seen[unit_id] = true
+	for unit_id: String in _ordered_member_ids():
 		var unit := _context.unit_manager.get_unit(unit_id)
 		if unit == null:
 			# 无效成员引用只在数据层报告；UI 跳过，避免崩溃。
@@ -310,7 +296,148 @@ func _rebuild_member_list() -> Array[String]:
 		_member_items[unit_id] = item
 
 	_empty_label.visible = valid_ids.is_empty()
+	if _member_header != null:
+		_member_header.text = "士兵（%d）" % valid_ids.size()
 	return valid_ids
+
+
+## 生成士兵显示顺序：玩家角色永远固定在第一位，其余成员按当前规则排序。
+## 相同数值使用原成员顺序与 unit_id 作为稳定次级排序，避免列表频繁跳动。
+func _ordered_member_ids() -> Array[String]:
+	var result: Array[String] = []
+	if _party == null or _context == null:
+		return result
+	var player_ids: Array[String] = []
+	var other_entries: Array[Dictionary] = []
+	var seen: Dictionary = {}
+	for index: int in range(_party.member_unit_ids.size()):
+		var unit_id: String = _party.member_unit_ids[index]
+		if unit_id.is_empty() or seen.has(unit_id):
+			continue
+		seen[unit_id] = true
+		var unit := _context.unit_manager.get_unit(unit_id)
+		if unit == null:
+			continue
+		var entry := {
+			"id": unit_id,
+			"index": index,
+			"metric": _sort_metric_for(unit),
+		}
+		if unit.is_player_character:
+			player_ids.append(unit_id)
+		else:
+			other_entries.append(entry)
+	player_ids.sort_custom(func(a: String, b: String) -> bool:
+		var index_a: int = _party.member_unit_ids.find(a)
+		var index_b: int = _party.member_unit_ids.find(b)
+		if index_a == index_b:
+			return a < b
+		return index_a < index_b
+	)
+	other_entries.sort_custom(_member_sort_less)
+	result.append_array(player_ids)
+	for entry: Dictionary in other_entries:
+		result.append(str(entry.get("id", "")))
+	return result
+
+
+func _sort_metric_for(unit: UnitData) -> int:
+	if _sort_mode == SortMode.LEVEL:
+		# 兵种等级来自静态配置，与 UnitData.level（战斗经验等级）无关。
+		var config := _context.unit_manager.get_unit_config(unit.config_id)
+		return config.tier if config != null else 0
+	return unit.exp
+
+
+func _class_counts_text(member_ids: Array[String]) -> String:
+	var infantry: int = 0
+	var ranged: int = 0
+	var cavalry: int = 0
+	for unit_id: String in member_ids:
+		var unit := _context.unit_manager.get_unit(unit_id)
+		if unit == null:
+			continue
+		var config := _context.unit_manager.get_unit_config(unit.config_id)
+		if config == null:
+			continue
+		match config.unit_class:
+			UnitConfig.UnitClass.RANGED:
+				ranged += 1
+			UnitConfig.UnitClass.CAVALRY:
+				cavalry += 1
+			_:
+				infantry += 1
+	return "步兵：%d　　远程：%d　　骑兵：%d" % [infantry, ranged, cavalry]
+
+
+func _member_sort_less(a: Dictionary, b: Dictionary) -> bool:
+	var metric_a: int = int(a.get("metric", 0))
+	var metric_b: int = int(b.get("metric", 0))
+	if metric_a != metric_b:
+		return metric_a > metric_b if _sort_descending else metric_a < metric_b
+	var index_a: int = int(a.get("index", 0))
+	var index_b: int = int(b.get("index", 0))
+	if index_a != index_b:
+		return index_a < index_b
+	return str(a.get("id", "")) < str(b.get("id", ""))
+
+
+func _on_sort_mode_selected(index: int) -> void:
+	var selected: int = _sort_option.get_item_id(index) if _sort_option != null \
+		else int(SortMode.EXPERIENCE)
+	_sort_mode = SortMode.LEVEL if selected == int(SortMode.LEVEL) \
+		else SortMode.EXPERIENCE
+	_refresh_member_order()
+
+
+func _on_sort_direction_pressed() -> void:
+	_sort_descending = not _sort_descending
+	_update_sort_direction_text()
+	_refresh_member_order()
+
+
+func _update_sort_direction_text() -> void:
+	if _sort_direction_button == null:
+		return
+	_sort_direction_button.text = "降序 ↓" if _sort_descending else "升序 ↑"
+	_sort_direction_button.tooltip_text = (
+		"当前：降序（数值高在前）；点击切换为升序"
+		if _sort_descending else
+		"当前：升序（数值低在前）；点击切换为降序"
+	)
+
+
+## 只重建成员列表，保留当前选中士兵与滚动位置。
+func _refresh_member_order() -> void:
+	if _party == null:
+		return
+	var scroll_value: int = 0
+	var list_scroll := _member_list.get_parent() as ScrollContainer \
+		if _member_list != null else null
+	if list_scroll != null:
+		scroll_value = list_scroll.scroll_vertical
+	var valid_ids: Array[String] = _rebuild_member_list()
+	if valid_ids.is_empty():
+		_selected_unit_id = ""
+		_detail_panel.clear()
+	else:
+		if not valid_ids.has(_selected_unit_id):
+			_selected_unit_id = valid_ids[0]
+		_apply_selection()
+	if list_scroll != null:
+		list_scroll.scroll_vertical = scroll_value
+
+
+func get_sort_mode() -> SortMode:
+	return _sort_mode
+
+
+func is_sort_descending() -> bool:
+	return _sort_descending
+
+
+func get_displayed_member_ids() -> Array[String]:
+	return _ordered_member_ids()
 
 
 ## 只读取当前选中部队自己的俘虏列表，不混入其他部队或全局俘虏池。
@@ -346,6 +473,8 @@ func _rebuild_prisoner_list() -> Array[String]:
 		_prisoner_items[unit_id] = item
 
 	_prisoner_empty_label.visible = valid_ids.is_empty()
+	if _prisoner_header != null:
+		_prisoner_header.text = "俘虏（%d）" % valid_ids.size()
 	return valid_ids
 
 
@@ -375,6 +504,13 @@ func _on_prisoner_pressed(unit_id: String) -> void:
 	_apply_selection()
 
 
+## 士兵的坐骑变化由 UnitManager 结算完成后通知；这里只刷新展示。
+func _on_detail_unit_changed() -> void:
+	if _party == null:
+		return
+	_refresh_member_order()
+
+
 ## 头像缩略图与详情预览共用同一装备视觉配置来源。
 func _equipment_configs_for(unit: UnitData) -> Dictionary:
 	var configs: Dictionary = {}
@@ -389,20 +525,8 @@ func _equipment_configs_for(unit: UnitData) -> Dictionary:
 	return configs
 
 
-## 装备/晋升通过管理器写入后，刷新概览、成员列表与详情。
-func _on_detail_unit_changed() -> void:
-	refresh()
-
-
 func _show_party_missing() -> void:
-	_party_name_label.text = "未找到玩家部队"
-	_faction_label.text = ""
-	_member_count_label.text = ""
-	_speed_label.text = ""
-	_state_label.text = ""
-	_movement_label.text = ""
-	_target_label.text = "请返回大地图检查部队数据"
-	_gold_label.text = ""
+	_class_counts_label.text = "未找到玩家部队"
 	_wage_label.text = ""
 	_rebuild_member_list()
 	_rebuild_prisoner_list()
@@ -425,21 +549,3 @@ func _set_full_rect(control: Control) -> void:
 	control.offset_top = 0.0
 	control.offset_right = 0.0
 	control.offset_bottom = 0.0
-
-
-func _faction_display_name(faction_id: String) -> String:
-	if _context != null:
-		return _context.faction_manager.get_display_name(faction_id)
-	return faction_id if not faction_id.is_empty() else "未知"
-
-
-func _battle_state_text(state: PartyData.BattleState) -> String:
-	match state:
-		PartyData.BattleState.IN_BATTLE:
-			return "战斗中"
-		PartyData.BattleState.RETURNING:
-			return "返程中"
-		PartyData.BattleState.DISABLED:
-			return "不可用"
-		_:
-			return "可用"

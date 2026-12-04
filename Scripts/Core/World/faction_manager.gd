@@ -23,6 +23,11 @@ const MERCHANT_FACTION_ID: String = "FACTION_MERCHANT"
 const BANDIT_FACTION_ID: String = "FACTION_BANDIT"
 const GUARD_FACTION_ID: String = "FACTION_GUARD"
 const LOCAL_FACTION_ID: String = "FACTION_LOCAL"
+## 村民队伍阵营：不与政治家族绑定，强盗会主动袭击。
+const VILLAGER_FACTION_ID: String = "FACTION_VILLAGER"
+
+## 玩家主动攻击 NPC 贵族时的个人关系惩罚；唯一数值来源。
+const PLAYER_ATTACK_RELATION_PENALTY: int = 10
 
 ## { faction_id: display_name }
 var _display_names: Dictionary = {}
@@ -41,6 +46,8 @@ var _noble_manager: NobleManager = null
 var _house_manager: HouseManager = null
 var _kingdom_manager: KingdomManager = null
 var _settlement_manager: SettlementManager = null
+## 玩家个人关系度写入接口；未注入时（独立测试）不结算关系惩罚。
+var _relationship_manager = null
 
 
 ## `party_manager` 只用于部队级关系查询（政治身份回退）。
@@ -59,13 +66,18 @@ func setup_defaults(party_manager: PartyManager = null) -> void:
 	register_faction(BANDIT_FACTION_ID, "强盗")
 	register_faction(GUARD_FACTION_ID, "治安队")
 	register_faction(LOCAL_FACTION_ID, "本地势力")
+	register_faction(VILLAGER_FACTION_ID, "村民队伍")
 
 	set_relation(PLAYER_FACTION_ID, MERCHANT_FACTION_ID, Relation.NEUTRAL)
 	set_relation(PLAYER_FACTION_ID, BANDIT_FACTION_ID, Relation.HOSTILE)
 	set_relation(PLAYER_FACTION_ID, GUARD_FACTION_ID, Relation.NEUTRAL)
+	set_relation(PLAYER_FACTION_ID, VILLAGER_FACTION_ID, Relation.NEUTRAL)
 	set_relation(MERCHANT_FACTION_ID, BANDIT_FACTION_ID, Relation.HOSTILE)
 	set_relation(MERCHANT_FACTION_ID, GUARD_FACTION_ID, Relation.FRIENDLY)
+	set_relation(MERCHANT_FACTION_ID, VILLAGER_FACTION_ID, Relation.FRIENDLY)
 	set_relation(BANDIT_FACTION_ID, GUARD_FACTION_ID, Relation.HOSTILE)
+	set_relation(BANDIT_FACTION_ID, VILLAGER_FACTION_ID, Relation.HOSTILE)
+	set_relation(GUARD_FACTION_ID, VILLAGER_FACTION_ID, Relation.FRIENDLY)
 
 
 ## 接入政治实体后，FactionManager 成为家族/王国关系的统一查询入口。
@@ -75,13 +87,15 @@ func setup_political(
 	noble_manager: NobleManager,
 	house_manager: HouseManager,
 	kingdom_manager: KingdomManager,
-	settlement_manager: SettlementManager = null
+	settlement_manager: SettlementManager = null,
+	relationship_manager = null
 ) -> void:
 	_party_manager = party_manager
 	_noble_manager = noble_manager
 	_house_manager = house_manager
 	_kingdom_manager = kingdom_manager
 	_settlement_manager = settlement_manager
+	_relationship_manager = relationship_manager
 
 
 func register_faction(faction_id: String, display_name: String) -> bool:
@@ -197,28 +211,27 @@ func get_house_relation(a: String, b: String) -> Relation:
 func get_player_relation_for_house(house_id: String) -> PlayerRelation:
 	if house_id.is_empty() or _house_manager == null:
 		return PlayerRelation.NEUTRAL
-	var player_house := _get_player_house()
-	if player_house == null:
-		return PlayerRelation.NEUTRAL
-	if house_id == player_house.house_id:
-		return PlayerRelation.ALLIED
 	var target := _house_manager.get_house(house_id)
 	if target == null:
 		return PlayerRelation.NEUTRAL
+	var player_house := _get_player_house()
+	if player_house != null and house_id == player_house.house_id:
+		return PlayerRelation.ALLIED
 
-	var player_kingdom_id: String = player_house.kingdom_id
+	var player_kingdom_id: String = player_house.kingdom_id \
+		if player_house != null else ""
 	# 加入目标王国后，同王国成员一律同阵营；旧个人宣战不覆盖入籍结果。
 	if not player_kingdom_id.is_empty() and target.kingdom_id == player_kingdom_id:
 		return PlayerRelation.ALLIED
 
-	# 玩家主动攻击产生的个人敌对关系；优先于普通王国关系。
+	# 玩家主动攻击产生的个人敌对关系；无玩家家族时同样生效。
 	if _player_hostile_house_ids.has(house_id):
 		return PlayerRelation.HOSTILE
 	if not target.kingdom_id.is_empty() \
 			and _player_hostile_kingdom_ids.has(target.kingdom_id):
 		return PlayerRelation.HOSTILE
 
-	if player_kingdom_id.is_empty():
+	if player_house == null or player_kingdom_id.is_empty():
 		# 未加入王国：不从目标家族所属王国的外交关系推导同阵营。
 		return PlayerRelation.NEUTRAL
 	if not target.kingdom_id.is_empty() and _kingdom_manager != null \
@@ -263,14 +276,13 @@ func get_player_relation_for_kingdom(kingdom_id: String) -> PlayerRelation:
 	if kingdom_id.is_empty():
 		return PlayerRelation.NEUTRAL
 	var player_house := _get_player_house()
-	if player_house == null:
-		return PlayerRelation.NEUTRAL
-	if not player_house.kingdom_id.is_empty() \
+	if player_house != null and not player_house.kingdom_id.is_empty() \
 			and kingdom_id == player_house.kingdom_id:
 		return PlayerRelation.ALLIED
+	# 玩家个人宣战记录先于“有无家族/王国”判断；无家族玩家同样可被王国敌对。
 	if _player_hostile_kingdom_ids.has(kingdom_id):
 		return PlayerRelation.HOSTILE
-	if player_house.kingdom_id.is_empty():
+	if player_house == null or player_house.kingdom_id.is_empty():
 		return PlayerRelation.NEUTRAL
 	if _kingdom_manager != null \
 			and _kingdom_manager.are_at_war(player_house.kingdom_id, kingdom_id):
@@ -284,6 +296,9 @@ func declare_player_hostility_against_party(party_id: String) -> bool:
 	var house_id := get_party_house_id(party_id)
 	if house_id.is_empty():
 		return false
+	# 关系惩罚只在首次敌对时结算，重复宣战保持幂等。
+	if not _player_hostile_house_ids.has(house_id):
+		_apply_player_attack_relation_penalty(party_id)
 	return declare_player_hostility_against_house(house_id)
 
 
@@ -293,16 +308,17 @@ func declare_player_hostility_against_party(party_id: String) -> bool:
 func declare_player_hostility_against_house(house_id: String) -> bool:
 	if house_id.is_empty() or _house_manager == null:
 		return false
-	var player_house := _get_player_house()
 	var target := _house_manager.get_house(house_id)
-	if player_house == null or target == null:
+	if target == null:
 		return false
-	if target.is_player_house or target.house_id == player_house.house_id:
-		return false
-	if not player_house.kingdom_id.is_empty() \
-			and target.kingdom_id == player_house.kingdom_id:
-		# 不对玩家自己的王国宣战；该家族本身已属同阵营。
-		return false
+	var player_house := _get_player_house()
+	if player_house != null:
+		if target.is_player_house or target.house_id == player_house.house_id:
+			return false
+		if not player_house.kingdom_id.is_empty() \
+				and target.kingdom_id == player_house.kingdom_id:
+			# 不对玩家自己的王国宣战；该家族本身已属同阵营。
+			return false
 
 	var changed: bool = false
 	if not _player_hostile_house_ids.has(house_id):
@@ -314,11 +330,37 @@ func declare_player_hostility_against_house(house_id: String) -> bool:
 			changed = true
 		# 玩家已有王国时，同时建立正式的王国战争关系，
 		# 让 NPC 对玩家的敌对行为与王国政治保持一致。
-		if not player_house.kingdom_id.is_empty() and _kingdom_manager != null:
-			_kingdom_manager.declare_war(player_house.kingdom_id, target.kingdom_id)
+		if player_house != null and not player_house.kingdom_id.is_empty() \
+				and _kingdom_manager != null:
+			_kingdom_manager.declare_war(
+				player_house.kingdom_id, target.kingdom_id
+			)
 	if changed:
 		EventBus.faction_relations_changed.emit()
+		# 玩家没有王国时，目标王国向玩家家族/个人宣战；
+		# 玩家已有王国时由正式王国战争的事实统一广播，避免重复提示。
+		var player_has_kingdom: bool = player_house != null \
+			and not player_house.kingdom_id.is_empty()
+		if not player_has_kingdom and not target.kingdom_id.is_empty():
+			EventBus.player_war_declared.emit(
+				target.kingdom_id, house_id, player_house != null
+			)
 	return true
+
+
+## 玩家主动攻击某名 NPC 贵族后降低个人关系度；无贵族领袖时不结算。
+func _apply_player_attack_relation_penalty(party_id: String) -> void:
+	if _relationship_manager == null or _party_manager == null:
+		return
+	var party := _party_manager.get_party(party_id)
+	if party == null or party.leader_noble_id.is_empty():
+		return
+	var current: int = _relationship_manager.get_relationship(
+		party.leader_noble_id
+	)
+	_relationship_manager.set_relationship(
+		party.leader_noble_id, current - PLAYER_ATTACK_RELATION_PENALTY
+	)
 
 
 ## 清空玩家主动宣战记录（读档/新世界由外部显式调用）。
@@ -442,6 +484,16 @@ func get_party_relation(a_party_id: String, b_party_id: String) -> Relation:
 	var party_b := _party_manager.get_party(b_party_id)
 	if party_a == null or party_b == null:
 		return Relation.NEUTRAL
+	# 玩家本人部队统一走“以玩家为中心”的关系：
+	# 无家族/无王国时也能识别个人宣战产生的敌对，AI 与战斗无需另写规则。
+	if party_a.is_player_controlled():
+		return _player_relation_to_relation(
+			get_player_relation_for_party(b_party_id)
+		)
+	if party_b.is_player_controlled():
+		return _player_relation_to_relation(
+			get_player_relation_for_party(a_party_id)
+		)
 	var house_a := get_party_house_id(a_party_id)
 	var house_b := get_party_house_id(b_party_id)
 	if _is_bandit_party(party_a) and _is_noble_party(party_b, house_b):

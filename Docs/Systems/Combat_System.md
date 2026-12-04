@@ -70,6 +70,7 @@
 | `battle_hp` | 战斗期间 HP，唯一权威 |
 | `alive` | 是否存活 |
 | `battle_position` | 战斗场景内位置 |
+| `kills` | 本场战斗击杀敌方士兵数；结算时一次性累加到 `UnitData.kills`，不参与经验/胜负规则 |
 
 ### BattleResultData
 
@@ -279,6 +280,7 @@ BattleScene (Node2D)
   - 自由攻击：没有有效目标时也会播放完整攻击动画并进入 `attack_interval` 冷却，只是不造成伤害；返回值表示“攻击动作是否释放”，命中情况由 `get_last_attack_target_id()` 区分；
   - 冷却期间点击不释放动作；无敌人时仍按正常攻击间隔出手。
 - 一次攻击只命中一个目标；伤害只写选中目标 `BattleUnitState.battle_hp`；HP 归零后 `alive = false`。
+- 目标 HP 首次归零且攻击者属于不同战斗侧时，攻击者 `BattleUnitState.kills += 1`；该计数只用于士兵履历统计，在战斗结算时写回 `UnitData.kills`，不改变经验、胜负或其它规则。
 - 攻击开始后锁存本次方向、目标与伤害，进入冷却并播放动画；实际扣血在有效帧回调中重新校验后执行，每次攻击最多结算一次。只有前摇/戳击阶段锁定人物朝向，攻击后保持阶段允许移动与转身。
 - 受击僵直（`STAGGER_DURATION = 0.24s`，统一配置，不按武器/兵种/等级区分）：真实扣血后进入 `AIState.STAGGERED`，期间停止移动、不能启动新攻击，保留当前目标与手动移动命令；连续受击只把计时刷新到该值，不做加法叠加；结束后恢复原有行为。僵直不修改攻击力、移动速度、最大 HP 等基础属性。
 - 死亡优先级高于受击：致命伤害直接走 `_die()`，不进入僵直/受击动作，并清空僵直计时与待结算攻击。多个攻击者仍可在同一帧内分别对同一目标造成伤害，不存在目标级锁。
@@ -434,6 +436,8 @@ BattleScene (Node2D)
 6. 结算奖励：仅玩家参与且玩家所在侧获胜时，生成金币/装备战利品并写入 `PlayerProfile`；伤兵保留装备，不进入战利品。
 7. 若胜利成立，构建俘虏池（战败方伤兵）并按实际参战单位数分配（见第 17 节）。
 8. 对每个 `BattleUnitState`：
+   - 履历统计：`UnitData.battles_participated += 1`，`UnitData.kills += BattleUnitState.kills`；`ABORTED`（场景加载失败/无效会话清理）不计入履历；
+     本步骤每场结算只执行一次，重复结算已被第 1 步拒绝。
    - 存活：`UnitData.current_hp = battle_hp`（clamp 到 `[0, max_hp]`），状态恢复 `ACTIVE`。
    - 伤兵：`mark_wounded()`，HP=0，保留原部队成员身份、等级、装备与经验。
    - 永久阵亡：`mark_dead()`，经 `PartyManager.remove_member()` 清空归属，再 `UnitManager.remove_unit()` 删除数据，广播 `unit_died`。

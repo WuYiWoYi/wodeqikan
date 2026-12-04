@@ -20,6 +20,8 @@ const CANDIDATE: String = "CANDIDATE"
 const MERCENARY: String = "MERCENARY"
 ## NPC 领主家族赎回记录；一个记录对应一次出售→等待→请求的生命周期。
 const RANSOM: String = "RANSOM"
+## 村庄头人；每个村庄一个持久化人物身份，ID 永不复用。
+const ELDER: String = "ELDER"
 
 var _counters: Dictionary = {}
 

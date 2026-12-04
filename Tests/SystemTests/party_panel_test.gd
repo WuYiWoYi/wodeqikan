@@ -1,5 +1,5 @@
 extends Node
-## 大地图部队管理面板测试：入口、概览、成员列表、详情切换、装备显示与暂停恢复。
+## 大地图部队管理面板测试：入口、概览、成员列表、详情切换、履历与暂停恢复。
 ## 运行：
 ##   Godot_v4.6.1-stable_win64.exe --headless --path . res://Tests/SystemTests/party_panel_test.tscn
 
@@ -51,9 +51,10 @@ func _run() -> void:
 
 	await _test_open_and_overview()
 	await _test_member_list_and_switch()
-	await _test_equipment_display()
-	await _test_equipment_permissions()
+	await _test_removed_management_controls()
+	await _test_history_section()
 	await _test_preview()
+	await _test_member_sorting()
 	await _test_invalid_member_reference()
 	await _test_close_and_pause_stack()
 
@@ -83,34 +84,54 @@ func _test_open_and_overview() -> void:
 		"面板打开时地图点击被拦截"
 	)
 
-	var name_label := _panel.find_child("PartyPanelNameLabel", true, false) as Label
-	var faction_label := _panel.find_child("PartyPanelFactionLabel", true, false) as Label
-	var count_label := _panel.find_child("PartyPanelMemberCountLabel", true, false) as Label
-	var speed_label := _panel.find_child("PartyPanelSpeedLabel", true, false) as Label
-	var state_label := _panel.find_child("PartyPanelStateLabel", true, false) as Label
-	var movement_label := _panel.find_child("PartyPanelMovementLabel", true, false) as Label
-	_check(name_label != null and name_label.text == _player.party_name, "显示部队名称")
-	_check(faction_label != null and faction_label.text.contains("玩家"), "显示玩家阵营")
+	var title := _panel.find_child("PartyPanelTitle", true, false) as Label
+	var counts := _panel.find_child("PartyPanelClassCounts", true, false) as Label
+	var wage_label := _panel.find_child("PartyPanelWageLabel", true, false) as Label
+	var member_header := _panel.find_child("PartyPanelMemberHeader", true, false) as Label
+	var prisoner_header := _panel.find_child("PartyPanelPrisonerHeader", true, false) as Label
+	_check(title != null and title.text == "部队", "顶部标题只显示“部队”")
+	_check(counts != null, "显示兵种数量")
+	_check(wage_label != null and wage_label.text.contains("每日工资："), "单独显示每日工资")
 	_check(
-		count_label != null and count_label.text.contains(str(_player.member_unit_ids.size())),
-		"成员数量与 PartyData 一致"
+		member_header != null
+			and member_header.text == "士兵（%d）" % _player.member_unit_ids.size(),
+		"士兵标题显示总人数"
 	)
 	_check(
-		speed_label != null
-			and speed_label.text.contains("%.1f" % _player.movement_speed),
-		"显示部队移动速度"
+		prisoner_header != null
+			and prisoner_header.text == "俘虏（%d）" % _player.prisoner_unit_ids.size(),
+		"俘虏标题显示总人数"
 	)
-	_check(state_label != null and state_label.text.contains("可用"), "显示部队状态")
-	_check(movement_label != null and movement_label.text.contains("待命"), "显示待命状态")
 
-	_player.movement_state = PartyData.MovementState.MOVING
-	_player.target_position = Vector2(900.0, 700.0)
-	_panel.refresh()
-	_check(movement_label.text.contains("移动中"), "移动时显示移动中")
-	var target_label := _panel.find_child("PartyPanelTargetLabel", true, false) as Label
-	_check(target_label != null and target_label.text.contains("900"), "移动时显示目标坐标")
-	_player.movement_state = PartyData.MovementState.IDLE
-	_panel.refresh()
+	var expected_counts := _expected_class_counts()
+	if counts != null:
+		_check(
+			counts.text.contains("步兵：%d" % expected_counts["infantry"]),
+			"步兵数量与实际兵种一致"
+		)
+		_check(
+			counts.text.contains("远程：%d" % expected_counts["ranged"]),
+			"远程数量与实际兵种一致"
+		)
+		_check(
+			counts.text.contains("骑兵：%d" % expected_counts["cavalry"]),
+			"骑兵数量与实际兵种一致"
+		)
+	_check(
+		wage_label != null
+			and wage_label.text == "每日工资：%d" % _context.party_manager.get_total_wage(
+				_player.party_id
+			),
+		"每日工资与 PartyManager 汇总一致"
+	)
+	_check(
+		_panel.find_child("PartyPanelNameLabel", true, false) == null,
+		"删除重复的部队名称概览"
+	)
+	_check(
+		_panel.find_child("PartyPanelSpeedLabel", true, false) == null,
+		"删除重复的移动速度概览"
+	)
 
 
 func _test_member_list_and_switch() -> void:
@@ -137,7 +158,19 @@ func _test_member_list_and_switch() -> void:
 			seen[item.unit_id] = true
 	_check(seen.size() == _player.member_unit_ids.size(), "列表人数与 PartyData 一致")
 
-	var first_id: String = _player.member_unit_ids[0]
+	var displayed_ids: Array[String] = _panel.get_displayed_member_ids()
+	var player_id: String = ""
+	for unit_id: String in _player.member_unit_ids:
+		var member := _context.unit_manager.get_unit(unit_id)
+		if member != null and member.is_player_character:
+			player_id = unit_id
+			break
+	_check(
+		not displayed_ids.is_empty() and displayed_ids[0] == player_id,
+		"玩家角色固定显示在第一位"
+	)
+	var first_id: String = displayed_ids[0] if not displayed_ids.is_empty() \
+		else _player.member_unit_ids[0]
 	var first_unit := _context.unit_manager.get_unit(first_id)
 	_check(_panel.get_selected_unit_id() == first_id, "默认选中第一名士兵")
 
@@ -146,64 +179,135 @@ func _test_member_list_and_switch() -> void:
 	if first_item != null:
 		var member_name := first_item.find_child("MemberName", true, false) as Label
 		var member_exp := first_item.find_child("MemberCombatExperience", true, false) as Label
-		var member_hp := first_item.find_child("MemberHp", true, false) as Label
-		_check(member_name != null and member_name.text == first_unit.display_name, "列表显示姓名")
+		var member_hp_bar: PartyHpBar = first_item.get_hp_bar()
+		_check(
+			member_name != null and member_name.text == first_unit.display_name,
+			"玩家角色第一行只显示姓名"
+		)
+		_check(member_name != null and not member_name.text.contains(" - "), "玩家不显示兵种后缀")
 		_check(
 			member_exp != null
-				and member_exp.text == "战斗经验：%s" % CombatExperience.tier_name_for_level(
+				and member_exp.text == CombatExperience.tier_name_for_level(
 					first_unit.level
 				),
-			"列表显示战斗经验文本等级"
+			"列表显示战斗经验称号"
 		)
-		_check(
-			member_hp != null
-				and member_hp.text.contains("%d / %d" % [first_unit.current_hp, first_unit.max_hp]),
-			"列表显示当前生命值"
-		)
-		_check(first_item.find_child("MemberClass", true, false) == null, "列表不再显示兵种文字")
-		_check(first_item.find_child("MemberStats", true, false) == null, "列表不再显示攻击等额外属性")
+		_check(member_hp_bar != null, "列表显示生命血条")
+		if member_hp_bar != null:
+			_check(
+				member_hp_bar.get_text() == "%d/%d" % [
+					first_unit.current_hp, first_unit.max_hp
+				],
+				"血条文本显示当前/最大生命值"
+			)
+			_check(
+				is_equal_approx(
+					member_hp_bar.get_ratio(),
+					float(first_unit.current_hp) / float(maxi(1, first_unit.max_hp))
+				),
+				"血条比例与当前生命值一致"
+			)
+			var hp_before: int = first_unit.current_hp
+			first_unit.current_hp = maxi(0, hp_before - 1)
+			await get_tree().process_frame
+			_check(
+				member_hp_bar.get_text() == "%d/%d" % [
+					first_unit.current_hp, first_unit.max_hp
+				]
+					and is_equal_approx(
+						member_hp_bar.get_ratio(),
+						float(first_unit.current_hp)
+							/ float(maxi(1, first_unit.max_hp))
+					),
+				"生命值变化时血条与文本同步更新"
+			)
+			first_unit.current_hp = hp_before
+			await get_tree().process_frame
+		_check(first_item.find_child("MemberStats", true, false) == null, "缩略项不显示详细属性")
+		_check(first_item.find_child("MemberClass", true, false) == null, "缩略项不重复兵种控件")
 		_check(first_item.get_thumbnail() != null, "列表保留头像缩略图")
 
 	var detail_name := _panel.find_child("DetailUnitName", true, false) as Label
 	var detail_class := _panel.find_child("DetailUnitClass", true, false) as Label
-	var detail_class_type := _panel.find_child("DetailUnitClassType", true, false) as Label
 	var detail_combat_exp := _panel.find_child("DetailCombatExperience", true, false) as Label
+	var detail_wage := _panel.find_child("DetailWage", true, false) as Label
 	var detail_hp := _panel.find_child("DetailHp", true, false) as Label
 	var detail_attack := _panel.find_child("DetailAttack", true, false) as Label
 	var detail_interval := _panel.find_child("DetailAttackInterval", true, false) as Label
 	var detail_speed := _panel.find_child("DetailMoveSpeed", true, false) as Label
 	var detail_range := _panel.find_child("DetailAttackRange", true, false) as Label
 	_check(detail_name != null and detail_name.text == first_unit.display_name, "默认显示第一名士兵名称")
-	_check(detail_class != null and detail_class.text.contains("民兵"), "兵种名称正确")
-	_check(detail_class_type != null and detail_class_type.text.contains("步兵"), "兵种类型正确")
+	var first_config := _context.unit_manager.get_unit_config(first_unit.config_id)
 	_check(
-		detail_combat_exp != null
-			and detail_combat_exp.text == "战斗经验：新兵",
-		"详情以文本显示战斗经验"
+		detail_class != null and first_config != null
+			and detail_class.text == "%s（%s）" % [
+				first_config.display_name,
+				UnitConfig.tier_rank_name(first_config.tier)
+			],
+		"兵种名称与兵种等级正确"
 	)
-	_check(_panel.find_child("DetailLevel", true, false) == null, "详情不再显示数值等级")
-	_check(_panel.find_child("DetailExp", true, false) == null, "详情不再显示经验数值")
-	_check(_panel.find_child("DetailExpProgress", true, false) == null, "详情不再显示经验进度条")
-	_check(_panel.find_child("DetailUnitId", true, false) == null, "详情不再显示内部 ID")
+	_check(
+		detail_combat_exp != null and first_config != null
+			and detail_combat_exp.text == _expected_combat_exp_text(first_unit, first_config),
+		"战斗经验等级与经验进度正确"
+	)
+	_check(
+		detail_wage != null and detail_wage.text == "每日工资：%d" % maxi(0, first_unit.wage),
+		"详情显示该士兵实际工资"
+	)
+	_check(_panel.find_child("DetailUnitClassType", true, false) == null, "删除重复兵种类型行")
+	_check(_panel.find_child("DetailTier", true, false) == null, "兵种等级不另起重复行")
+	_check(_panel.find_child("DetailLevel", true, false) == null, "详情不显示数值等级")
+	_check(_panel.find_child("DetailExp", true, false) == null, "详情不显示独立经验数值行")
+	_check(
+		_panel.find_child("DetailExpProgress", true, false) == null,
+		"详情不重复创建经验进度条"
+	)
 	_check(
 		detail_hp != null and detail_hp.text.contains("%d / %d" % [first_unit.current_hp, first_unit.max_hp]),
 		"HP 显示正确"
 	)
 	_check(detail_attack != null and detail_attack.text.contains(str(first_unit.attack)), "攻击显示正确")
-	_check(detail_interval != null and detail_interval.text.contains("1.20"), "攻击间隔显示正确")
-	_check(detail_speed != null and detail_speed.text.contains("60"), "移动速度显示正确")
-	_check(detail_range != null and detail_range.text.contains("20"), "攻击距离显示正确")
+	_check(
+		detail_interval != null
+			and detail_interval.text.contains("%.2f" % first_unit.attack_interval),
+		"攻击间隔显示正确"
+	)
+	_check(
+		detail_speed != null
+			and detail_speed.text.contains("%.1f" % first_unit.move_speed),
+		"移动速度显示正确"
+	)
+	_check(
+		detail_range != null
+			and detail_range.text.contains("%.1f" % first_unit.attack_range),
+		"攻击距离显示正确"
+	)
 
-	var second_id: String = _player.member_unit_ids[1]
+	var second_id: String = ""
+	for unit_id: String in _player.member_unit_ids:
+		var member := _context.unit_manager.get_unit(unit_id)
+		if member != null and not member.is_player_character:
+			second_id = unit_id
+			break
 	var second_item := _panel.find_child("MemberItem_%s" % second_id, true, false) as PartyMemberItem
-	_check(second_item != null, "第二名士兵列表项存在")
+	_check(second_item != null, "普通士兵列表项存在")
 	if second_item != null:
 		second_item.pressed.emit()
 		await get_tree().process_frame
 		var second_unit := _context.unit_manager.get_unit(second_id)
+		var second_config := _context.unit_manager.get_unit_config(second_unit.config_id)
+		var second_name := second_item.find_child("MemberName", true, false) as Label
 		_check(_panel.get_selected_unit_id() == second_id, "点击后切换选中士兵")
-		_check(detail_name.text == second_unit.display_name, "详情切换到第二名士兵")
+		_check(detail_name.text == second_unit.display_name, "详情切换到选中士兵")
 		_check(second_item.is_selected(), "选中项有选中状态")
+		_check(
+			second_name != null and second_config != null
+				and second_name.text == "%s - %s" % [
+					second_unit.display_name, second_config.display_name
+				],
+			"普通士兵显示姓名 - 兵种"
+		)
 
 	var third_id: String = _player.member_unit_ids[2]
 	var third_item := _panel.find_child("MemberItem_%s" % third_id, true, false) as PartyMemberItem
@@ -212,174 +316,197 @@ func _test_member_list_and_switch() -> void:
 		await get_tree().process_frame
 
 
-func _test_equipment_display() -> void:
+## 面板已移除装备与兵种晋升操作；坐骑管理保留装备/卸下入口。
+func _test_removed_management_controls() -> void:
 	if _panel == null:
 		return
-	var weapon_label := _panel.find_child("DetailEquipment_WEAPON", true, false) as Label
-	var offhand_label := _panel.find_child("DetailEquipment_OFFHAND", true, false) as Label
-	_check(weapon_label != null and weapon_label.text.contains("无"), "空武器槽显示无")
-	_check(offhand_label != null and offhand_label.text.contains("无"), "空副手槽显示无")
-
-	var selected_id: String = _panel.get_selected_unit_id()
 	_check(
-		_context.unit_manager.equip_item(selected_id, "weapon_sword_01"),
-		"数据层装备铁剑"
+		_panel.find_child("DetailEquipmentManagement", true, false) == null,
+		"详情不再显示装备管理区"
+	)
+	_check(
+		_panel.find_child("DetailEquipment_WEAPON", true, false) == null
+			and _panel.find_child("DetailEquipment_OFFHAND", true, false) == null
+			and _panel.find_child("DetailEquipment_HEAD", true, false) == null
+			and _panel.find_child("DetailEquipment_BODY", true, false) == null,
+		"详情不再显示装备槽列表"
+	)
+	_check(
+		_panel.find_child("DetailEquipButton_WEAPON", true, false) == null
+			and _panel.find_child("DetailUnequipButton_WEAPON", true, false) == null,
+		"详情不再提供换装/卸装按钮"
+	)
+	_check(
+		_panel.find_child("DetailMountSection", true, false) != null
+			and _panel.find_child("DetailUnequipMountButton", true, false) != null,
+		"详情保留坐骑分区与卸下坐骑入口"
+	)
+	_check(
+		_panel.find_child("DetailMountOption", true, false) != null
+			and _panel.find_child("DetailEquipMountButton", true, false) != null,
+		"详情提供装备坐骑入口"
+	)
+	_check(
+		_panel.find_child("DetailPromotionSection", true, false) == null
+			and _panel.find_child("DetailPromotionButton", true, false) == null,
+		"详情不再提供兵种晋升入口"
+	)
+
+	# 底层装备系统保持可用：只移除本面板操作入口，不影响数据层与其他界面。
+	var normal_id: String = ""
+	for unit_id: String in _player.member_unit_ids:
+		var candidate := _context.unit_manager.get_unit(unit_id)
+		if candidate != null and not candidate.is_player_character \
+				and not candidate.is_mercenary:
+			normal_id = unit_id
+			break
+	_check(not normal_id.is_empty(), "找到用于数据层回归的普通士兵")
+	if normal_id.is_empty():
+		return
+	var unit := _context.unit_manager.get_unit(normal_id)
+	_check(
+		_context.unit_manager.equip_item(normal_id, "weapon_sword_01"),
+		"数据层装备系统仍然可用"
+	)
+	_check(
+		str(unit.equipment.get("WEAPON", "")) == "weapon_sword_01",
+		"数据层装备写入单位"
+	)
+	_check(
+		_context.unit_manager.unequip_slot_to_holder(
+			normal_id, "WEAPON", _context.player_profile
+		),
+		"数据层卸装系统仍然可用"
 	)
 	_panel.refresh()
-	var detail_attack := _panel.find_child("DetailAttack", true, false) as Label
-	_check(weapon_label.text.contains("铁剑"), "装备槽显示装备名称")
-	_check(weapon_label.text.contains("攻击 +2"), "装备槽显示真实属性加成")
-	_check(detail_attack != null and detail_attack.text.contains("12"), "装备后详情读取最终攻击")
-
-	_check(
-		_context.unit_manager.equip_item(selected_id, "mount_horse_01"),
-		"数据层装备坐骑"
-	)
-	_panel.refresh()
-	var mount_label := _panel.find_child("DetailEquipment_MOUNT", true, false) as Label
-	_check(mount_label != null and mount_label.text.contains("普通战马"), "坐骑槽显示装备名称")
-	var mount_state := _panel.find_child("DetailMountState", true, false) as Label
-	_check(mount_state != null and mount_state.text.contains("骑乘"), "详情显示骑乘状态")
+	await get_tree().process_frame
 
 
-## 普通士兵可在详情面板更换装备；雇佣兵只能查看，装备与坐骑管理必须隐藏。
-func _test_equipment_permissions() -> void:
+## 履历分区必须独立存在，只展示已持久化的真实数据；缺失时显示“暂无记录”。
+func _test_history_section() -> void:
 	if _panel == null:
 		return
-	# _test_equipment_display 已给当前选中单位装备铁剑与坐骑，这里直接沿用。
-	var normal_id: String = _panel.get_selected_unit_id()
-	var normal_unit := _context.unit_manager.get_unit(normal_id)
-	_check(
-		normal_unit != null and not normal_unit.is_mercenary,
-		"普通士兵用于装备权限测试"
-	)
-	if normal_unit == null:
+	var normal_id: String = ""
+	for unit_id: String in _player.member_unit_ids:
+		var candidate := _context.unit_manager.get_unit(unit_id)
+		if candidate != null and not candidate.is_player_character:
+			normal_id = unit_id
+			break
+	_check(not normal_id.is_empty(), "找到用于履历测试的士兵")
+	if normal_id.is_empty():
 		return
+	await _select_member(normal_id)
 
-	var lock_label := _panel.find_child(
-		"DetailMercenaryEquipmentLock", true, false
+	var history := _panel.find_child("DetailHistory", true, false) as Label
+	var history_section := _panel.find_child(
+		"DetailHistorySection", true, false
+	) as VBoxContainer
+	var history_title := _panel.find_child(
+		"DetailHistoryTitle", true, false
 	) as Label
-	var management := _panel.find_child(
-		"DetailEquipmentManagement", true, false
-	) as VBoxContainer
-	var mount_section := _panel.find_child(
-		"DetailMountSection", true, false
-	) as VBoxContainer
-	_check(lock_label != null and not lock_label.visible, "普通士兵不显示雇佣兵锁定提示")
-	_check(management != null and management.visible, "普通士兵显示装备管理")
-	_check(mount_section != null and mount_section.visible, "普通士兵显示坐骑管理")
+	_check(history_section != null and history_section.visible, "详情存在独立的士兵履历分区")
+	_check(history_title != null and history_title.text == "士兵履历", "履历分区标题正确")
+	_check(history != null, "履历分区包含文本")
+	if history == null:
+		return
+	# 初始测试单位没有真实征召记录：显示“暂无记录”，不伪造历史。
+	_check(history.text == "暂无记录。", "缺少履历数据时显示暂无记录")
 
-	# 先卸下当前武器，保证后面的“更换”一定产生一次真实写入。
-	var weapon_id: String = str(normal_unit.equipment.get("WEAPON", ""))
-	if not weapon_id.is_empty():
-		var unequip_button := _panel.find_child(
-			"DetailUnequipButton_WEAPON", true, false
-		) as Button
-		_check(unequip_button != null and not unequip_button.disabled, "普通士兵可卸下武器")
-		var stock_before: int = _context.player_profile.get_item_count(weapon_id)
-		if unequip_button != null:
-			unequip_button.pressed.emit()
-			await get_tree().process_frame
-		_check(not normal_unit.equipment.has("WEAPON"), "UI 卸下装备写入单位数据")
+	var settlement := _first_settlement()
+	_check(settlement != null, "找到用于履历测试的地点")
+	if settlement == null:
+		return
+	var unit := _context.unit_manager.get_unit(normal_id)
+	var saved_world_time: float = TimeManager.world_elapsed_seconds
+	TimeManager.world_elapsed_seconds = 48.0 * 10.0
+	unit.joined_at_game_time = 48.0 * 9.0
+	unit.recruit_source = "fief_recruitment"
+	unit.recruit_settlement_id = settlement.settlement_id
+	unit.battles_participated = 16
+	unit.kills = 20
+	_panel.refresh()
+	await get_tree().process_frame
+	await _select_member(normal_id)
+	_check(history_section.visible, "有履历数据时显示履历分区")
+	_check(history.text.contains(unit.display_name), "履历包含士兵姓名")
+	_check(history.text.contains(settlement.display_name), "履历包含真实征召地点")
+	_check(history.text.contains("采邑士兵"), "履历包含征召来源类型")
+	_check(history.text.contains("跟随你1天"), "履历包含跟随玩家天数")
+	_check(history.text.contains("参与战斗16场"), "履历包含参战场次")
+	_check(history.text.contains("击杀敌方士兵20人"), "履历包含击杀数")
+	_check(not history.text.contains("settlement_"), "履历不暴露内部地点 ID")
+
+	# 切换到另一名士兵时不能读取到上一名士兵的履历。
+	var other_id: String = ""
+	for unit_id: String in _player.member_unit_ids:
+		if unit_id == normal_id:
+			continue
+		var candidate := _context.unit_manager.get_unit(unit_id)
+		if candidate != null:
+			other_id = unit_id
+			break
+	if not other_id.is_empty():
+		await _select_member(other_id)
 		_check(
-			_context.player_profile.get_item_count(weapon_id) == stock_before + 1,
-			"卸下装备返还玩家背包"
+			not history.text.contains("参与战斗16场")
+				and not history.text.contains("击杀敌方士兵20人"),
+			"切换士兵后履历不串位"
 		)
 
-	var option := _panel.find_child(
-		"DetailEquipOption_WEAPON", true, false
-	) as OptionButton
-	var equip_button := _panel.find_child(
-		"DetailEquipButton_WEAPON", true, false
-	) as Button
-	_check(option != null and equip_button != null, "普通士兵存在换装控件")
-	var chosen_id: String = ""
-	if option != null:
-		for index: int in range(option.item_count):
-			var metadata: Variant = option.get_item_metadata(index)
-			if metadata is String and not (metadata as String).is_empty():
-				option.select(index)
-				chosen_id = metadata
-				break
-	_check(not chosen_id.is_empty(), "背包中有可更换武器")
-	if chosen_id.is_empty() or equip_button == null:
-		return
-	var selected_stock_before: int = _context.player_profile.get_item_count(chosen_id)
-	equip_button.pressed.emit()
-	await get_tree().process_frame
-	_check(
-		str(normal_unit.equipment.get("WEAPON", "")) == chosen_id,
-		"UI 更换装备写入单位数据"
-	)
-	_check(
-		_context.player_profile.get_item_count(chosen_id) == selected_stock_before - 1,
-		"更换装备从玩家背包扣除"
-	)
-
-	# 招募一名雇佣兵，验证其详情页面的装备管理被锁定。
-	var manager: MercenaryManager = _context.mercenary_manager
-	var town := _find_settlement(WorldInitializer.BURKNANIA_TOWN_NAME)
-	_check(town != null, "找到用于招募的城市")
-	if town == null:
-		return
-	var stationed: Array[MercenaryData] = manager.get_stationed_mercenaries(
-		town.settlement_id
-	)
-	_check(not stationed.is_empty(), "城市酒馆有驻留雇佣兵")
-	if stationed.is_empty():
-		return
-	var result: Dictionary = manager.recruit_mercenary_for_player(
-		stationed[0].mercenary_id,
-		town.settlement_id,
-		_context.player_profile,
-		_context.player_party_id
-	)
-	_check(bool(result.get("success", false)), "测试准备：雇佣兵加入玩家部队")
-	var mercenary_unit_id: String = str(result.get("unit_id", ""))
-	if mercenary_unit_id.is_empty():
-		return
+	# 恢复测试数据，避免影响后续排序与预览测试。
+	unit.joined_at_game_time = 0.0
+	unit.recruit_source = ""
+	unit.recruit_settlement_id = ""
+	unit.battles_participated = 0
+	unit.kills = 0
+	TimeManager.world_elapsed_seconds = saved_world_time
 	_panel.refresh()
 	await get_tree().process_frame
-	var mercenary_item := _panel.find_child(
-		"MemberItem_%s" % mercenary_unit_id, true, false
-	) as PartyMemberItem
-	_check(mercenary_item != null, "雇佣兵出现在成员列表")
-	if mercenary_item == null:
-		return
-	mercenary_item.pressed.emit()
-	await get_tree().process_frame
+	await _select_member(normal_id)
+	_check(history.text == "暂无记录。", "清除数据后不保留虚构履历")
 
-	var mercenary_unit := _context.unit_manager.get_unit(mercenary_unit_id)
-	_check(mercenary_unit != null and mercenary_unit.is_mercenary, "雇佣兵身份显式记录")
-	_check(mercenary_unit != null and not mercenary_unit.can_manage_equipment(),
-		"雇佣兵在当前实现中禁止管理装备")
-	lock_label = _panel.find_child(
-		"DetailMercenaryEquipmentLock", true, false
-	) as Label
-	management = _panel.find_child(
-		"DetailEquipmentManagement", true, false
-	) as VBoxContainer
-	mount_section = _panel.find_child(
-		"DetailMountSection", true, false
-	) as VBoxContainer
-	_check(lock_label != null and lock_label.visible, "雇佣兵显示装备锁定提示")
-	_check(management != null and not management.visible, "雇佣兵隐藏装备管理")
-	_check(mount_section != null and not mount_section.visible, "雇佣兵隐藏坐骑管理")
-	_check(
-		_panel.find_child("DetailEquipButton_WEAPON", true, false) == null,
-		"雇佣兵没有更换装备按钮"
-	)
-	_check(
-		_panel.find_child("DetailUnequipButton_WEAPON", true, false) == null,
-		"雇佣兵没有卸下装备按钮"
-	)
-	# 数据层也必须拒绝，不能只靠隐藏 UI。
-	_check(
-		not _context.unit_manager.unequip_slot_to_holder(
-			mercenary_unit_id, "WEAPON", _context.player_profile
-		),
-		"数据层拒绝雇佣兵卸下装备"
-	)
+
+func _select_member(unit_id: String) -> void:
+	var item := _panel.find_child(
+		"MemberItem_%s" % unit_id, true, false
+	) as PartyMemberItem
+	if item != null:
+		item.pressed.emit()
+		await get_tree().process_frame
+
+
+func _first_settlement() -> SettlementData:
+	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
+		if settlement != null:
+			return settlement
+	return null
+
+
+func _expected_class_counts() -> Dictionary:
+	var result := {"infantry": 0, "ranged": 0, "cavalry": 0}
+	for unit_id: String in _player.member_unit_ids:
+		var unit := _context.unit_manager.get_unit(unit_id)
+		if unit == null:
+			continue
+		var config := _context.unit_manager.get_unit_config(unit.config_id)
+		if config == null:
+			continue
+		match config.unit_class:
+			UnitConfig.UnitClass.RANGED:
+				result["ranged"] += 1
+			UnitConfig.UnitClass.CAVALRY:
+				result["cavalry"] += 1
+			_:
+				result["infantry"] += 1
+	return result
+
+
+func _expected_combat_exp_text(unit: UnitData, config: UnitConfig) -> String:
+	var tier_name := CombatExperience.tier_name_for_level(unit.level)
+	var required: int = config.exp_to_next_level(unit.level)
+	if required <= 0:
+		return "%s（EXP：已满级）" % tier_name
+	return "%s（EXP：%d/%d）" % [tier_name, maxi(0, unit.exp), required]
 
 
 func _test_preview() -> void:
@@ -544,6 +671,211 @@ func _test_preview() -> void:
 		preview.get_horse_visual().get_child_count() == horse_child_count,
 		"反复切换不累积马匹预览节点"
 	)
+
+
+## 列表排序：玩家固定首位，其余按经验/等级独立升降序；
+## 排序只改变显示顺序，操作仍按 unit_id 绑定，成员数据顺序不变。
+func _test_member_sorting() -> void:
+	if _panel == null:
+		return
+	var sort_option := _panel.find_child(
+		"PartySortModeOption", true, false
+	) as OptionButton
+	var direction_button := _panel.find_child(
+		"PartySortDirectionButton", true, false
+	) as Button
+	_check(sort_option != null and direction_button != null, "士兵列表存在排序方式与方向控件")
+	if sort_option == null or direction_button == null:
+		return
+
+	var player_id: String = ""
+	var original_ids: Array[String] = _player.member_unit_ids.duplicate()
+	var non_player_ids: Array[String] = []
+	for unit_id: String in original_ids:
+		var unit := _context.unit_manager.get_unit(unit_id)
+		if unit == null:
+			continue
+		if unit.is_player_character:
+			player_id = unit_id
+		else:
+			non_player_ids.append(unit_id)
+	_check(not player_id.is_empty(), "排序测试找到玩家角色")
+	_check(non_player_ids.size() >= 3, "排序测试需要至少三名普通士兵")
+	if player_id.is_empty() or non_player_ids.size() < 3:
+		return
+
+	var player_unit := _context.unit_manager.get_unit(player_id)
+	if player_unit != null:
+		# 玩家数值最低，确保“固定首位”不是碰巧按数值排到第一。
+		player_unit.exp = 0
+		player_unit.level = 1
+
+	var tier_config_ids: Array[String] = [
+		"infantry_militia", "infantry_trained", "infantry_veteran"
+	]
+	var original_configs: Dictionary = {}
+	var region_by_id: Dictionary = {}
+	for index: int in range(non_player_ids.size()):
+		var unit := _context.unit_manager.get_unit(non_player_ids[index])
+		if unit == null:
+			continue
+		original_configs[unit.unit_id] = unit.config_id
+		unit.exp = (index + 1) * 100
+		# 兵种等级与经验无关；循环使用 1/2/3 级配置验证独立排序。
+		var config_id: String = tier_config_ids[index % tier_config_ids.size()]
+		unit.config_id = config_id
+		var config := _context.unit_manager.get_unit_config(config_id)
+		region_by_id[unit.unit_id] = config.tier if config != null else 0
+	_panel.refresh()
+	await get_tree().process_frame
+
+	var expected_exp_asc: Array[String] = non_player_ids.duplicate()
+	var expected_exp_desc: Array[String] = non_player_ids.duplicate()
+	expected_exp_desc.reverse()
+	var expected_tier_asc := _expected_order(non_player_ids, region_by_id, false)
+	var expected_tier_desc := _expected_order(non_player_ids, region_by_id, true)
+
+	sort_option.item_selected.emit(0)
+	if _panel.is_sort_descending():
+		direction_button.pressed.emit()
+	_check(
+		_panel.get_sort_mode() == PartyPanel.SortMode.EXPERIENCE
+			and not _panel.is_sort_descending(),
+		"按经验升序状态明确"
+	)
+	_check_displayed_order(player_id, expected_exp_asc, "按经验升序")
+
+	direction_button.pressed.emit()
+	_check(_panel.is_sort_descending(), "方向按钮切换为降序")
+	_check_displayed_order(player_id, expected_exp_desc, "按经验降序")
+
+	sort_option.item_selected.emit(1)
+	_check(_panel.get_sort_mode() == PartyPanel.SortMode.LEVEL, "切换为按兵种等级排序")
+	_check_displayed_order(player_id, expected_tier_desc, "按兵种等级降序")
+	direction_button.pressed.emit()
+	_check_displayed_order(player_id, expected_tier_asc, "按兵种等级升序")
+	_check(
+		_player.member_unit_ids == original_ids,
+		"排序不修改 PartyData 成员顺序与成员列表"
+	)
+
+	# 兵种等级变化后立即重建列表；玩家仍然固定在首位。
+	var changed_id: String = non_player_ids[0]
+	var changed_unit := _context.unit_manager.get_unit(changed_id)
+	if changed_unit != null:
+		changed_unit.config_id = "infantry_veteran"
+	_panel.refresh()
+	await get_tree().process_frame
+	sort_option.item_selected.emit(1)
+	if not _panel.is_sort_descending():
+		direction_button.pressed.emit()
+	var displayed_after_change := _panel.get_displayed_member_ids()
+	_check(
+		displayed_after_change.size() > 1
+			and displayed_after_change[1] == changed_id,
+		"兵种等级变化后排序立即反映新配置"
+	)
+	_check(displayed_after_change[0] == player_id, "数值变化后玩家仍固定首位")
+
+	# 相同兵种等级/经验时保持原成员顺序，不随机跳动。
+	for unit_id: String in non_player_ids:
+		var unit := _context.unit_manager.get_unit(unit_id)
+		if unit != null:
+			unit.exp = 500
+			unit.config_id = "infantry_militia"
+	_panel.refresh()
+	await get_tree().process_frame
+	sort_option.item_selected.emit(0)
+	if _panel.is_sort_descending():
+		direction_button.pressed.emit()
+	_check_displayed_order(player_id, expected_exp_asc, "相同经验保持原成员顺序")
+
+	# 点击排序后的某个条目仍按 unit_id 选中，不会误操作其他士兵。
+	var target_id: String = expected_exp_asc[1]
+	var target_item := _panel.find_child(
+		"MemberItem_%s" % target_id, true, false
+	) as PartyMemberItem
+	_check(target_item != null, "排序后目标士兵条目存在")
+	if target_item != null:
+		target_item.pressed.emit()
+		await get_tree().process_frame
+		_check(_panel.get_selected_unit_id() == target_id, "排序后点击按士兵 ID 正确选中")
+	_check(
+		_player.member_unit_ids == original_ids,
+		"排序后操作不修改部队成员顺序"
+	)
+
+	# 成员移除/重新加入后列表刷新，不保留旧条目。
+	var removed_id: String = non_player_ids[-1]
+	_check(
+		_context.party_manager.remove_member(_player.party_id, removed_id),
+		"测试准备：移除一名普通士兵"
+	)
+	_panel.refresh()
+	await get_tree().process_frame
+	_check(
+		_panel.find_child("MemberItem_%s" % removed_id, true, false) == null,
+		"成员移除后从排序列表消失"
+	)
+	_check(
+		_context.party_manager.add_member(_player.party_id, removed_id),
+		"测试准备：重新加入该士兵"
+	)
+	_panel.refresh()
+	await get_tree().process_frame
+	_check(
+		_panel.find_child("MemberItem_%s" % removed_id, true, false) != null,
+		"成员重新加入后回到排序列表"
+	)
+
+	# 恢复测试修改的兵种配置，避免影响后续断言。
+	for unit_id_value: Variant in original_configs:
+		var unit := _context.unit_manager.get_unit(str(unit_id_value))
+		if unit != null:
+			unit.config_id = str(original_configs[unit_id_value])
+	_panel.refresh()
+
+
+## 测试侧稳定排序：metric 降/升序，同值按原成员顺序，再按 unit_id。
+func _expected_order(
+	ids: Array[String], metric_by_id: Dictionary, descending: bool
+) -> Array[String]:
+	var entries: Array[Dictionary] = []
+	for index: int in range(ids.size()):
+		entries.append({
+			"id": ids[index],
+			"index": index,
+			"metric": int(metric_by_id.get(ids[index], 0)),
+		})
+	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var metric_a: int = int(a.get("metric", 0))
+		var metric_b: int = int(b.get("metric", 0))
+		if metric_a != metric_b:
+			return metric_a > metric_b if descending else metric_a < metric_b
+		var index_a: int = int(a.get("index", 0))
+		var index_b: int = int(b.get("index", 0))
+		if index_a != index_b:
+			return index_a < index_b
+		return str(a.get("id", "")) < str(b.get("id", ""))
+	)
+	var result: Array[String] = []
+	for entry: Dictionary in entries:
+		result.append(str(entry.get("id", "")))
+	return result
+
+
+func _check_displayed_order(
+	player_id: String, expected_non_player: Array[String], label: String
+) -> void:
+	var displayed := _panel.get_displayed_member_ids()
+	_check(
+		not displayed.is_empty() and displayed[0] == player_id,
+		"%s时玩家角色固定第一位" % label
+	)
+	var actual_non_player: Array[String] = []
+	for index: int in range(1, displayed.size()):
+		actual_non_player.append(displayed[index])
+	_check(actual_non_player == expected_non_player, "%s顺序正确" % label)
 
 
 func _test_invalid_member_reference() -> void:

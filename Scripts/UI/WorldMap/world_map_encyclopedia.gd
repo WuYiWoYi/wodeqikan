@@ -56,6 +56,12 @@ var _location_filters: Dictionary = {
 	"castle": true,
 	"village": true,
 }
+## 人物类型筛选状态；默认三类全部勾选。统治者只归统治者，不重复归入贵族。
+var _people_filters: Dictionary = {
+	"ruler": true,
+	"noble": true,
+	"headman": true,
+}
 
 
 func _ready() -> void:
@@ -87,6 +93,7 @@ func open() -> void:
 	_history.clear()
 	_signature = ""
 	_location_filters = {"town": true, "castle": true, "village": true}
+	_people_filters = {"ruler": true, "noble": true, "headman": true}
 	_panel.visible = true
 	_dim.visible = true
 	_refresh(true)
@@ -261,30 +268,36 @@ func _on_settlement_pressed(settlement_id: String) -> void:
 	_navigate("settlement", "", "", settlement_id)
 
 
-func _on_person_pressed(noble_id: String) -> void:
-	if _selected_person_id == noble_id:
+func _on_person_pressed(person_id: String) -> void:
+	if _selected_person_id == person_id:
 		return
-	_selected_person_id = noble_id
+	_selected_person_id = person_id
 	# 仅重建左右两栏，保留列表滚动位置。
 	var scroll_value: int = _entry_scroll.scroll_vertical if _entry_scroll != null else 0
+	var previous_target := _active_list
+	_active_list = _entry_list
 	_clear_children(_entry_list)
 	_build_people_entries()
 	if _entry_scroll != null:
 		_entry_scroll.scroll_vertical = scroll_value
-	var previous_target := _active_list
 	_active_list = _detail_list
 	_clear_children(_detail_list)
-	_build_person_detail(noble_id)
+	_build_person_detail(person_id)
 	_active_list = previous_target
+	# 本次选择已经即时渲染；同步签名，避免下一帧整页重建并释放控件引用。
+	_signature = _build_signature()
 
 
 func _on_location_filter_toggled(pressed: bool, filter_key: String) -> void:
 	_location_filters[filter_key] = pressed
 	var scroll_value: int = _entry_scroll.scroll_vertical if _entry_scroll != null else 0
+	var previous_target := _active_list
+	_active_list = _entry_list
 	_clear_children(_entry_list)
 	_build_location_entries()
 	if _entry_scroll != null:
 		_entry_scroll.scroll_vertical = scroll_value
+	_active_list = previous_target
 
 
 func _refresh(force: bool) -> void:
@@ -332,7 +345,7 @@ func _refresh(force: bool) -> void:
 ## 按视图切换三栏可见性：地点/人物使用左列表 + 右详情，其余沿用单栏条目页。
 func _configure_columns() -> void:
 	var split_view: bool = _view in ["locations", "settlement", "people"]
-	var show_filter: bool = _view in ["locations", "settlement"]
+	var show_filter: bool = _view in ["locations", "settlement", "people"]
 	_filter_column.visible = show_filter
 	_detail_scroll.visible = split_view
 	if split_view:
@@ -353,7 +366,10 @@ func _clear_children(container: VBoxContainer) -> void:
 
 func _build_signature() -> String:
 	var parts: Array[String] = [
-		_view, _kingdom_id, _house_id, _settlement_id,
+		_view, _kingdom_id, _house_id, _settlement_id, _selected_person_id,
+		str(_people_filters.get("ruler", true)),
+		str(_people_filters.get("noble", true)),
+		str(_people_filters.get("headman", true)),
 	]
 	for kingdom: KingdomData in _context.kingdom_manager.get_all_kingdoms():
 		parts.append("kingdom:%s;%s;%s;%s;%s" % [
@@ -369,9 +385,10 @@ func _build_signature() -> String:
 		for noble: NobleData in _context.house_manager.get_house_nobles(
 			house.house_id, true
 		):
-			parts.append("noble:%s;%s;%s;%s;%s" % [
+			parts.append("noble:%s;%s;%s;%s;%s;%d" % [
 				noble.lord_id, noble.display_name, str(noble.alive),
 				str(noble.rank), noble.party_id,
+				_context.relationship_manager.get_relationship(noble.lord_id),
 			])
 		for settlement: SettlementData in _context.house_manager.get_house_settlements(
 			house.house_id
@@ -380,13 +397,23 @@ func _build_signature() -> String:
 				settlement.settlement_id, settlement.owner_house_id
 			])
 	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
-		parts.append("settlement:%s;%s;%d;%s;%s;%d;%d;%d;%d" % [
+		parts.append("settlement:%s;%s;%d;%s;%s;%d;%.1f;%s;%d" % [
 			settlement.settlement_id, settlement.display_name,
 			int(settlement.settlement_type), settlement.owner_house_id,
 			settlement.family_id,
 			settlement.population, settlement.prosperity,
-			settlement.tax_income_per_day, settlement.fief_recruitment_stock,
+			GoldUtils.format(settlement.tax_income_per_day),
+			settlement.fief_recruitment_stock,
 		])
+		if settlement.village_elder != null:
+			var elder := settlement.village_elder
+			parts.append("elder:%s;%s;%s;%s;%d" % [
+				elder.elder_id, elder.display_name, elder.village_id,
+				str(elder.alive),
+				_context.relationship_manager.get_village_elder_relationship(
+					elder.elder_id
+				),
+			])
 	for party: PartyData in _context.party_manager.get_all_parties():
 		if party == null:
 			continue
@@ -407,37 +434,171 @@ func _build_home() -> void:
 	_title.text = "百科"
 	_subtitle.text = "选择王国、家族、地点或人物分类，再查看对应条目。"
 	_add_label("一级分类", 18)
+	var grid := GridContainer.new()
+	grid.name = "EncyclopediaCategoryGrid"
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	_active_list.add_child(grid)
 	_add_category_button(
+		grid,
 		"王国（%d）" % _context.kingdom_manager.get_all_kingdoms().size(),
 		"EncyclopediaCategory_Kingdoms",
-		"kingdoms"
+		"kingdoms",
+		"kingdom"
 	)
 	_add_category_button(
+		grid,
 		"家族（%d）" % _context.house_manager.get_all_houses().size(),
 		"EncyclopediaCategory_Houses",
-		"houses"
+		"houses",
+		"house"
 	)
 	_add_category_button(
+		grid,
 		"地点（%d）" % _context.settlement_manager.get_all_settlements().size(),
 		"EncyclopediaCategory_Locations",
-		"locations"
+		"locations",
+		"location"
 	)
 	_add_category_button(
-		"人物（%d）" % _collect_people().size(),
+		grid,
+		"人物（%d）" % _collect_person_entries().size(),
 		"EncyclopediaCategory_People",
+		"people",
 		"people"
 	)
 
 
 func _add_category_button(
-	text: String, node_name: String, view: String
+	grid: GridContainer,
+	text: String,
+	node_name: String,
+	view: String,
+	icon_kind: String
 ) -> void:
 	var button := MapUiKitScript.make_button(text, node_name)
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.custom_minimum_size = Vector2(0.0, 48.0)
-	button.add_theme_font_size_override("font_size", 17)
+	button.custom_minimum_size = Vector2(0.0, 92.0)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size", 18)
+	button.icon = _make_category_icon(icon_kind)
+	button.expand_icon = false
+	button.add_theme_constant_override("icon_max_width", 64)
+	button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	button.pressed.connect(_on_category_pressed.bind(view))
-	_active_list.add_child(button)
+	grid.add_child(button)
+
+
+## 一级分类临时插图：优先复用人物剪影/家族徽章，其余绘制简单几何占位图。
+## 所有图标都作为 Button.icon 显示，不形成独立点击区域，也不遮挡文字。
+func _make_category_icon(kind: String) -> Texture2D:
+	match kind:
+		"people":
+			var silhouette := _load_texture("res://art/我的骑砍临时美术/人影子.png")
+			if silhouette != null:
+				return silhouette
+		"house", "kingdom":
+			var house := _first_house()
+			if house != null:
+				var badge := _house_icon_texture(house)
+				if badge != null:
+					return badge
+	return _make_geometric_category_icon(kind)
+
+
+func _load_texture(path: String) -> Texture2D:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
+
+
+func _first_house() -> HouseData:
+	if _context == null or _context.house_manager == null:
+		return null
+	var houses: Array[HouseData] = _context.house_manager.get_all_houses()
+	houses.sort_custom(func(a: HouseData, b: HouseData) -> bool:
+		return a.house_id < b.house_id
+	)
+	return houses[0] if not houses.is_empty() else null
+
+
+func _make_geometric_category_icon(kind: String) -> Texture2D:
+	var image := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.0, 0.0, 0.0, 0.0))
+	var gold := Color("#d8b566")
+	var dark := Color("#6d5832")
+	match kind:
+		"kingdom":
+			# 王冠：底座 + 三个尖角。
+			image.fill_rect(Rect2i(12, 42, 40, 10), gold)
+			_fill_icon_triangle(image, Vector2i(12, 42), Vector2i(20, 42), Vector2i(16, 20), gold)
+			_fill_icon_triangle(image, Vector2i(26, 42), Vector2i(38, 42), Vector2i(32, 14), gold)
+			_fill_icon_triangle(image, Vector2i(44, 42), Vector2i(52, 42), Vector2i(48, 20), gold)
+			image.fill_rect(Rect2i(12, 50, 40, 3), dark)
+		"house":
+			# 盾徽：上宽下尖。
+			image.fill_rect(Rect2i(16, 12, 32, 22), gold)
+			_fill_icon_triangle(image, Vector2i(16, 34), Vector2i(48, 34), Vector2i(32, 54), gold)
+			image.fill_rect(Rect2i(30, 16, 4, 28), dark)
+			image.fill_rect(Rect2i(22, 24, 20, 4), dark)
+		"location":
+			# 城镇：主楼 + 两侧塔楼 + 屋顶。
+			image.fill_rect(Rect2i(14, 30, 36, 22), gold)
+			image.fill_rect(Rect2i(10, 22, 10, 30), gold)
+			image.fill_rect(Rect2i(44, 22, 10, 30), gold)
+			_fill_icon_triangle(image, Vector2i(8, 22), Vector2i(22, 22), Vector2i(15, 10), gold)
+			_fill_icon_triangle(image, Vector2i(42, 22), Vector2i(56, 22), Vector2i(49, 10), gold)
+			_fill_icon_triangle(image, Vector2i(14, 30), Vector2i(50, 30), Vector2i(32, 16), gold)
+			image.fill_rect(Rect2i(28, 40, 8, 12), dark)
+		_:
+			# 人物：头 + 肩部剪影。
+			_fill_icon_circle(image, Vector2i(32, 22), 10, gold)
+			_fill_icon_triangle(image, Vector2i(14, 56), Vector2i(50, 56), Vector2i(32, 34), gold)
+			image.fill_rect(Rect2i(18, 52, 28, 4), dark)
+	return ImageTexture.create_from_image(image)
+
+
+func _fill_icon_triangle(
+	image: Image, a: Vector2i, b: Vector2i, c: Vector2i, color: Color
+) -> void:
+	var min_x: int = mini(a.x, mini(b.x, c.x))
+	var max_x: int = maxi(a.x, maxi(b.x, c.x))
+	var min_y: int = mini(a.y, mini(b.y, c.y))
+	var max_y: int = maxi(a.y, maxi(b.y, c.y))
+	for y: int in range(maxi(0, min_y), mini(image.get_height(), max_y + 1)):
+		for x: int in range(maxi(0, min_x), mini(image.get_width(), max_x + 1)):
+			var point := Vector2(float(x) + 0.5, float(y) + 0.5)
+			if _point_in_triangle(point, Vector2(a), Vector2(b), Vector2(c)):
+				image.set_pixel(x, y, color)
+
+
+func _point_in_triangle(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
+	var d1: float = _edge_sign(p, a, b)
+	var d2: float = _edge_sign(p, b, c)
+	var d3: float = _edge_sign(p, c, a)
+	var has_negative: bool = d1 < 0.0 or d2 < 0.0 or d3 < 0.0
+	var has_positive: bool = d1 > 0.0 or d2 > 0.0 or d3 > 0.0
+	return not (has_negative and has_positive)
+
+
+func _edge_sign(p: Vector2, a: Vector2, b: Vector2) -> float:
+	return (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y)
+
+
+func _fill_icon_circle(
+	image: Image, center: Vector2i, radius: int, color: Color
+) -> void:
+	for y: int in range(maxi(0, center.y - radius), mini(
+		image.get_height(), center.y + radius + 1
+	)):
+		for x: int in range(maxi(0, center.x - radius), mini(
+			image.get_width(), center.x + radius + 1
+		)):
+			var delta := Vector2(float(x - center.x), float(y - center.y))
+			if delta.length_squared() <= float(radius * radius):
+				image.set_pixel(x, y, color)
 
 
 func _build_kingdom_list() -> void:
@@ -618,40 +779,127 @@ func _add_location_row(settlement: SettlementData) -> void:
 
 func _build_people_view() -> void:
 	_title.text = "百科 · 人物"
-	_subtitle.text = "人物条目：收录当前世界的贵族与重要 NPC；点击列表查看详情。"
+	_subtitle.text = "人物条目：可按统治者、贵族、头人筛选；点击列表查看详情。"
+	_build_people_filter()
+	_active_list = _entry_list
 	_build_people_entries()
 	_active_list = _detail_list
 	_build_person_detail(_resolve_selected_person())
 
 
+func _build_people_filter() -> void:
+	var heading := MapUiKitScript.make_label("人物类型", 16)
+	_filter_column.add_child(heading)
+	_add_people_filter_checkbox("统治者", "ruler", "EncyclopediaFilterRuler")
+	_add_people_filter_checkbox("贵族", "noble", "EncyclopediaFilterNoble")
+	_add_people_filter_checkbox("头人", "headman", "EncyclopediaFilterHeadman")
+	var hint := MapUiKitScript.make_label(
+		"可同时勾选多个类别，取消勾选后列表实时更新。", 12
+	)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_color_override("font_color", COLOR_MUTED)
+	_filter_column.add_child(hint)
+
+
+func _add_people_filter_checkbox(
+	label_text: String, key: String, node_name: String
+) -> void:
+	var checkbox := CheckBox.new()
+	checkbox.name = node_name
+	checkbox.text = label_text
+	checkbox.button_pressed = bool(_people_filters.get(key, true))
+	checkbox.focus_mode = Control.FOCUS_NONE
+	checkbox.toggled.connect(
+		func(pressed: bool) -> void: _on_people_filter_toggled(pressed, key)
+	)
+	_filter_column.add_child(checkbox)
+
+
+func _on_people_filter_toggled(pressed: bool, filter_key: String) -> void:
+	_people_filters[filter_key] = pressed
+	var scroll_value: int = _entry_scroll.scroll_vertical if _entry_scroll != null else 0
+	var previous_target := _active_list
+	_active_list = _entry_list
+	_clear_children(_entry_list)
+	_build_people_entries()
+	if _entry_scroll != null:
+		_entry_scroll.scroll_vertical = scroll_value
+	var selected_id: String = _resolve_selected_person()
+	_active_list = _detail_list
+	_clear_children(_detail_list)
+	_build_person_detail(selected_id)
+	_active_list = previous_target
+	# 筛选已经即时更新列表；同步签名，避免下一帧整页重建导致筛选项重建。
+	_signature = _build_signature()
+
+
 func _build_people_entries() -> void:
-	var people: Array[NobleData] = _collect_people()
-	for noble: NobleData in people:
-		_add_person_row(noble)
+	var people: Array[Dictionary] = _collect_person_entries()
+	if people.is_empty():
+		_add_label("没有符合筛选条件的人物。", 14)
+		return
+	for entry: Dictionary in people:
+		_add_person_row(entry)
 
 
-func _collect_people() -> Array[NobleData]:
-	var people: Array[NobleData] = []
-	if _context == null or _context.noble_manager == null:
-		return people
-	for noble: NobleData in _context.noble_manager.get_all_nobles():
-		if noble == null or noble.is_player_lord or not noble.alive:
-			continue
-		people.append(noble)
-	people.sort_custom(_person_sort)
-	return people
+## 统一人物条目：贵族与村庄头人都通过稳定 ID 映射为只读字典，不复制人物数据。
+## 筛选只读取真实身份字段（is_king / 头人数据），不按姓名或显示文本判断。
+func _collect_person_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if _context == null:
+		return entries
+	if _context.noble_manager != null:
+		for noble: NobleData in _context.noble_manager.get_all_nobles():
+			if noble == null or noble.is_player_lord or not noble.alive:
+				continue
+			var category: String = "ruler" if noble.is_king else "noble"
+			if not bool(_people_filters.get(category, true)):
+				continue
+			entries.append({
+				"id": noble.lord_id,
+				"kind": "noble",
+				"noble": noble,
+				"category": category,
+				"priority": _person_priority(noble),
+				"sort_rank": int(noble.rank),
+				"name": noble.display_name,
+			})
+	if bool(_people_filters.get("headman", true)) and _context.settlement_manager != null:
+		for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
+			if settlement == null \
+					or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+				continue
+			var elder := settlement.village_elder
+			if elder == null or not elder.alive or elder.elder_id.is_empty():
+				continue
+			entries.append({
+				"id": elder.elder_id,
+				"kind": "headman",
+				"elder": elder,
+				"settlement": settlement,
+				"category": "headman",
+				"priority": 3,
+				"sort_rank": 0,
+				"name": elder.display_name,
+			})
+	entries.sort_custom(_person_entry_sort)
+	return entries
 
 
-func _person_sort(a: NobleData, b: NobleData) -> bool:
-	var priority_a: int = _person_priority(a)
-	var priority_b: int = _person_priority(b)
+func _person_entry_sort(a: Dictionary, b: Dictionary) -> bool:
+	var priority_a: int = int(a.get("priority", 9))
+	var priority_b: int = int(b.get("priority", 9))
 	if priority_a != priority_b:
 		return priority_a < priority_b
-	if int(a.rank) != int(b.rank):
-		return int(a.rank) > int(b.rank)
-	if a.display_name == b.display_name:
-		return a.lord_id < b.lord_id
-	return a.display_name < b.display_name
+	var rank_a: int = int(a.get("sort_rank", 0))
+	var rank_b: int = int(b.get("sort_rank", 0))
+	if rank_a != rank_b:
+		return rank_a > rank_b
+	var name_a: String = str(a.get("name", ""))
+	var name_b: String = str(b.get("name", ""))
+	if name_a == name_b:
+		return str(a.get("id", "")) < str(b.get("id", ""))
+	return name_a < name_b
 
 
 func _person_priority(noble: NobleData) -> int:
@@ -663,21 +911,23 @@ func _person_priority(noble: NobleData) -> int:
 
 
 func _resolve_selected_person() -> String:
-	var people: Array[NobleData] = _collect_people()
+	var people: Array[Dictionary] = _collect_person_entries()
 	if people.is_empty():
 		_selected_person_id = ""
 		return ""
-	for noble: NobleData in people:
-		if noble.lord_id == _selected_person_id:
+	for entry: Dictionary in people:
+		if str(entry.get("id", "")) == _selected_person_id:
 			return _selected_person_id
-	_selected_person_id = people[0].lord_id
+	_selected_person_id = str(people[0].get("id", ""))
 	return _selected_person_id
 
 
-func _add_person_row(noble: NobleData) -> void:
+func _add_person_row(entry: Dictionary) -> void:
+	var person_id: String = str(entry.get("id", ""))
+	var kind: String = str(entry.get("kind", ""))
+	var selected: bool = person_id == _selected_person_id
 	var row := PanelContainer.new()
-	row.name = "EncyclopediaPersonRow_%s" % _safe_suffix(noble.lord_id)
-	var selected: bool = noble.lord_id == _selected_person_id
+	row.name = "EncyclopediaPersonRow_%s" % _safe_suffix(person_id)
 	if selected:
 		row.add_theme_stylebox_override("panel", _make_selected_style())
 	var margin := MarginContainer.new()
@@ -691,7 +941,35 @@ func _add_person_row(noble: NobleData) -> void:
 	line.add_theme_constant_override("separation", 8)
 	margin.add_child(line)
 
-	var portrait: Control = _make_noble_portrait(noble, PEOPLE_PORTRAIT_SIZE)
+	var portrait: Control
+	var name_text: String
+	var subtitle_text: String
+	var detail_text: String
+	if kind == "headman":
+		var elder: VillageElderData = entry.get("elder") as VillageElderData
+		var settlement: SettlementData = entry.get("settlement") as SettlementData
+		portrait = _make_person_silhouette(person_id, PEOPLE_PORTRAIT_SIZE)
+		name_text = "%s%s（村庄头人）" % [
+			"▶ " if selected else "",
+			elder.display_name if elder != null else "村庄头人",
+		]
+		var elder_house := _house_for_elder(elder)
+		subtitle_text = elder_house.house_name if elder_house != null else "村庄人物"
+		detail_text = "所属村庄：%s" % (
+			settlement.display_name if settlement != null else "未知"
+		)
+	else:
+		var noble: NobleData = entry.get("noble") as NobleData
+		portrait = _make_noble_portrait(noble, PEOPLE_PORTRAIT_SIZE)
+		name_text = "%s%s（%s）" % [
+			"▶ " if selected else "",
+			noble.display_name,
+			noble.get_rank_text(),
+		]
+		var house := _house_for_noble(noble)
+		var kingdom := _kingdom_for_noble(noble)
+		subtitle_text = house.house_name if house != null else "无家族"
+		detail_text = kingdom.kingdom_name if kingdom != null else "独立"
 	line.add_child(portrait)
 
 	var text_column := VBoxContainer.new()
@@ -699,51 +977,42 @@ func _add_person_row(noble: NobleData) -> void:
 	text_column.add_theme_constant_override("separation", 1)
 	line.add_child(text_column)
 
-	var house := _house_for_noble(noble)
-	var kingdom := _kingdom_for_noble(noble)
-	var name_label := MapUiKitScript.make_label(
-		"%s%s（%s）" % [
-			"▶ " if selected else "",
-			noble.display_name,
-			noble.get_rank_text(),
-		],
-		15
-	)
+	var name_label := MapUiKitScript.make_label(name_text, 15)
 	if selected:
 		name_label.add_theme_color_override("font_color", COLOR_SELECTED)
 	text_column.add_child(name_label)
 
-	var house_label := MapUiKitScript.make_label(
-		house.house_name if house != null else "无家族", 13
-	)
-	house_label.add_theme_color_override("font_color", COLOR_MUTED)
-	text_column.add_child(house_label)
+	var subtitle_label := MapUiKitScript.make_label(subtitle_text, 13)
+	subtitle_label.add_theme_color_override("font_color", COLOR_MUTED)
+	text_column.add_child(subtitle_label)
 
-	var kingdom_label := MapUiKitScript.make_label(
-		kingdom.kingdom_name if kingdom != null else "独立", 12
-	)
-	kingdom_label.add_theme_color_override("font_color", COLOR_MUTED)
-	text_column.add_child(kingdom_label)
+	var detail_label := MapUiKitScript.make_label(detail_text, 12)
+	detail_label.add_theme_color_override("font_color", COLOR_MUTED)
+	text_column.add_child(detail_label)
 
 	var overlay := Button.new()
-	overlay.name = "EncyclopediaPerson_%s" % noble.lord_id
+	overlay.name = "EncyclopediaPerson_%s" % person_id
 	overlay.flat = true
 	overlay.focus_mode = Control.FOCUS_NONE
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	overlay.pressed.connect(_on_person_pressed.bind(noble.lord_id))
+	overlay.pressed.connect(_on_person_pressed.bind(person_id))
 	row.add_child(overlay)
 	_entry_list.add_child(row)
 
 
-func _build_person_detail(noble_id: String) -> void:
-	var noble: NobleData = _context.noble_manager.get_noble(noble_id) \
-		if not noble_id.is_empty() else null
+func _build_person_detail(person_id: String) -> void:
+	var elder := _elder_for_id(person_id)
+	if elder != null:
+		_build_elder_detail(elder)
+		return
+	var noble: NobleData = _context.noble_manager.get_noble(person_id) \
+		if not person_id.is_empty() else null
 	if noble == null:
 		_title.text = "百科 · 人物"
 		_add_label("请选择左侧人物查看详细信息。", 14)
 		return
 	_title.text = "百科 · 人物：%s" % noble.display_name
-	_subtitle.text = "人物详情：身份、所属家族与王国、领地与部队。"
+	_subtitle.text = "人物详情：身份、所属家族与王国、个人关系、领地与部队。"
 	var house := _house_for_noble(noble)
 	var kingdom := _kingdom_for_noble(noble)
 
@@ -784,6 +1053,9 @@ func _build_person_detail(noble_id: String) -> void:
 	), 14)
 	_add_label("当前政治身份：%s" % _political_identity_text(noble), 14)
 
+	_add_label("个人关系", 18)
+	_add_person_relation_section(noble.lord_id)
+
 	_add_label("所属关系", 18)
 	if house != null:
 		_add_house_row(house, "所属家族")
@@ -815,9 +1087,122 @@ func _build_person_detail(noble_id: String) -> void:
 
 	_add_label("扩展信息（预留）", 18)
 	_add_label(
-		"人物历史、关系、战斗能力、特征、任务与生平将在后续版本开放。",
+		"人物历史、战斗能力、特征、任务与生平将在后续版本开放。",
 		13
 	)
+
+
+func _build_elder_detail(elder: VillageElderData) -> void:
+	var settlement := _settlement_for_elder(elder)
+	_title.text = "百科 · 人物：%s" % elder.display_name
+	_subtitle.text = "人物详情：村庄头人的身份、所属村庄与个人关系。"
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	_active_list.add_child(header)
+	header.add_child(_make_person_silhouette(elder.elder_id, PEOPLE_DETAIL_PORTRAIT_SIZE))
+
+	var title_column := VBoxContainer.new()
+	title_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_column.add_theme_constant_override("separation", 4)
+	header.add_child(title_column)
+	var name_label := MapUiKitScript.make_label(elder.display_name, 24)
+	name_label.name = "EncyclopediaPersonDetailName"
+	title_column.add_child(name_label)
+	title_column.add_child(MapUiKitScript.make_label("村庄头人", 15))
+	title_column.add_child(MapUiKitScript.make_label(
+		"所属村庄：%s" % (settlement.display_name if settlement != null else "未知"),
+		14
+	))
+
+	_add_label("基本信息", 18)
+	_add_label("名称：%s" % elder.display_name, 14)
+	_add_label("身份：村庄头人", 14)
+	_add_label("所属村庄：%s" % (
+		settlement.display_name if settlement != null else "未知"
+	), 14)
+	var elder_house := _house_for_elder(elder)
+	_add_label("所属家族：%s" % (
+		elder_house.house_name if elder_house != null else "无家族归属"
+	), 14)
+
+	_add_label("个人关系", 18)
+	_add_person_relation_section(elder.elder_id)
+
+	_add_label("所属地点", 18)
+	if settlement != null:
+		var village_button := MapUiKitScript.make_button(
+			"查看村庄：%s" % settlement.display_name,
+			"EncyclopediaHeadmanVillage_%s" % settlement.settlement_id
+		)
+		village_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		village_button.pressed.connect(
+			_on_settlement_pressed.bind(settlement.settlement_id)
+		)
+		_active_list.add_child(village_button)
+	else:
+		_add_label("所属村庄数据缺失。", 13)
+
+	_add_label("扩展信息（预留）", 18)
+	_add_label("头人历史、任务与社交玩法将在后续版本开放。", 13)
+
+
+func _add_person_relation_section(person_id: String) -> void:
+	if _context.relationship_manager == null:
+		_add_label("关系数据不可用。", 13)
+		return
+	var value: int = _context.relationship_manager.get_person_relationship(person_id)
+	var tier_key: String = RelationshipManager.tier_key(value)
+	var label := _add_label(
+		"与玩家的关系：%s%d（%s）" % [
+			"+" if value >= 0 else "",
+			value,
+			RelationshipManager.tier_text(value),
+		],
+		14
+	)
+	label.name = "EncyclopediaPersonRelation"
+	label.add_theme_color_override("font_color", _person_relation_color(tier_key))
+
+
+func _person_relation_color(tier_key: String) -> Color:
+	match tier_key:
+		"SEVERE_HOSTILE":
+			return Color("#e05a5a")
+		"UNFRIENDLY":
+			return Color("#e8a06a")
+		"FRIENDLY":
+			return Color("#6fd08a")
+		"VERY_FRIENDLY":
+			return Color("#9be8a8")
+		_:
+			return Color("#f3ead6")
+
+
+func _make_person_silhouette(person_id: String, portrait_size: Vector2) -> Control:
+	var portrait = EncounterPortraitScript.new()
+	portrait.name = "EncyclopediaPortrait_%s" % _safe_suffix(person_id)
+	portrait.configure_preview(portrait_size)
+	portrait.clear()
+	return portrait
+
+
+func _elder_for_id(elder_id: String) -> VillageElderData:
+	if _context == null or _context.settlement_manager == null:
+		return null
+	return _context.settlement_manager.get_village_elder(elder_id)
+
+
+func _settlement_for_elder(elder: VillageElderData) -> SettlementData:
+	if _context == null or _context.settlement_manager == null or elder == null:
+		return null
+	return _context.settlement_manager.get_settlement(elder.village_id)
+
+
+func _house_for_elder(elder: VillageElderData) -> HouseData:
+	if elder == null or elder.house_id.is_empty() or _context == null \
+			or _context.house_manager == null:
+		return null
+	return _context.house_manager.get_house(elder.house_id)
 
 
 # ---------------------------------------------------------------------------
@@ -954,9 +1339,22 @@ func _build_settlement(settlement_id: String) -> void:
 			_add_kingdom_row(kingdom, "所属王国")
 
 	_add_label("地点数据", 18)
-	_add_label("人口：%d" % settlement.population, 14)
-	_add_label("繁荣度：%d" % settlement.prosperity, 14)
-	_add_label("预计每日税收：%d" % settlement.tax_income_per_day, 14)
+	# 人口/繁荣度统一使用图标 + 数值，与大地图地点面板共用同一资源与数据源。
+	_add_icon_value_row(
+		MapUiKitScript.ICON_POPULATION_PATH,
+		"%d 户" % settlement.households,
+		14,
+		"EncyclopediaPopulationRow"
+	)
+	_add_icon_value_row(
+		MapUiKitScript.ICON_PROSPERITY_PATH,
+		"%.1f" % settlement.prosperity,
+		14,
+		"EncyclopediaProsperityRow"
+	)
+	_add_label("预计每日税收：%s" % GoldUtils.format(
+		settlement.tax_income_per_day
+	), 14)
 	if settlement.settlement_type == SettlementData.SettlementType.VILLAGE:
 		_add_label("采邑储备：%d / %d 组" % [
 			settlement.fief_recruitment_stock,
@@ -1015,6 +1413,18 @@ func _add_label(text: String, font_size: int) -> Label:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_active_list.add_child(label)
 	return label
+
+
+## 百科中的图标 + 数值行；不做单独的悬浮/ALT 说明（仅大地图地点面板提供）。
+func _add_icon_value_row(
+	icon_path: String, text: String, font_size: int, row_name: String = ""
+) -> void:
+	var row := MapUiKitScript.make_icon_value_row(
+		icon_path, text, 20.0, font_size
+	)
+	if not row_name.is_empty():
+		row.name = row_name
+	_active_list.add_child(row)
 
 
 ## 家族条目把徽章作为按钮内部图标：点击徽章、名称与空白区域都选中同一家族。

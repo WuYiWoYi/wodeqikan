@@ -20,6 +20,7 @@ const CONTINUE_INPUT_ARM_FRAMES: int = 1
 var _portrait: EncounterPortrait = null
 var _name_label: Label = null
 var _meta_label: Label = null
+var _relation_label: Label = null
 var _text_label: Label = null
 var _status_label: Label = null
 var _continue_label: Label = null
@@ -61,6 +62,14 @@ func show_snapshot(snapshot: Dictionary, leader: UnitData) -> void:
 	visible = true
 	_name_label.text = str(snapshot.get("speaker_name", ""))
 	_meta_label.text = str(snapshot.get("meta_text", ""))
+	var relation_text: String = str(snapshot.get("personal_relation_text", ""))
+	_relation_label.text = relation_text
+	_relation_label.visible = not relation_text.is_empty()
+	if not relation_text.is_empty():
+		_relation_label.add_theme_color_override(
+			"font_color",
+			_relation_color(str(snapshot.get("personal_relation_tier", "")))
+		)
 	_text_label.text = str(snapshot.get("text", ""))
 	_status_label.text = str(snapshot.get("status", ""))
 	if _portrait != null:
@@ -102,28 +111,46 @@ func _rebuild_choices(raw_choices: Variant) -> void:
 		child.queue_free()
 
 	var choices: Array = raw_choices if raw_choices is Array else []
-	_choice_scroll.visible = not choices.is_empty()
+	var shown: int = 0
 	for index: int in range(choices.size()):
 		var value: Variant = choices[index]
 		if not value is Dictionary:
 			continue
 		var choice: Dictionary = value
+		# 不满足当前条件的选项直接隐藏，不显示灰色禁用按钮。
+		# 点击路径仍由 EncounterDialogueController.choose() 复核条件。
+		if bool(choice.get("disabled", false)):
+			continue
 		var button := MapUiKitScript.make_button(
-			str(choice.get("text", "")), "DialogueChoiceButton_%d" % index
+			str(choice.get("text", "")), "DialogueChoiceButton_%d" % shown
 		)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size = Vector2(0.0, 34.0)
-		var disabled: bool = bool(choice.get("disabled", false))
-		button.disabled = disabled
-		if not disabled:
-			var choice_id: String = str(choice.get("id", ""))
-			button.pressed.connect(_on_choice_pressed.bind(choice_id))
+		var choice_id: String = str(choice.get("id", ""))
+		button.pressed.connect(_on_choice_pressed.bind(choice_id))
 		_choice_box.add_child(button)
+		shown += 1
+	_choice_scroll.visible = shown > 0
 
 
 func _on_choice_pressed(choice_id: String) -> void:
 	_awaiting_continue = false
 	choice_selected.emit(choice_id)
+
+
+## 关系层级只影响显示颜色；数值与分级文本来自 RelationshipManager。
+func _relation_color(tier_key: String) -> Color:
+	match tier_key:
+		"SEVERE_HOSTILE":
+			return Color("#e05a5a")
+		"UNFRIENDLY":
+			return Color("#e8a06a")
+		"FRIENDLY":
+			return Color("#6fd08a")
+		"VERY_FRIENDLY":
+			return Color("#9be8a8")
+		_:
+			return Color("#f3ead6")
 
 
 func _apply_bottom_layout() -> void:
@@ -170,6 +197,11 @@ func _build() -> void:
 	_meta_label = MapUiKitScript.make_label("", 15)
 	_meta_label.name = "DialogueMetaLabel"
 	column.add_child(_meta_label)
+
+	_relation_label = MapUiKitScript.make_label("", 14)
+	_relation_label.name = "DialogueRelationLabel"
+	_relation_label.visible = false
+	column.add_child(_relation_label)
 
 	_text_label = MapUiKitScript.make_label("", 17)
 	_text_label.name = "DialogueTextLabel"

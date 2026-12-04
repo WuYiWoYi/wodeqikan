@@ -2,7 +2,7 @@
 
 **状态：** 阶段 8 已交付；2026-11-27 补全为六方势力（统治家族 + 附庸家族 + 民族），并改为家族独占领地所有权、17 家族 51 名指定贵族；2026-11-30 新增王国系统界面（家族/政策/外交）、政策静态配置与结盟关系，并完成家族整行点击、政策/外交双栏布局与系统窗口放大
 **相关代码：** `Scripts/Entities/Noble/`、`Scripts/Entities/House/`、`Scripts/Entities/Kingdom/`、`Scripts/Core/World/noble_manager.gd`、`house_manager.gd`、`kingdom_manager.gd`、`faction_manager.gd`、`world_initializer.gd`
-**存档：** Schema v14（政治字段自 v5 起为 `nobles` / `houses` / `kingdoms`，保留 `lords` 兼容副本；v10 追加 `people_name` 等可选字段；v11 为金币与村庄经济字段；v12 新增 `diplomacy` 双边关系、议和/贡金与家族/王国财政；v13 新增玩家/AI 贵族 `prestige`；v14 新增城堡人口/驻军初始化标记）
+**存档：** Schema v15（政治字段自 v5 起为 `nobles` / `houses` / `kingdoms`，保留 `lords` 兼容副本；v10 追加 `people_name` 等可选字段；v11 为金币与村庄经济字段；v12 新增 `diplomacy` 双边关系、议和/贡金与家族/王国财政；v13 新增玩家/AI 贵族 `prestige`；v14 新增城堡人口/驻军初始化标记；v15 新增村庄头人与独立个人关系）
 
 ---
 
@@ -77,7 +77,7 @@
   - 同家族全部成员（领袖、男爵、骑士、普通成员）权限一致，没有个人所有者旁路。
 - `can_recruit()` 先调用该授权判断；地点面板、事件中心与头人对话共用同一结果，不各自复制规则。
 - 贵族冒险者招募也调用同一 `is_authorized_owner()`，不另写贵族权限规则；所有权变更立即影响下一次招募判断。
-- 家族面板复用 `HouseManager.get_house_nobles()` 与 `SettlementData.owner_house_id` 实时读取部队和封地，不建立第二套家族成员或封地缓存。
+- 家族面板复用 `HouseManager.get_house_nobles()` 与 `SettlementData.owner_house_id` 实时读取部队和封地，不建立第二套家族成员或封地缓存；左上角家族旗帜按 `HouseData.banner_id` 读取现有资源，封地条目内复用地点建筑美术，人口/繁荣度使用共享图标行，不再显示“管理者”文本。
 
 ## 6. 关系与战争
 
@@ -143,14 +143,18 @@
 
 ### 6.2 玩家主动攻击宣战
 
-- 玩家主动攻击入口 `WorldMap.begin_battle_with_party()` 成功创建战斗后调用 `FactionManager.declare_player_hostility_against_party(target_party_id)`。
-- 加入友军既有战斗不是主动攻击，不触发宣战。
+- 玩家主动攻击的唯一识别入口是 `WorldMap.begin_battle_with_party()`：只有战斗会话真正创建成功后才调用 `FactionManager.declare_player_hostility_against_party(target_party_id)`，战斗内每次伤害结算不会重复触发。加入友军既有战斗属于协战，不触发宣战。
+- 玩家主动攻击任何有指挥贵族的部队时，先通过 `RelationshipManager` 将被攻击贵族与玩家的个人关系降低 10 点（`FactionManager.PLAYER_ATTACK_RELATION_PENALTY`）；无贵族的强盗/商队不产生关系变化。
 - 目标无政治家族（强盗、商队等）不产生家族/王国宣战，继续使用原阵营关系。
-- 目标属于王国 A：玩家与目标家族敌对，同时记录王国 A 为玩家敌对王国；王国 A 所有成员家族与所属建筑敌对。玩家自身无需拥有王国。
+- 目标属于王国 A：玩家与目标家族敌对，同时记录王国 A 为玩家敌对王国；王国 A 所有成员家族与所属建筑敌对。
 - 目标为独立家族：只有该家族敌对，不扩展到其他家族，不产生王国宣战。
-- 玩家已有王国且目标属于其他王国时，同时调用 `KingdomManager.declare_war()` 建立正式王国战争；双方王国成员家族按既有规则互相敌对。
+- **玩家已有王国且目标属于其他王国**：调用 `KingdomManager.declare_war()` 建立正式王国战争；双方王国成员家族按既有规则互相敌对。`KingdomManager` 只在战争关系真正新增时广播 `EventBus.kingdom_war_declared`，世界日志与重要事件提示共同消费该事实。
+- **玩家属于独立家族**：目标王国整体与玩家家族敌对，记录在 `player_hostile_kingdom_ids`，并通过 `EventBus.player_war_declared(..., player_has_house = true)` 广播“王国向你的家族宣战”；不创建王国间战争，也不把玩家家族加入目标王国。
+- **玩家没有家族**：同样记录目标王国与目标家族敌对，通过 `player_war_declared(..., player_has_house = false)` 广播“向你宣战”；不会凭空创建玩家家族，也不改变玩家身份。
+- `FactionManager.get_party_relation()` 对玩家本人部队统一委托 `get_player_relation_for_party()`，因此无家族玩家被王国宣战后，AI 与战斗系统无需另写规则即可识别敌对。
 - 玩家主动宣战记录由 `FactionManager.to_dict()` / `load_from_dict()` 保存到 `SaveData.factions` 的 `player_hostile_house_ids` / `player_hostile_kingdom_ids`（增量字段，缺失时为空，不升级 Schema）。
 - 关系变化后广播 `EventBus.faction_relations_changed`；大地图据此刷新部队外环与建筑名称底板，不每帧重算政治关系。
+- 重要外交/战争/领地的屏幕上方短提示由独立 `ImportantEventBanner` 订阅同一组事实信号，不参与规则结算；日志与提示不会各自判定一次。
 - 当前尚未实现玩家加入/退出王国、成为国王的运行时流程；这些流程落地时需广播同一事件以刷新 UI。
 
 ## 7. 视觉家族与政治家族
@@ -279,3 +283,13 @@ Schema v5 新增：
 ### 14.5 世界日志
 
 新增 `DIPLOMACY_WAR_DECLARED / PEACE_OFFERED / PEACE_REJECTED / PEACE_TREATY / TRIBUTE_STARTED / TRIBUTE_COMPLETED / TRIBUTE_CANCELLED / TRIBUTE_SHORTAGE / LORD_CAPTURED / SETTLEMENT_LOST`；日志只记录事实与关键数值，不参与规则结算。
+
+## 15. 家族金库（2026-12-04）
+
+- **数据归属**：`HouseData.treasury_gold` 是家族公共金库余额，独立于玩家 `PlayerProfile.gold` 与 NPC 个人 `PartyData.gold`，按 `house_id` 归属并随存档持久化；不存在跨家族共享账户。
+- **写入者**：家族金库只由 `FamilyEconomyManager` 的 `add_house_treasury()` / `spend_house_treasury()` 写入；UI 只读取余额与记录。`HouseData` 本身不发起收入或支出。
+- **收入**：家族封地每日税收在“没有任何有效 NPC 贵族”时整笔进入金库，记录类型为 `tax`，来源写明“封地税收（无可用 NPC 贵族）”。有有效 NPC 贵族时，税收在有效经济成员间平均分配，金库只接收无法写入的余额。
+- **支出**：`spend_house_treasury()` 先统一两位小数并检查余额，余额不足直接失败且不扣除任何金额；成功才写入 `expense` 记录。当前没有真实支出功能入口，不生成无效支出按钮。
+- **记录**：每条记录包含 `house_id`、`type`（`income` / `expense` / `tax`）、`amount`、`reason`、`day`、`date_text`、`world_seconds`，按写入顺序保存，最多 500 条；与玩家个人交易记录相互独立。
+- **每日去重**：`HouseData.last_tax_settled_day` 保证同一家族同一天只结算一次；读档恢复该值，不重复发放历史税收。
+- **无家族**：玩家没有家族时家族面板不显示金库数据，也不应伪造空家族账户。

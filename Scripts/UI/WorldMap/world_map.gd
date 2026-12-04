@@ -73,6 +73,11 @@ const STATIONED_SOLDIER_ICON_SIZE := Vector2(168.0, 168.0)
 const STATIONED_SOLDIER_ICON_OFFSET := Vector2(0.0, -34.0)
 const STATIONED_BANNER_ICON_SIZE := Vector2(80.0, 80.0)
 const STATIONED_TOOLTIP_WIDTH: float = 320.0
+## 建筑信息面板人口/繁荣度图标：按 PNG 非透明区域缩放到该方形尺寸，
+## 避免画布透明留白导致图标主体视觉偏小。
+const SETTLEMENT_STAT_ICON_SIZE: float = 28.0
+## 人口/繁荣度独立悬浮提示宽度；风格与左上角顶部信息提示一致。
+const SETTLEMENT_STAT_TOOLTIP_WIDTH: float = 300.0
 ## 所有支持 ALT 详细信息的 Tooltip 共用同一行底部操作提示。
 const ALT_HINT_TEXT: String = "按住 ALT 查看详细信息"
 const ALT_HINT_FONT_SIZE: int = 12
@@ -229,6 +234,8 @@ var _family_panel = null
 var _event_feed = null
 ## 右侧小型待处理提醒；只反映事件中心当前可操作事件数量。
 var _event_reminder = null
+## 屏幕上方中央的重要外交/战争/领地提示；只订阅 EventBus 事实。
+var _important_event_banner = null
 var _event_detail_dialog = null
 ## 独立出售俘虏覆盖层；复用 TavernPanel 的出售逻辑，不嵌套在城镇面板中。
 var _prisoner_sale_panel = null
@@ -244,6 +251,15 @@ var _settlement_name_label: Label = null
 var _settlement_type_label: Label = null
 var _settlement_population_label: Label = null
 var _settlement_prosperity_label: Label = null
+## 城镇/城堡存粮行；村庄没有存粮，整行隐藏。
+var _settlement_food_row: Control = null
+var _settlement_food_label: Label = null
+## 人口/繁荣度/存粮使用独立悬浮提示，不在地点面板内部展开说明文本。
+var _settlement_stat_tooltip: PanelContainer = null
+var _settlement_stat_content: VBoxContainer = null
+var _settlement_stat_hover_row: Control = null
+var _settlement_stat_hover_kind: String = ""
+var _settlement_stat_signature: String = ""
 var _settlement_tax_label: Label = null
 var _settlement_fief_label: Label = null
 var _settlement_recruit_button: Button = null
@@ -350,6 +366,13 @@ var _party_marker_style: PartyMarkerStyle = null
 ## 固定屏幕层的地点名称标签：{ settlement_id: SettlementNameTag }。
 var _settlement_name_layer: Control = null
 var _settlement_name_tags: Dictionary = {}
+## settlement_id → 村庄特产图标路径。特产来自静态配置，运行时不变化；
+## 只在地点名称标签重建时计算一次，避免每帧做资源存在性检查。
+var _specialty_icon_paths: Dictionary = {}
+## 地点名称底板尺寸只需在内容/字体布局稳定后校正；
+## 每帧对全部地点重新计算最小尺寸会随摄像机移动产生固定开销。
+## 这里每 30 帧校正一次，其余帧只更新位置。
+var _settlement_layout_tick: int = 0
 ## 地点下方的停留部队旗帜条：{ settlement_id: SettlementStationedBar }。
 var _stationed_bars: Dictionary = {}
 ## 本帧停留在建筑上的部队：{ party_id: settlement_id }。用于隐藏普通圆形图标。
@@ -439,8 +462,20 @@ func _ready() -> void:
 		EventBus.adventurers_recruited.connect(_on_adventurers_recruited)
 	if not EventBus.npc_supply_purchased.is_connected(_on_npc_supply_purchased):
 		EventBus.npc_supply_purchased.connect(_on_npc_supply_purchased)
+	if not EventBus.villager_trade_completed.is_connected(
+		_on_villager_trade_completed
+	):
+		EventBus.villager_trade_completed.connect(
+			_on_villager_trade_completed
+		)
 	if not EventBus.faction_relations_changed.is_connected(_on_faction_relations_changed):
 		EventBus.faction_relations_changed.connect(_on_faction_relations_changed)
+	if not EventBus.settlement_economy_settled.is_connected(
+		_on_settlement_economy_settled
+	):
+		EventBus.settlement_economy_settled.connect(
+			_on_settlement_economy_settled
+		)
 	if not EventBus.party_arrived.is_connected(_on_party_arrived):
 		EventBus.party_arrived.connect(_on_party_arrived)
 	if not EventBus.party_follow_target_entered_settlement.is_connected(
@@ -448,6 +483,13 @@ func _ready() -> void:
 	):
 		EventBus.party_follow_target_entered_settlement.connect(
 			_on_follow_target_entered_settlement
+		)
+	# 村庄视觉家族变化后，村民队伍的图标旗帜需要立即跟随新家族。
+	if not EventBus.settlement_ownership_changed.is_connected(
+		_on_settlement_ownership_changed
+	):
+		EventBus.settlement_ownership_changed.connect(
+			_on_settlement_ownership_changed
 		)
 
 	camera.position = _player_party.world_position
@@ -479,6 +521,12 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	# 离开大地图时取消未完成的地点交互，避免返回后误弹面板。
 	_pending_settlement_interaction_id = ""
+	if EventBus.settlement_ownership_changed.is_connected(
+		_on_settlement_ownership_changed
+	):
+		EventBus.settlement_ownership_changed.disconnect(
+			_on_settlement_ownership_changed
+		)
 	# 场景异常退出时清理本次交互暂停，避免世界永久暂停。
 	_overlays.release_all()
 	if _context != null:
@@ -872,6 +920,8 @@ func _find_party_within(world_position: Vector2, radius: float) -> PartyData:
 	for party: PartyData in _context.party_manager.get_all_parties():
 		if party == null:
 			continue
+		# 停留部队由 _stationed_party_ids 在调用方统一过滤；
+		# 村民在野地休息时也与普通 NPC 一样可以悬浮/点击。
 		var distance := party.world_position.distance_to(world_position)
 		if distance <= nearest_distance:
 			nearest_distance = distance
@@ -894,7 +944,7 @@ func _build_world_entities() -> void:
 		var party_icon: PartyIcon = PartyIcon.new()
 		party_icon.name = "PartyIcon_%s" % party.party_id
 		world_entities.add_child(party_icon)
-		var family := _get_family_config(party.family_id)
+		var family := _resolve_party_family_config(party)
 		# 旗帜优先使用部队自身数据，其次家族旗帜；颜色同理。
 		var banner_path: String = party.banner_texture_path
 		if banner_path.is_empty() and family != null:
@@ -973,6 +1023,27 @@ func _get_family_config(family_id: String) -> FamilyConfig:
 	if _context == null or family_id.is_empty():
 		return null
 	return _context.family_registry.get_config(family_id)
+
+
+## 部队旗帜所用的家族：村民队伍不读取自身（其为空），
+## 而是读取所属村庄当前所有者的家族，保证移动图标与驻留旗帜同源。
+func _resolve_party_family_config(party: PartyData) -> FamilyConfig:
+	if party == null:
+		return null
+	if party.party_kind == PartyData.PartyKind.VILLAGER:
+		return _get_villager_family_config(party)
+	return _get_family_config(party.family_id)
+
+
+## 村民队伍 → 所属村庄 → 村庄视觉家族 → 家族旗帜资源。
+## 不使用名称匹配，也不读取目的地/当前所在建筑的家族。
+func _get_villager_family_config(party: PartyData) -> FamilyConfig:
+	if _context == null or party == null or party.village_id.is_empty():
+		return null
+	var village := _context.settlement_manager.get_settlement(party.village_id)
+	if village == null:
+		return null
+	return _get_family_config(village.family_id)
 
 
 func _load_texture(path: String) -> Texture2D:
@@ -1239,6 +1310,54 @@ func _on_faction_relations_changed() -> void:
 		_kingdom_panel.refresh()
 
 
+## 经济日结算只刷新当前正在查看的地点，避免打断其他面板操作。
+func _on_settlement_economy_settled(settlement_id: String) -> void:
+	if _context == null:
+		return
+	if _settlement_panel != null and _settlement_panel.visible \
+			and _settlement_latch_id == settlement_id:
+		var settlement := _context.settlement_manager.get_settlement(
+			settlement_id
+		)
+		if settlement != null:
+			_refresh_settlement_info(settlement)
+	if _settlement_stat_tooltip != null \
+			and _settlement_stat_tooltip.visible \
+			and _settlement_latch_id == settlement_id:
+		_refresh_settlement_stat_tooltip()
+
+
+## 村庄视觉家族变化后，刷新该村所有村民队伍的大地图旗帜。
+## 驻留旗帜条每帧按当前家族重建条目签名，无需额外处理。
+func _on_settlement_ownership_changed(
+	settlement_id: String, _old_house_id: String, _new_house_id: String
+) -> void:
+	if _context == null:
+		return
+	var settlement := _context.settlement_manager.get_settlement(settlement_id)
+	if settlement == null \
+			or settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+		return
+	for party: PartyData in _context.party_manager.get_all_parties():
+		if party == null or party.party_kind != PartyData.PartyKind.VILLAGER:
+			continue
+		if party.village_id != settlement_id:
+			continue
+		_refresh_villager_party_icon(party)
+
+
+func _refresh_villager_party_icon(party: PartyData) -> void:
+	var icon := _party_icons.get(party.party_id) as PartyIcon
+	if icon == null or not is_instance_valid(icon):
+		return
+	var family := _get_villager_family_config(party)
+	var banner_path: String = family.banner_texture_path if family != null else ""
+	icon.set_family_appearance(
+		_load_texture(banner_path),
+		family.primary_color if family != null else Color(0.0, 0.0, 0.0, 0.0)
+	)
+
+
 ## 供自动化测试/调试读取当前关系对应的大地图表现。
 func get_party_player_relation(party_id: String) -> int:
 	if _context == null:
@@ -1263,6 +1382,7 @@ func _build_settlement_name_tags() -> void:
 	_set_full_rect(_settlement_name_layer)
 	_ui_root.add_child(_settlement_name_layer)
 	_settlement_name_tags.clear()
+	_specialty_icon_paths.clear()
 	_stationed_bars.clear()
 	_stationed_party_ids.clear()
 
@@ -1271,10 +1391,12 @@ func _build_settlement_name_tags() -> void:
 		tag.name = "SettlementNameTag_%s" % settlement.settlement_id
 		_settlement_name_layer.add_child(tag)
 		# 徽章读取地点实际家族归属；无家族时仅显示名称。
+		var specialty_icon_path: String = _get_specialty_icon_path(settlement)
+		_specialty_icon_paths[settlement.settlement_id] = specialty_icon_path
 		tag.setup(
 			settlement,
 			_get_family_config(settlement.family_id),
-			_get_specialty_icon_path(settlement),
+			specialty_icon_path,
 			_get_specialty_icon_texture(settlement)
 		)
 		_settlement_name_tags[settlement.settlement_id] = tag
@@ -1296,6 +1418,8 @@ func _update_settlement_name_tags() -> void:
 		return
 	var canvas_transform := get_viewport().get_canvas_transform()
 	var visible_rect := get_viewport_rect().grow(80.0)
+	_settlement_layout_tick += 1
+	var refresh_background: bool = _settlement_layout_tick % 30 == 1
 	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
 		var tag := _settlement_name_tags.get(
 			settlement.settlement_id
@@ -1303,7 +1427,9 @@ func _update_settlement_name_tags() -> void:
 		if tag == null:
 			continue
 		# 建筑所属家族或村庄特产变化时重建，避免继续显示旧旗帜/图标。
-		var specialty_icon_path: String = _get_specialty_icon_path(settlement)
+		var specialty_icon_path: String = str(
+			_specialty_icon_paths.get(settlement.settlement_id, "")
+		)
 		if tag.get_bound_family_id() != settlement.family_id \
 				or tag.get_specialty_icon_path() != specialty_icon_path:
 			tag.setup(
@@ -1312,8 +1438,9 @@ func _update_settlement_name_tags() -> void:
 				specialty_icon_path,
 				_get_specialty_icon_texture(settlement)
 			)
-		# 名称文本/徽章尺寸变化后同步半透明底板。
-		tag.update_background_layout()
+		# 名称文本/徽章尺寸变化后同步半透明底板；内容未变化时无需每帧重算。
+		if refresh_background:
+			tag.update_background_layout()
 		var screen_position: Vector2 = (
 			canvas_transform * settlement.world_position
 		)
@@ -1376,25 +1503,29 @@ func _update_stationed_parties() -> void:
 		return
 
 	var groups: Dictionary = {}
-	# 按 party_id 稳定排序，保证旗帜顺序可复现，不依赖字典遍历顺序。
-	var parties: Array[PartyData] = []
+	# 先做一次廉价的停留判定，只收集真正停留的部队。
+	# 若对全部部队按 party_id 排序，排序开销会随部队总数增长；
+	# 停留部队通常很少，只对这部分排序即可保证旗帜顺序可复现。
+	var stationed: Array[PartyData] = []
 	for party: PartyData in _context.party_manager.get_all_parties():
-		if party != null:
-			parties.append(party)
-	parties.sort_custom(
+		if party == null:
+			continue
+		var settlement_id: String = _stationed_settlement_id(party)
+		if settlement_id.is_empty():
+			continue
+		_stationed_party_ids[party.party_id] = settlement_id
+		stationed.append(party)
+	stationed.sort_custom(
 		func(a: PartyData, b: PartyData) -> bool:
 			return a.party_id < b.party_id
 	)
 
-	for party: PartyData in parties:
-		if not _is_party_stationed(party):
-			continue
-		var settlement_id: String = _context.world_map_manager.get_party_settlement_id(
-			party
+	for party: PartyData in stationed:
+		var settlement_id: String = str(
+			_stationed_party_ids.get(party.party_id, "")
 		)
 		if settlement_id.is_empty():
 			continue
-		_stationed_party_ids[party.party_id] = settlement_id
 		if not groups.has(settlement_id):
 			groups[settlement_id] = []
 		(groups[settlement_id] as Array).append(
@@ -1434,25 +1565,53 @@ func _update_stationed_parties() -> void:
 
 ## 停留判定：成员非空、未参与战斗、当前不在移动、且坐标贴近某个建筑。
 func _is_party_stationed(party: PartyData) -> bool:
+	return not _stationed_settlement_id(party).is_empty()
+
+
+## 停留部队所属建筑 ID；不满足停留条件时返回空字符串。
+## 村民队伍与玩家/NPC 领主共用同一套进入地点判定：
+## 抵达后停止移动，即视为已进入建筑，普通图标隐藏并由建筑下方旗帜表示。
+func _stationed_settlement_id(party: PartyData) -> String:
 	if party == null or party.member_unit_ids.is_empty():
-		return false
+		return ""
 	if party.movement_state == PartyData.MovementState.MOVING:
-		return false
+		return ""
 	if not party.is_available_for_world():
-		return false
+		return ""
 	if _context == null or _context.battle_manager == null:
-		return false
+		return ""
 	if _context.battle_manager.get_battle_for_party(party.party_id) != null:
-		return false
+		return ""
 	var settlement_id: String = _context.world_map_manager.get_party_settlement_id(
 		party
 	)
-	return not settlement_id.is_empty()
+	if settlement_id.is_empty():
+		return ""
+	# 村民的“成功进入”以村民管理器的权威驻留阶段为准：
+	# - TRADING 且所在建筑就是本次目标：抵达城镇/城堡并进入交易停留；
+	# - AT_VILLAGE 且所在建筑就是自家村庄：返村后真实停留。
+	# 正在前往、抵达但尚未进入、遇敌离开时都仍显示普通图标；
+	# 其余阶段即使靠近建筑也不能判定为已进入。
+	if party.party_kind == PartyData.PartyKind.VILLAGER:
+		var trading_at_target: bool = (
+			party.caravan_phase == PartyData.CaravanPhase.TRADING
+			and settlement_id == party.caravan_target_settlement_id
+		)
+		var staying_home: bool = (
+			party.caravan_phase == PartyData.CaravanPhase.AT_VILLAGE
+			and not party.village_id.is_empty()
+			and settlement_id == party.village_id
+		)
+		if not trading_at_target and not staying_home:
+			return ""
+	return settlement_id
 
 
 ## 停留部队旗帜只读取部队/家族数据，不生成圆形底盘。
+## 村民队伍与 NPC 一样使用家族旗帜：村民的家族由所属村庄决定，
+## 因此同一支队伍在移动图标与驻留旗帜上始终显示同一面旗帜。
 func _build_stationed_banner_entry(party: PartyData) -> Dictionary:
-	var family := _get_family_config(party.family_id)
+	var family := _resolve_party_family_config(party)
 	var texture_path: String = party.banner_texture_path
 	if texture_path.is_empty() and family != null:
 		texture_path = family.banner_texture_path
@@ -1548,6 +1707,9 @@ func _build_ui() -> void:
 	# 顶部悬浮提示必须位于所有面板之上，避免被覆盖层遮住。
 	_build_top_info_tooltip()
 	_build_stationed_tooltip()
+	# 重要事件提示最后加入，确保始终显示在其他面板之上。
+	_build_important_event_banner()
+	_build_settlement_stat_tooltip()
 	# DEBUG 面板独立挂在右侧底部，折叠时不占用正常 UI 空间。
 	_build_debug_panel()
 
@@ -2140,6 +2302,18 @@ func _build_event_reminder() -> void:
 	_event_reminder.setup(_context)
 
 
+## 屏幕上方中央的重要事件提示；组件自行订阅 EventBus，主脚本不堆积提示逻辑。
+func _build_important_event_banner() -> void:
+	_important_event_banner = ImportantEventBanner.new()
+	_important_event_banner.name = "ImportantEventBanner"
+	_ui_root.add_child(_important_event_banner)
+	_important_event_banner.setup(_context)
+
+
+func get_important_event_banner():
+	return _important_event_banner
+
+
 func _build_event_detail_dialog() -> void:
 	_event_detail_dialog = EventDetailDialogScript.new()
 	_event_detail_dialog.name = "EventDetailOverlay"
@@ -2308,13 +2482,70 @@ func _build_settlement_panel() -> void:
 
 	column.add_child(HSeparator.new())
 
-	_settlement_population_label = _make_label("", 15)
-	_settlement_population_label.name = "SettlementPopulationLabel"
-	column.add_child(_settlement_population_label)
+	var population_row := MapUiKitScript.make_icon_value_row(
+		MapUiKitScript.ICON_POPULATION_PATH,
+		"",
+		SETTLEMENT_STAT_ICON_SIZE,
+		15,
+		"SettlementPopulationLabel"
+	)
+	population_row.name = "SettlementPopulationRow"
+	population_row.mouse_filter = Control.MOUSE_FILTER_STOP
+	population_row.mouse_default_cursor_shape = Control.CURSOR_HELP
+	_apply_settlement_stat_icon(population_row)
+	population_row.mouse_entered.connect(
+		_on_settlement_stat_hover.bind("population", true, population_row)
+	)
+	population_row.mouse_exited.connect(
+		_on_settlement_stat_hover.bind("population", false, population_row)
+	)
+	column.add_child(population_row)
+	_settlement_population_label = population_row.get_meta(
+		"value_label"
+	) as Label
 
-	_settlement_prosperity_label = _make_label("", 15)
-	_settlement_prosperity_label.name = "SettlementProsperityLabel"
-	column.add_child(_settlement_prosperity_label)
+	var prosperity_row := MapUiKitScript.make_icon_value_row(
+		MapUiKitScript.ICON_PROSPERITY_PATH,
+		"",
+		SETTLEMENT_STAT_ICON_SIZE,
+		15,
+		"SettlementProsperityLabel"
+	)
+	prosperity_row.name = "SettlementProsperityRow"
+	prosperity_row.mouse_filter = Control.MOUSE_FILTER_STOP
+	prosperity_row.mouse_default_cursor_shape = Control.CURSOR_HELP
+	_apply_settlement_stat_icon(prosperity_row)
+	prosperity_row.mouse_entered.connect(
+		_on_settlement_stat_hover.bind("prosperity", true, prosperity_row)
+	)
+	prosperity_row.mouse_exited.connect(
+		_on_settlement_stat_hover.bind("prosperity", false, prosperity_row)
+	)
+	column.add_child(prosperity_row)
+	_settlement_prosperity_label = prosperity_row.get_meta(
+		"value_label"
+	) as Label
+
+	var food_row := MapUiKitScript.make_icon_value_row(
+		MapUiKitScript.ICON_FOOD_PATH,
+		"",
+		SETTLEMENT_STAT_ICON_SIZE,
+		15,
+		"SettlementFoodLabel"
+	)
+	food_row.name = "SettlementFoodRow"
+	food_row.mouse_filter = Control.MOUSE_FILTER_STOP
+	food_row.mouse_default_cursor_shape = Control.CURSOR_HELP
+	_apply_settlement_stat_icon(food_row)
+	food_row.mouse_entered.connect(
+		_on_settlement_stat_hover.bind("food", true, food_row)
+	)
+	food_row.mouse_exited.connect(
+		_on_settlement_stat_hover.bind("food", false, food_row)
+	)
+	column.add_child(food_row)
+	_settlement_food_row = food_row
+	_settlement_food_label = food_row.get_meta("value_label") as Label
 
 	_settlement_tax_label = _make_label("", 15)
 	_settlement_tax_label.name = "SettlementTaxLabel"
@@ -2374,9 +2605,27 @@ func _build_settlement_panel() -> void:
 	column.add_child(leave_button)
 
 
+## 人口/繁荣度图标按 PNG 非透明区域缩放，避免透明留白压缩图标主体。
+func _apply_settlement_stat_icon(row: Control) -> void:
+	if row == null or row.get_child_count() == 0:
+		return
+	var icon := row.get_child(0) as TextureRect
+	if icon == null or icon.texture == null:
+		return
+	var display_size: int = int(round(SETTLEMENT_STAT_ICON_SIZE))
+	var texture: Texture2D = TextureRegion.get_square_icon_texture(
+		icon.texture, display_size
+	)
+	if texture != null:
+		icon.texture = texture
+	icon.custom_minimum_size = Vector2(display_size, display_size)
+	icon.size = icon.custom_minimum_size
+
+
 func _on_settlement_panel_visibility_changed() -> void:
 	if _settlement_panel != null and not _settlement_panel.visible:
 		_hide_stationed_tooltip()
+		_hide_settlement_stat_tooltip()
 
 
 func _build_garrison_panel() -> void:
@@ -3010,6 +3259,8 @@ func _start_battle_from_dialogue(opponent_party_id: String) -> void:
 		_battle_transition_started = false
 		_finish_encounter_dialogue()
 		return
+	# 玩家真正进入战斗的瞬间才触发宣战/敌对关系，保证中途退出战斗不会回滚。
+	_context.faction_manager.declare_player_hostility_against_party(opponent.party_id)
 	var error: Error = SceneManager.change_scene(SceneManager.FORMATION_BATTLE_SCENE)
 	if error != OK:
 		_context.battle_manager.abort_battle(session.battle_id)
@@ -3063,6 +3314,8 @@ func _on_encounter_fight_pressed() -> void:
 		_battle_transition_started = false
 		_encounter_status_label.text = "无法开始战斗"
 		return
+	# 与对话开战保持一致：进入战斗即确认敌对关系（重复调用幂等）。
+	_context.faction_manager.declare_player_hostility_against_party(attacker.party_id)
 
 	var error: Error = SceneManager.change_scene(SceneManager.FORMATION_BATTLE_SCENE)
 	if error != OK:
@@ -3404,6 +3657,8 @@ func _on_tavern_closed() -> void:
 
 
 func _show_settlement_info_view() -> void:
+	# 切回信息视图或离开地点时关闭人口/繁荣度悬浮提示，避免残留。
+	_hide_settlement_stat_tooltip()
 	if _settlement_tavern_host != null:
 		_settlement_tavern_host.visible = false
 	if _settlement_info_view != null:
@@ -3577,6 +3832,8 @@ func _update_party_hover() -> void:
 			or _is_input_blocked():
 		_hide_party_hover()
 		return
+	# 停留部队没有圆形图标；驻留旗帜与 NPC 贵族旗帜一致，只作识别，
+	# 不提供悬浮信息面板。鼠标悬浮建筑时仍按普通世界坐标判定处理。
 	_apply_party_hover(get_global_mouse_position())
 
 
@@ -3590,6 +3847,11 @@ func _apply_party_hover(world_position: Vector2) -> void:
 	if _context.battle_manager.get_battle_for_party(party.party_id) != null:
 		_hide_party_hover()
 		return
+	_show_party_hover(party)
+
+
+## 只刷新面板内容并跟随鼠标；目标与内容未变化时不做重建。
+func _show_party_hover(party: PartyData) -> void:
 	var signature: String = _party_composition_signature(party)
 	if party.party_id != _hover_party_id or signature != _hover_signature:
 		_hover_party_id = party.party_id
@@ -3664,6 +3926,8 @@ func set_alt_detail_active(active: bool) -> void:
 		_refresh_stationed_tooltip()
 		if _stationed_tooltip != null and _stationed_tooltip.visible:
 			_position_stationed_tooltip(get_viewport().get_mouse_position())
+	if not _settlement_stat_hover_kind.is_empty():
+		_refresh_settlement_stat_tooltip()
 	if _hover_party_id.is_empty() or _context == null:
 		return
 	var party := _context.party_manager.get_party(_hover_party_id)
@@ -3805,6 +4069,7 @@ func _rebuild_party_hover(party: PartyData) -> void:
 	speed_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hover_content.add_child(speed_label)
 	height += HOVER_PANEL_LINE_HEIGHT
+	# 村民队伍与普通 NPC 部队使用完全相同的悬浮信息，不附加村庄/行程等字段。
 	# 指挥贵族与家族归属始终显示；构成详情仍只在按住 Alt 时展开。
 	var leader_noble := _context.noble_manager.get_noble(party.leader_noble_id) \
 		if _context.noble_manager != null and not party.leader_noble_id.is_empty() \
@@ -3895,6 +4160,7 @@ func _rebuild_party_hover(party: PartyData) -> void:
 	_hover_panel.custom_minimum_size = Vector2(HOVER_PANEL_WIDTH, height)
 	_hover_panel.size = Vector2(HOVER_PANEL_WIDTH, height)
 	_hover_panel.visible = true
+
 
 
 ## 按 UnitConfig.unit_class 统计当前部队兵力构成。
@@ -4645,9 +4911,29 @@ func _refresh_settlement_info(settlement: SettlementData) -> void:
 	if settlement == null:
 		return
 	# 建筑信息面板不再展示所有者与所属家族；数据归属保持不变。
-	_settlement_population_label.text = "人口：%d" % settlement.population
-	_settlement_prosperity_label.text = "繁荣度：%d" % settlement.prosperity
-	_settlement_tax_label.text = "预计每日税收：%d" % settlement.tax_income_per_day
+	# 人口以户数展示，与税收/百科使用同一数据来源。
+	_settlement_population_label.text = "%d 户（%+d）" % [
+		settlement.households, settlement.household_daily_change
+	]
+	_settlement_prosperity_label.text = _format_prosperity_with_change(
+		settlement.prosperity, settlement.prosperity_daily_change
+	)
+	var is_village_for_food: bool = (
+		settlement.settlement_type == SettlementData.SettlementType.VILLAGE
+	)
+	if _settlement_food_row != null:
+		_settlement_food_row.visible = not is_village_for_food
+	if _settlement_food_label != null:
+		_settlement_food_label.text = "存粮：%.0f/%.0f（%+.0f）" % [
+			settlement.food_stock,
+			settlement.food_stock_capacity,
+			settlement.food_stock_daily_change,
+		]
+	_settlement_tax_label.text = "预计每日税收：%s" % GoldUtils.format(
+		settlement.tax_income_per_day
+	)
+	# 数据刷新时关闭可能仍指向旧数值的悬浮提示，重新悬浮会读取最新数据。
+	_hide_settlement_stat_tooltip()
 	var is_village: bool = (
 		settlement.settlement_type == SettlementData.SettlementType.VILLAGE
 	)
@@ -4689,6 +4975,244 @@ func _refresh_settlement_info(settlement: SettlementData) -> void:
 		_settlement_garrison_button.disabled = not can_manage_garrison
 
 	_refresh_settlement_stationed(settlement)
+
+
+## 繁荣度按一位小数显示；变化量非零时追加“（+2.5）”。
+func _format_prosperity_with_change(value: float, delta: float) -> String:
+	var value_text: String = (
+		"%d" % int(roundi(value))
+		if is_zero_approx(value - roundf(value))
+		else "%.1f" % value
+	)
+	if is_zero_approx(delta):
+		return value_text
+	return "%s（%+.1f）" % [value_text, delta]
+
+
+## 人口/繁荣度/存粮悬浮：在图标旁独立弹出提示，不修改地点面板尺寸或内部文本。
+func _on_settlement_stat_hover(
+	kind: String, entered: bool, row: Control = null
+) -> void:
+	if entered:
+		_settlement_stat_hover_kind = kind
+		_settlement_stat_hover_row = row
+		_settlement_stat_signature = ""
+		_refresh_settlement_stat_tooltip()
+		return
+	if _settlement_stat_hover_kind == kind:
+		_hide_settlement_stat_tooltip()
+
+
+func _build_settlement_stat_tooltip() -> void:
+	_settlement_stat_tooltip = PanelContainer.new()
+	_settlement_stat_tooltip.name = "SettlementStatTooltip"
+	_settlement_stat_tooltip.visible = false
+	_settlement_stat_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_settlement_stat_tooltip.custom_minimum_size = Vector2(
+		SETTLEMENT_STAT_TOOLTIP_WIDTH, 0.0
+	)
+	_ui_root.add_child(_settlement_stat_tooltip)
+
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 10)
+	margin.add_theme_constant_override("margin_bottom", 10)
+	_settlement_stat_tooltip.add_child(margin)
+
+	_settlement_stat_content = VBoxContainer.new()
+	_settlement_stat_content.name = "SettlementStatTooltipContent"
+	_settlement_stat_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_settlement_stat_content.add_theme_constant_override("separation", 3)
+	margin.add_child(_settlement_stat_content)
+
+
+func _hide_settlement_stat_tooltip() -> void:
+	_settlement_stat_hover_kind = ""
+	_settlement_stat_hover_row = null
+	_settlement_stat_signature = ""
+	if _settlement_stat_tooltip != null:
+		_settlement_stat_tooltip.visible = false
+	if _settlement_stat_content != null:
+		for child: Node in _settlement_stat_content.get_children():
+			_settlement_stat_content.remove_child(child)
+			child.queue_free()
+
+
+func _refresh_settlement_stat_tooltip() -> void:
+	if _settlement_stat_tooltip == null or _settlement_stat_content == null:
+		return
+	if _settlement_stat_hover_kind.is_empty() or _context == null:
+		_hide_settlement_stat_tooltip()
+		return
+	var settlement := _context.settlement_manager.get_settlement(
+		_settlement_latch_id
+	)
+	if settlement == null:
+		_hide_settlement_stat_tooltip()
+		return
+	var lines: Array[String] = []
+	if _settlement_stat_hover_kind == "population":
+		lines.append("人口户数")
+		lines.append("")
+		lines.append("当前：%d 户" % settlement.households)
+		lines.append("地点人口规模，以户数计。")
+		_append_household_report(lines, settlement)
+	elif _settlement_stat_hover_kind == "food":
+		lines.append("存粮")
+		lines.append("")
+		lines.append("当前：%.0f / %.0f（%+.0f）" % [
+			settlement.food_stock,
+			settlement.food_stock_capacity,
+			settlement.food_stock_daily_change,
+		])
+		_append_food_report(lines, settlement)
+	else:
+		lines.append("繁荣度")
+		lines.append("")
+		lines.append("当前：%s" % _format_prosperity_with_change(
+			settlement.prosperity, settlement.prosperity_daily_change
+		))
+		_append_prosperity_report(lines, settlement)
+
+	var signature: String = "%s|%s" % [
+		_settlement_stat_hover_kind, "\n".join(PackedStringArray(lines))
+	]
+	if signature == _settlement_stat_signature \
+			and _settlement_stat_tooltip.visible:
+		_position_settlement_stat_tooltip()
+		return
+	_settlement_stat_signature = signature
+
+	for child: Node in _settlement_stat_content.get_children():
+		_settlement_stat_content.remove_child(child)
+		child.queue_free()
+	for line: String in lines:
+		var label := _make_label(line, 14)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_settlement_stat_content.add_child(label)
+
+	var height: float = maxf(64.0, float(lines.size()) * 21.0 + 20.0)
+	_settlement_stat_tooltip.custom_minimum_size = Vector2(
+		SETTLEMENT_STAT_TOOLTIP_WIDTH, height
+	)
+	_settlement_stat_tooltip.size = Vector2(
+		SETTLEMENT_STAT_TOOLTIP_WIDTH, height
+	)
+	_settlement_stat_tooltip.visible = true
+	_position_settlement_stat_tooltip()
+
+
+func _append_household_report(lines: Array[String], settlement: SettlementData) -> void:
+	var report: Dictionary = settlement.household_report
+	lines.append("")
+	lines.append("上次结算以来：")
+	lines.append("自然增长：%+d" % int(report.get("natural_growth", 0)))
+	var fief_change: int = int(report.get("fief_recruitment", 0))
+	if fief_change != 0:
+		lines.append("采邑征召：%+d" % fief_change)
+	var shortage_change: int = int(report.get("shortage", 0))
+	if shortage_change != 0:
+		lines.append("缺粮损失：%+d" % shortage_change)
+	var low_change: int = int(report.get("low_prosperity", 0))
+	if low_change != 0:
+		lines.append("低繁荣流失：%+d" % low_change)
+
+
+func _append_food_report(lines: Array[String], settlement: SettlementData) -> void:
+	var report: Dictionary = settlement.food_report
+	lines.append("")
+	lines.append("上次结算明细：")
+	lines.append("农户产出：%+.0f" % float(report.get("household_production", 0.0)))
+	var caravan_total: float = float(report.get("caravan", 0.0))
+	if not is_zero_approx(caravan_total):
+		lines.append("村民运送：%+.0f" % caravan_total)
+		var details: Variant = report.get("caravan_detail", {})
+		if details is Dictionary:
+			for key: Variant in (details as Dictionary).keys():
+				lines.append("  %s：%+.0f" % [
+					str(key), float((details as Dictionary)[key])
+				])
+	lines.append("市场采购：%+.0f" % float(report.get("market_purchase", 0.0)))
+	lines.append("驻军消耗：%+.0f" % -float(
+		report.get("garrison_consumption", 0.0)
+	))
+	lines.append("繁荣度消耗：%+.0f" % -float(
+		report.get("prosperity_consumption", 0.0)
+	))
+	var shortage_households: int = int(report.get("shortage_households", 0))
+	if shortage_households != 0:
+		lines.append("缺粮损失户数：%+d" % shortage_households)
+	var overflow: float = float(report.get("overflow", 0.0))
+	if not is_zero_approx(overflow):
+		lines.append("超出容量未保留：%+.0f" % -overflow)
+	var surplus_gain: float = float(report.get("surplus_to_prosperity", 0.0))
+	if not is_zero_approx(surplus_gain):
+		lines.append("盈余转化繁荣度：%+.1f" % surplus_gain)
+	lines.append("当日净变化：%+.0f" % float(
+		report.get("net_change", settlement.food_stock_daily_change)
+	))
+	if settlement.food_shortage_days > 0:
+		lines.append("连续缺粮：%d 天" % settlement.food_shortage_days)
+
+
+func _append_prosperity_report(
+	lines: Array[String], settlement: SettlementData
+) -> void:
+	var report: Dictionary = settlement.prosperity_report
+	var surplus_gain: float = float(report.get("surplus", 0.0))
+	var fief_change: float = float(report.get("fief_recruitment", 0.0))
+	lines.append("")
+	lines.append("上次结算以来：")
+	if not is_zero_approx(surplus_gain):
+		lines.append("存粮盈余：%+.1f" % surplus_gain)
+	if not is_zero_approx(fief_change):
+		lines.append("采邑征召：%+.1f" % fief_change)
+	if is_zero_approx(surplus_gain) and is_zero_approx(fief_change):
+		lines.append("无变化")
+
+
+## 优先放在图标右侧；右侧空间不足时放到左侧，并夹紧到屏幕内。
+func _position_settlement_stat_tooltip() -> void:
+	if _settlement_stat_tooltip == null:
+		return
+	var viewport_size := get_viewport_rect().size
+	var panel_size := Vector2(
+		SETTLEMENT_STAT_TOOLTIP_WIDTH,
+		maxf(_settlement_stat_tooltip.custom_minimum_size.y, 64.0)
+	)
+	var desired := Vector2(8.0, 8.0)
+	if _settlement_stat_hover_row != null \
+			and is_instance_valid(_settlement_stat_hover_row):
+		var rect: Rect2 = _settlement_stat_hover_row.get_global_rect()
+		desired = Vector2(rect.end.x + 10.0, rect.position.y)
+		if desired.x + panel_size.x > viewport_size.x - 8.0:
+			desired.x = rect.position.x - panel_size.x - 10.0
+	desired.x = clampf(
+		desired.x, 8.0, maxf(8.0, viewport_size.x - panel_size.x - 8.0)
+	)
+	desired.y = clampf(
+		desired.y, 8.0, maxf(8.0, viewport_size.y - panel_size.y - 8.0)
+	)
+	_settlement_stat_tooltip.position = desired
+
+
+## 测试接口：返回人口/繁荣度悬浮提示当前文本。
+func get_settlement_stat_tooltip_text() -> String:
+	if _settlement_stat_content == null:
+		return ""
+	var lines: Array[String] = []
+	for child: Node in _settlement_stat_content.get_children():
+		var label := child as Label
+		if label != null:
+			lines.append(label.text)
+	return "\n".join(PackedStringArray(lines))
+
+
+func is_settlement_stat_tooltip_visible() -> bool:
+	return _settlement_stat_tooltip != null \
+		and _settlement_stat_tooltip.visible
 
 
 ## 地点面板打开期间持续刷新驻扎部队；签名未变化时不重建控件。
@@ -5512,6 +6036,90 @@ func _on_npc_supply_purchased(
 	if parts.is_empty():
 		return
 	icon.show_floating_text("补给 %s" % " ".join(parts))
+
+
+## 村民队伍在目标地点完成实际交付/出售：复用部队图标的浮动 TIPS。
+## 文本只使用事件携带的实际数量与地点名，没有交易时不会收到该信号。
+func _on_villager_trade_completed(
+	party_id: String,
+	settlement_id: String,
+	settlement_name: String,
+	food_delivered: int,
+	sold_items: Dictionary
+) -> void:
+	var icon := _party_icons.get(party_id) as PartyIcon
+	var icon_available: bool = icon != null and is_instance_valid(icon)
+	var sold_parts: Array[String] = []
+	var sold_total: int = 0
+	for item_id_value: Variant in sold_items.keys():
+		var count: int = int(sold_items[item_id_value])
+		if count <= 0:
+			continue
+		var item_id: String = str(item_id_value)
+		var item_name: String = item_id
+		if _context != null and _context.item_manager != null:
+			var display_name: String = _context.item_manager.get_display_name(
+				item_id
+			)
+			if not display_name.strip_edges().is_empty():
+				item_name = display_name
+		sold_parts.append("%s×%d" % [item_name, count])
+		sold_total += count
+	var text: String = ""
+	if food_delivered > 0 and sold_total > 0:
+		text = "村民向%s提供%d存粮，出售%s" % [
+			settlement_name, food_delivered, "、".join(sold_parts)
+		]
+	elif food_delivered > 0:
+		text = "村民向%s提供%d存粮" % [settlement_name, food_delivered]
+	elif sold_total > 0:
+		text = "村民在%s出售%s" % [
+			settlement_name, "、".join(sold_parts)
+		]
+	if text.is_empty():
+		return
+	# 村民进入地点后普通图标已隐藏，TIPS 改为在建筑位置浮出，
+	# 保证“实际交易发生时才提示”仍然可见。
+	if icon_available and icon.visible and not _stationed_party_ids.has(party_id):
+		icon.show_floating_text(text)
+		return
+	var anchor := Vector2.ZERO
+	if _context != null:
+		var settlement := _context.settlement_manager.get_settlement(settlement_id)
+		if settlement != null:
+			anchor = settlement.world_position
+		elif icon_available:
+			anchor = icon.position
+	_show_world_floating_text(anchor + Vector2(0.0, -30.0), text)
+
+
+## 世界坐标浮动提示：与部队图标浮字同风格，用于图标隐藏（停留/交易）时。
+## 纯表现，不进入存档。
+func _show_world_floating_text(world_position: Vector2, text: String) -> void:
+	if world_entities == null or text.strip_edges().is_empty():
+		return
+	var label := Label.new()
+	label.name = "WorldFloatingText"
+	label.text = text
+	label.position = world_position - Vector2(160.0, 24.0)
+	label.size = Vector2(320.0, 26.0)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.z_index = 40
+	label.theme = UiTheme.create()
+	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_color_override("font_color", Color("#ffe6a8"))
+	label.add_theme_color_override(
+		"font_shadow_color", Color(0.0, 0.0, 0.0, 0.9)
+	)
+	label.add_theme_constant_override("shadow_offset_x", 1)
+	label.add_theme_constant_override("shadow_offset_y", 1)
+	world_entities.add_child(label)
+	var tween := create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(label, "position:y", label.position.y - 34.0, 2.2)
+	tween.tween_property(label, "modulate:a", 0.0, 2.2).set_delay(0.77)
+	tween.chain().tween_callback(label.queue_free)
 
 
 func get_party_icon(party_id: String) -> PartyIcon:

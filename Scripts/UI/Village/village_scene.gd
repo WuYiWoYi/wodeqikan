@@ -23,7 +23,11 @@ const INTERACT_DISTANCE: float = 130.0
 ## 场景内移动表现速度倍率；不修改 UnitData.move_speed。
 const VILLAGE_MOVE_SPEED_MULTIPLIER: float = 2.0
 
-const EXIT_COUNTDOWN_SECONDS: float = 5.0
+## 和平小场景统一的边缘返回等待时间；与城镇/城堡共用同一配置。
+const EXIT_COUNTDOWN_SECONDS: float = \
+	SettlementSceneBase.PEACEFUL_EXIT_COUNTDOWN_SECONDS
+## 长按 TAB 返回大地图的触发时长；与横板村庄既有设计一致。
+const TAB_EXIT_HOLD_SECONDS: float = SettlementSceneBase.TAB_EXIT_HOLD_SECONDS
 ## 越界容差：必须离开可活动区域 8 px 才开始倒计时，避免边界抖动。
 const EXIT_TOLERANCE: float = 8.0
 
@@ -66,6 +70,12 @@ var _hint_label: Label = null
 var _status_label: Label = null
 var _exit_panel: PanelContainer = null
 var _exit_label: Label = null
+## 长按 TAB 返回大地图：不要求站在场景边缘，松开立即取消。
+var _tab_hold_time: float = 0.0
+var _test_tab_hold: bool = false
+var _tab_panel: PanelContainer = null
+var _tab_progress: ProgressBar = null
+var _tab_label: Label = null
 
 var _dialogue_panel: PanelContainer = null
 var _dialogue_speaker_label: Label = null
@@ -173,9 +183,11 @@ func _build_actor_visuals() -> void:
 	_player_visual.reset_locomotion()
 
 	# 村庄头人使用运行时 UnitData 与同一 UnitVisual，但不注册进 UnitManager。
+	# 身份与姓名来自 SettlementData.village_elder；这里只建立表现，不复制人物数据。
+	var elder := _elder_data()
 	_npc_unit_data = UnitData.new()
-	_npc_unit_data.unit_id = "village_elder"
-	_npc_unit_data.display_name = ELDER_NAME
+	_npc_unit_data.unit_id = elder.elder_id if elder != null else "village_elder"
+	_npc_unit_data.display_name = _elder_name()
 	_npc_unit_data.faction_id = "FACTION_LOCAL"
 	_npc_unit_data.is_player_character = false
 
@@ -188,7 +200,7 @@ func _build_actor_visuals() -> void:
 	_npc_visual.set_facing(-1.0)
 	_npc_visual.reset_locomotion()
 
-	var npc_label := _make_label(ELDER_NAME, 14)
+	var npc_label := _make_label(_elder_name(), 14)
 	npc_label.name = "VillageElderNameLabel"
 	npc_label.position = ELDER_POSITION + Vector2(-60.0, -78.0)
 	npc_label.size = Vector2(120.0, 20.0)
@@ -344,6 +356,7 @@ func _build_ui() -> void:
 
 	_build_header()
 	_build_exit_countdown()
+	_build_tab_exit_ui()
 	_build_world_log_panel()
 	_build_dialogue_panel()
 	_build_market_panel()
@@ -391,17 +404,14 @@ func get_market_panel() -> MarketPanel:
 	return _market_panel
 
 
-## 与大地图共用同一世界日志组件；村庄放在右上角避免遮挡底部对话。
+## 与大地图共用同一世界日志组件；位置、尺寸与折叠规则保持一致。
+## 小场景只显示日志文本，禁用鼠标展开/滚动交互，避免阻挡场景 NPC。
 func _build_world_log_panel() -> void:
 	_world_log_panel = WorldLogPanel.new()
 	_ui_root.add_child(_world_log_panel)
-	_world_log_panel.anchor_left = 1.0
-	_world_log_panel.anchor_right = 1.0
-	_world_log_panel.offset_left = -WorldLogPanel.PANEL_WIDTH - 12.0
-	_world_log_panel.offset_right = -12.0
-	_world_log_panel.offset_top = 112.0
-	_world_log_panel.offset_bottom = 112.0 + WorldLogPanel.PANEL_HEIGHT
 	_world_log_panel.setup(_context.world_log_manager)
+	_world_log_panel.set_collapsible(true)
+	_world_log_panel.set_interaction_enabled(false)
 
 
 func _build_header() -> void:
@@ -463,6 +473,79 @@ func _build_exit_countdown() -> void:
 	_exit_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_exit_label.modulate = Color(1.0, 0.72, 0.6)
 	_exit_panel.add_child(_exit_label)
+
+
+## 长按 TAB 的进度提示；与边缘倒计时是两条独立返回路径。
+func _build_tab_exit_ui() -> void:
+	_tab_panel = PanelContainer.new()
+	_tab_panel.name = "VillageTabExitPanel"
+	_tab_panel.visible = false
+	_tab_panel.anchor_left = 0.5
+	_tab_panel.anchor_right = 0.5
+	_tab_panel.anchor_top = 1.0
+	_tab_panel.anchor_bottom = 1.0
+	_tab_panel.offset_left = -220.0
+	_tab_panel.offset_right = 220.0
+	_tab_panel.offset_top = -250.0
+	_tab_panel.offset_bottom = -196.0
+	_tab_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_tab_panel)
+
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	_tab_panel.add_child(margin)
+
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 4)
+	margin.add_child(column)
+
+	_tab_label = _make_label("按住 TAB 返回大地图", 14)
+	_tab_label.name = "VillageTabExitLabel"
+	_tab_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(_tab_label)
+
+	_tab_progress = ProgressBar.new()
+	_tab_progress.name = "VillageTabExitProgress"
+	_tab_progress.show_percentage = false
+	_tab_progress.custom_minimum_size = Vector2(0.0, 12.0)
+	_tab_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(_tab_progress)
+
+
+## 长按 TAB 返回：持续满触发时长后复用 _request_exit()；松开立即取消。
+func _update_tab_exit(delta: float) -> void:
+	if _tab_panel == null or _returning:
+		return
+	var blocked: bool = _dialogue_open or _is_market_open()
+	var holding: bool = not blocked and (
+		_test_tab_hold or Input.is_physical_key_pressed(KEY_TAB)
+	)
+	if not holding:
+		_tab_hold_time = 0.0
+		_tab_panel.visible = false
+		return
+
+	_tab_hold_time = minf(
+		TAB_EXIT_HOLD_SECONDS, _tab_hold_time + maxf(0.0, delta)
+	)
+	_tab_panel.visible = true
+	if _tab_progress != null:
+		_tab_progress.value = (
+			_tab_hold_time / TAB_EXIT_HOLD_SECONDS * 100.0
+		)
+	if _tab_label != null:
+		_tab_label.text = "按住 TAB 返回大地图：%.1f / %.1f 秒" % [
+			_tab_hold_time, TAB_EXIT_HOLD_SECONDS
+		]
+	if _tab_hold_time >= TAB_EXIT_HOLD_SECONDS:
+		_tab_hold_time = 0.0
+		_tab_panel.visible = false
+		_request_exit()
 
 
 func _build_dialogue_panel() -> void:
@@ -550,6 +633,7 @@ func _physics_process(delta: float) -> void:
 		_camera_rig.update(delta, _player_position, true, not _dialogue_open)
 
 	_update_exit_state(delta)
+	_update_tab_exit(delta)
 	_update_interaction_hint()
 
 
@@ -776,7 +860,8 @@ func _open_dialogue() -> bool:
 func _build_elder_dialogue(base: DialogueData) -> DialogueData:
 	var data := DialogueData.new()
 	data.dialogue_id = base.dialogue_id
-	data.speaker_name = base.speaker_name
+	# 姓名优先使用村庄头人的真实人物数据，配置名仅作为缺失兜底。
+	data.speaker_name = _elder_name(base.speaker_name)
 	data.start_node_id = base.start_node_id
 	data.nodes = base.nodes.duplicate(true)
 	var start_node: Dictionary = data.get_node_data(data.start_node_id)
@@ -798,6 +883,17 @@ func _build_elder_dialogue(base: DialogueData) -> DialogueData:
 	start_node["choices"] = choices
 	data.nodes[data.start_node_id] = start_node
 	return data
+
+
+func _elder_data() -> VillageElderData:
+	return _settlement.village_elder if _settlement != null else null
+
+
+func _elder_name(fallback: String = ELDER_NAME) -> String:
+	var elder := _elder_data()
+	if elder != null and not elder.display_name.strip_edges().is_empty():
+		return elder.display_name
+	return fallback
 
 
 func _player_lord_id() -> String:
@@ -1117,6 +1213,19 @@ func set_auto_return_enabled(enabled: bool) -> void:
 
 func advance_exit_countdown(delta: float) -> void:
 	_update_exit_state(delta)
+
+
+## 测试接口：模拟按住/松开 TAB 并推进长按计时。
+func set_test_tab_hold(active: bool) -> void:
+	_test_tab_hold = active
+
+
+func get_tab_hold_progress() -> float:
+	return _tab_hold_time / TAB_EXIT_HOLD_SECONDS
+
+
+func advance_tab_exit(delta: float) -> void:
+	_update_tab_exit(delta)
 
 
 func get_player_visual() -> UnitVisual:

@@ -347,7 +347,12 @@ func tick(delta: float, enemies: Array[UnitController]) -> void:
 
 	if _target == null:
 		_ai_state = AIState.SEEK
-		if has_formation_slot:
+		# 索敌范围外没有可用目标时，主动向最近的敌人靠拢；
+		# 只改变移动方向，不扩大索敌/攻击判定范围。
+		var seek_enemy := _find_nearest_enemy(enemies)
+		if seek_enemy != null:
+			_move_toward(_attack_approach_position(seek_enemy), delta)
+		elif has_formation_slot:
 			_move_toward(formation_slot, delta)
 		return
 
@@ -382,7 +387,11 @@ func _tick_ranged(delta: float, enemies: Array[UnitController]) -> void:
 
 	if _target == null:
 		_ai_state = AIState.SEEK
-		if has_formation_slot:
+		# 与近战一致：射程外无目标时向最近敌人推进，进入射程后再站定射击。
+		var seek_enemy := _find_nearest_enemy(enemies)
+		if seek_enemy != null:
+			_move_toward(_ranged_standoff_position(seek_enemy.get_position()), delta)
+		elif has_formation_slot:
 			_move_toward(formation_slot, delta)
 		return
 
@@ -508,6 +517,10 @@ func apply_damage(
 	state.battle_hp = maxi(0, state.battle_hp - applied)
 	var killed: bool = state.battle_hp <= 0
 	if source != null and source != self:
+		# 击杀统计只在敌方目标首次归零时累加；敌我关系按战斗侧判断，
+		# 不把同侧友军或环境伤害错误归属为个人击杀。由结算统一写回 UnitData。
+		if killed and CombatRulesScript.is_hostile(source, self):
+			source.state.kills += 1
 		source._grant_damage_experience(killed)
 
 	var attacker_id: String = source.unit_id if source != null else ""
@@ -888,6 +901,21 @@ func _find_best_enemy(enemies: Array[UnitController]) -> UnitController:
 			best_score = score
 			best = enemy
 	return best
+
+
+## 主动寻敌：不看索敌半径，只用于“附近没有可攻击目标”时的移动方向，
+## 不改变 _find_best_enemy 的射程内目标选择规则。
+func _find_nearest_enemy(enemies: Array[UnitController]) -> UnitController:
+	var nearest: UnitController = null
+	var nearest_distance: float = INF
+	for enemy: UnitController in enemies:
+		if enemy == null or not enemy.is_alive():
+			continue
+		var distance := state.battle_position.distance_to(enemy.get_position())
+		if distance < nearest_distance:
+			nearest_distance = distance
+			nearest = enemy
+	return nearest
 
 
 func _clamp_to_bounds(position: Vector2) -> Vector2:

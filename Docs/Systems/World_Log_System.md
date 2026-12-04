@@ -2,8 +2,8 @@
 
 **核心数据：** `Scripts/Entities/Log/world_log_entry.gd`
 **核心管理：** `Scripts/Core/World/world_log_manager.gd`
-**UI：** `Scripts/UI/WorldMap/world_log_panel.gd`（大地图左下角 / 村庄右上角共用）
-**状态：** 数据生成、事件类型、时间、数量上限（20 条）、共享面板、滚动、自动刷新、大地图默认折叠/点击展开、村庄/城镇玩家交易日志、玩家相关性过滤、事件性质字体颜色与存档恢复已实现；NPC 补给采购只显示部队浮字，不写日志
+**UI：** `Scripts/UI/WorldMap/world_log_panel.gd`（大地图与村庄/城镇/城堡左下角共用）
+**状态：** 数据生成、事件类型、时间、数量上限（20 条）、共享面板、滚动、自动刷新、大地图默认折叠/点击展开、村庄/城镇/城堡只读日志、村庄/城镇玩家交易日志、玩家相关性过滤、事件性质字体颜色与存档恢复已实现；2026-12-04 新增王国宣战、无王国玩家被宣战、玩家领地受攻/失守日志，并与屏幕重要事件提示共用同一组 `EventBus` 事实；NPC 补给采购只显示部队浮字，不写日志
 
 ---
 
@@ -20,7 +20,7 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 - 业务脚本不直接操作日志面板。
 - `WorldLogManager` 只监听已经发生的事实，不创建战斗、不修改部队或地点。
 - UI 只读取 `WorldLogEntry`，不修改日志数据。
-- 日志历史保存在 `WorldContext.world_log_manager` 中，跨大地图/村庄场景存在。
+- 日志历史保存在 `WorldContext.world_log_manager` 中，跨大地图/村庄/城镇/城堡场景存在。
 
 ## 2. 数据模型
 
@@ -28,7 +28,7 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 
 | 字段 | 说明 |
 |---|---|
-| `event_type` | `OTHER` / `BATTLE_STARTED` / `BATTLE_FINISHED` / `PARTY_ELIMINATED` / `PLAYER_ENCOUNTER` / `SETTLEMENT_ENTERED` / `SETTLEMENT_EXITED` / `FIEF_RECRUITED` / `ADVENTURER_RECRUITED` / `NOBLE_DIED` / `HOUSE_LEADER_CHANGED` / `KINGDOM_PENDING` / `PLAYER_TRADE` / 外交系列 / `PLAYER_SUPPLY_LOW` / `PLAYER_CAPTURED` / `PLAYER_ESCAPED` / `KINGDOM_POLICY_CHANGED` / `KINGDOM_SETTLEMENT_CAPTURED` |
+| `event_type` | `OTHER` / `BATTLE_STARTED` / `BATTLE_FINISHED` / `PARTY_ELIMINATED` / `PLAYER_ENCOUNTER` / `SETTLEMENT_ENTERED` / `SETTLEMENT_EXITED` / `FIEF_RECRUITED` / `ADVENTURER_RECRUITED` / `NOBLE_DIED` / `HOUSE_LEADER_CHANGED` / `KINGDOM_PENDING` / `PLAYER_TRADE` / 外交系列 / `PLAYER_SUPPLY_LOW` / `PLAYER_CAPTURED` / `PLAYER_ESCAPED` / `KINGDOM_POLICY_CHANGED` / `KINGDOM_SETTLEMENT_CAPTURED` / `PLAYER_WAR_DECLARED` / `PLAYER_SETTLEMENT_UNDER_ATTACK`（新类型只追加在枚举末尾，保持旧存档整数映射） |
 | `category` | `PUBLIC`（公共重大事件）/ `PLAYER`（玩家个人）/ `FAMILY`（玩家家族）/ `KINGDOM`（玩家所属王国） |
 | `tone` | `NEUTRAL`（中性，米白）/ `POSITIVE`（有利，绿色）/ `NEGATIVE`（不利，红色） |
 | `world_time_seconds` | 事件发生时的世界累计秒数 |
@@ -66,7 +66,10 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 | `EventBus.player_captured` | `PLAYER_CAPTURED` | 「你被俘虏了！」 |
 | `EventBus.player_escaped` | `PLAYER_ESCAPED` | 「你成功逃脱了！」「你获释了。」 |
 | `EventBus.kingdom_policy_changed` | `KINGDOM_POLICY_CHANGED` | 「伯克纳尼亚 通过了「……政策」。」（公共事件） |
-| `DiplomacyManager` 地点易主 | `KINGDOM_SETTLEMENT_CAPTURED` / `DIPLOMACY_SETTLEMENT_LOST` | 「你的王国攻占了……」／「你的王国失去了……」 |
+| `EventBus.kingdom_war_declared` | `DIPLOMACY_WAR_DECLARED` | 「伯克纳王国 向 泰纳公国 宣战。」 |
+| `EventBus.player_war_declared` | `PLAYER_WAR_DECLARED` | 「弗拉尼王国向你的家族宣战。」／「弗拉尼王国向你宣战。」 |
+| `EventBus.settlement_under_attack` | `PLAYER_SETTLEMENT_UNDER_ATTACK` | 「你的家族领地埃克托村正在遭受攻击。」／「你的王国领地……正在遭受攻击。」 |
+| `EventBus.settlement_ownership_changed` | `KINGDOM_SETTLEMENT_CAPTURED` / `DIPLOMACY_SETTLEMENT_LOST` | 「你的王国攻占了……」／「你的王国失去了……」／「你的家族失去了……」 |
 | `EventBus.npc_supply_purchased` | 不写日志 | 大地图在部队图标上方显示「补给 面包+X 草料+Y」 |
 | `WorldLogManager.add_event()` | `OTHER` 或扩展类型 | 预留任务、经济、外交等事件 |
 
@@ -79,6 +82,7 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 - 玩家交易只在 `MarketManager` 成功提交后写入；`metadata` 保存 `settlement_id`、`purchased_items`、`sold_items`、`purchase_total`、`sale_total`、`gold_paid`、`gold_received` 与 `net_gold`。
 - 玩家在村庄购买面包/草料与在城镇交易市场买卖使用同一条 `PLAYER_TRADE` 日志路径，文本按地点与商品生成。
 - 交易来源由 `MarketManager.TradeSource` 区分：`PLAYER` 写入本日志；`NPC` 交易不写入世界日志。阶段 12 起 NPC 补给采购成功后只广播 `EventBus.npc_supply_purchased`，由大地图在对应部队图标上方显示一次浮字。
+- 王国宣战、无王国玩家被宣战、玩家领地受攻/失守由 `EventBus` 既成事实生成日志；`ImportantEventBanner` 订阅同一组信号显示屏幕上方短提示，二者不各自判定事件。
 
 ### 3.1 玩家相关性过滤与事件性质
 
@@ -94,20 +98,22 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 
 ## 4. 大地图 / 村庄日志面板
 
-`WorldLogPanel` 是独立共享组件，大地图与村庄场景各自实例化，读取同一个 `WorldLogManager`。
+`WorldLogPanel` 是独立共享组件，大地图、村庄、城镇与城堡场景各自实例化，读取同一个 `WorldLogManager`，不创建第二套日志数据。
 
-- 大地图固定在屏幕左下角；村庄固定在右上角（`CanvasLayer` UI），不随摄像机移动。
+- 所有场景都固定在屏幕左下角（`CanvasLayer` UI），不随摄像机移动；位置、尺寸、字体、颜色与折叠状态由同一组件决定。
 - 标题「世界日志」+ `ScrollContainer` + `VBoxContainer`。
 - 新日志从 `entry_added` 信号进入，自动重建条目并滚动到最新事件。
 - 历史条目超过面板高度时可滚动查看。
-- 村庄实例与滚动区域使用 `MOUSE_FILTER_PASS`，日志标签不拦截输入；大地图折叠/展开态的输入策略见 4.1。
+- 大地图日志可使用鼠标展开/折叠/滚动；村庄、城镇、城堡只显示日志，不解锁鼠标交互，输入策略见 4.1。
 - 面板不显示时数据仍保留在 `WorldLogManager` 中；重新进入大地图会按当前历史重建。
 - 字体颜色只读取 `WorldLogEntry.tone`：`NEGATIVE` 红色、`POSITIVE` 绿色、`NEUTRAL` 米白；完整面板与折叠态共用同一映射，不按文本关键词判断。
 - 过滤、颜色与内容变化不改变原有滚动、折叠/展开、标签池复用与 20 条上限行为。
 
-### 4.1 大地图折叠态（2026-11-27，2026-11-30 扩展为最近 10 条）
+### 4.1 折叠态与只读模式（2026-11-27，2026-11-30 扩展为最近 10 条，2026-12-04 扩展到小场景）
 
-- 大地图实例调用 `WorldLogPanel.set_collapsible(true)`，默认折叠；村庄实例保持完整面板。
+- 大地图实例调用 `WorldLogPanel.set_collapsible(true)`，默认折叠并可用鼠标展开。
+- 村庄、城镇、城堡实例同样调用 `set_collapsible(true)` 与 `set_interaction_enabled(false)`：折叠规则、字体、颜色、底板与位置和大地图一致，但整块面板及全部子控件使用 `MOUSE_FILTER_IGNORE`。
+- 只读模式不改变日志文本、可见性、折叠状态或数据源；日志继续通过 `entry_added` 自动更新，不阻挡场景 NPC、建筑与角色交互。
 - 折叠态显示最近 `COLLAPSED_ENTRY_LIMIT = 10` 条事件文本，按现有日志顺序排列（最新在下方）；不足 10 条时显示实际条数，空历史显示「暂无世界事件」。
 - 折叠态固定使用 10 个标签池节点：最新一条始终是 `WorldLogCollapsedText`，其余为 `WorldLogCollapsedEntry_0..8`；刷新只更新文本与可见性，不重建节点。隐藏 Panel 底板、标题、分隔线、滚动区域与滚动条。
 - 折叠面板高度按可见条目数动态计算（单行截断文本 + 内边距），不超过完整面板高度；面板仍锚定左下角，不改变原有位置。
@@ -129,6 +135,7 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 
 - `Tests/UnitTests/world_log_manager_test.tscn`：事件类型、玩家参战战斗文本与性质、NPC 战斗不写日志、遭遇/地点/征召/冒险者文本、扩展事件、旧存档分类/性质补齐、20 条上限/第 21 条淘汰/100 条读档裁剪、`PLAYER_TRADE` 序列化。
 - `Tests/SystemTests/world_log_ui_test.tscn`：左下角固定面板、自动刷新、滚动区域、20 条显示上限、不阻挡地图移动；默认折叠显示最近 10 条（含新增后窗口前移）、点击文本展开、点击其他区域折叠、折叠面板不拦截输入；有利/不利/中性字体颜色与折叠态颜色。
+- `Tests/SystemTests/village_scene_test.tscn` / `settlement_scenes_test.tscn`：小场景复用同一面板，位置/宽度/字体/颜色/折叠状态一致；日志持续更新，全部控件鼠标穿透，不阻挡 NPC 交互。
 - `Tests/UnitTests/market_manager_test.tscn`：玩家交易写日志、失败不写日志、NPC 来源不写日志。
 - `Tests/SystemTests/town_market_ui_test.tscn`：成功确认后新增一条交易日志。
 - `Tests/SystemTests/fief_adventurer_system_test.tscn`：采邑/冒险者日志文本与去重。

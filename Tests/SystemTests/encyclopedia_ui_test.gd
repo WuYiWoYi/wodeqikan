@@ -106,6 +106,24 @@ func _run() -> void:
 			and locations_category.text.contains("地点"),
 		"一级分类文本来自数据"
 	)
+	var category_grid := _map.find_child(
+		"EncyclopediaCategoryGrid", true, false
+	) as GridContainer
+	_check(category_grid != null and category_grid.columns == 2, "一级分类使用双列网格")
+	var category_buttons: Array[Button] = [
+		kingdoms_category, houses_category, locations_category,
+		_find_button("EncyclopediaCategory_People"),
+	]
+	var icons_ok: bool = true
+	var heights_ok: bool = true
+	for button: Button in category_buttons:
+		if button == null or button.icon == null:
+			icons_ok = false
+			continue
+		if button.custom_minimum_size.y < 84.0:
+			heights_ok = false
+	_check(icons_ok, "一级分类包含不遮挡文字的按钮内部插图")
+	_check(heights_ok, "一级分类按钮高度满足插图与文字排版")
 	_check(not _list_has_text("统治家族"), "一级不混入王国详情")
 
 	# 一级分类 → 条目列表。
@@ -187,8 +205,25 @@ func _run() -> void:
 		_check(_title.text.contains("伯克纳尼亚"), "二级为地点详情")
 		_check(_list_has_text("类型：城镇"), "地点详情显示类型")
 		_check(_list_has_text("所有者："), "地点详情显示所有者")
-		_check(_list_has_text("人口："), "地点详情显示人口")
-		_check(_list_has_text("繁荣度："), "地点详情显示繁荣度")
+		_check(_list_has_text("户"), "地点详情以户数显示人口")
+		var population_row := _map.find_child(
+			"EncyclopediaPopulationRow", true, false
+		) as Control
+		var prosperity_row := _map.find_child(
+			"EncyclopediaProsperityRow", true, false
+		) as Control
+		_check(population_row != null, "地点详情使用人口图文行")
+		_check(prosperity_row != null, "地点详情使用繁荣度图文行")
+		if population_row != null:
+			var icon := population_row.find_child("Icon", true, false) \
+				as TextureRect
+			_check(icon != null and icon.texture != null,
+				"人口行使用统一人口图标")
+		if prosperity_row != null:
+			var icon := prosperity_row.find_child("Icon", true, false) \
+				as TextureRect
+			_check(icon != null and icon.texture != null,
+				"繁荣度行使用统一繁荣度图标")
 		_back_button.pressed.emit()
 		await get_tree().process_frame
 		_back_button.pressed.emit()
@@ -325,6 +360,7 @@ func _run() -> void:
 				_list_has_text("所有权属于家族"),
 				"人物详情明确领地归家族所有"
 			)
+	await _test_people_filters_and_relations()
 	_back_button.pressed.emit()
 	await get_tree().process_frame
 	_check(_title.text == "百科", "从人物板块返回一级分类")
@@ -367,6 +403,229 @@ func _run() -> void:
 		"打开/关闭百科不重置相机"
 	)
 	_check(_context.player_party_id == GameManager.player_party_id, "玩家部队未被百科改变")
+
+
+## 人物筛选（统治者/贵族/头人可多选）与个人关系展示。
+func _test_people_filters_and_relations() -> void:
+	var ruler_filter := _map.find_child(
+		"EncyclopediaFilterRuler", true, false
+	) as CheckBox
+	var noble_filter := _map.find_child(
+		"EncyclopediaFilterNoble", true, false
+	) as CheckBox
+	var headman_filter := _map.find_child(
+		"EncyclopediaFilterHeadman", true, false
+	) as CheckBox
+	_check(
+		ruler_filter != null and noble_filter != null and headman_filter != null,
+		"人物列表存在统治者/贵族/头人多选筛选项"
+	)
+	if ruler_filter == null or noble_filter == null or headman_filter == null:
+		return
+	_check(
+		ruler_filter.button_pressed and noble_filter.button_pressed
+			and headman_filter.button_pressed,
+		"人物筛选默认全部勾选"
+	)
+
+	var ruler_id: String = _find_king_noble_id()
+	var noble_id: String = _find_non_king_noble_id()
+	var elders := _context.settlement_manager.get_all_village_elders()
+	_check(not ruler_id.is_empty(), "找到用于筛选的统治者")
+	_check(not noble_id.is_empty(), "找到用于筛选的普通贵族")
+	_check(not elders.is_empty(), "世界存在村庄头人")
+	if ruler_id.is_empty() or noble_id.is_empty() or elders.is_empty():
+		return
+	_check(
+		_find_button("EncyclopediaPerson_%s" % ruler_id) != null,
+		"默认人物列表包含统治者"
+	)
+	_check(
+		_find_button("EncyclopediaPerson_%s" % noble_id) != null,
+		"默认人物列表包含贵族"
+	)
+	_check(
+		_find_button("EncyclopediaPerson_%s" % elders[0].elder_id) != null,
+		"默认人物列表包含村庄头人"
+	)
+
+	# 统治者不重复归入贵族：取消统治者后，国王消失而普通贵族保留。
+	ruler_filter.set_pressed_no_signal(false)
+	ruler_filter.toggled.emit(false)
+	await get_tree().process_frame
+	_check(
+		_find_button("EncyclopediaPerson_%s" % ruler_id) == null,
+		"取消统治者筛选后国王从列表移除"
+	)
+	_check(
+		_find_button("EncyclopediaPerson_%s" % noble_id) != null,
+		"取消统治者筛选不误删普通贵族"
+	)
+
+	# 多选：同时保留头人，取消贵族只移除贵族。
+	noble_filter.set_pressed_no_signal(false)
+	noble_filter.toggled.emit(false)
+	await get_tree().process_frame
+	_check(
+		_find_button("EncyclopediaPerson_%s" % noble_id) == null,
+		"取消贵族筛选后普通贵族从列表移除"
+	)
+	_check(
+		_find_button("EncyclopediaPerson_%s" % elders[0].elder_id) != null,
+		"仍勾选头人时头人继续显示"
+	)
+	var headman_buttons := _map.find_children(
+		"EncyclopediaPerson_ELDER_*", "Button", true, false
+	)
+	_check(
+		headman_buttons.size() == elders.size(),
+		"每个村庄头人只出现一次，且全部村庄头人可见"
+	)
+
+	# 头人身份状态变化后筛选立即反映，不需要重新打开百科。
+	var state_elder: VillageElderData = elders[0]
+	state_elder.alive = false
+	_map.call("_refresh_encyclopedia_if_needed")
+	await get_tree().process_frame
+	_check(
+		_find_button("EncyclopediaPerson_%s" % state_elder.elder_id) == null,
+		"头人存活状态变化后从人物列表移除"
+	)
+	# 整页刷新会重建筛选栏，重新获取控件后再继续操作。
+	ruler_filter = _people_filter("EncyclopediaFilterRuler")
+	noble_filter = _people_filter("EncyclopediaFilterNoble")
+	headman_filter = _people_filter("EncyclopediaFilterHeadman")
+	state_elder.alive = true
+	_map.call("_refresh_encyclopedia_if_needed")
+	await get_tree().process_frame
+	_check(
+		_find_button("EncyclopediaPerson_%s" % state_elder.elder_id) != null,
+		"头人状态恢复后重新出现在人物列表"
+	)
+	ruler_filter = _people_filter("EncyclopediaFilterRuler")
+	noble_filter = _people_filter("EncyclopediaFilterNoble")
+	headman_filter = _people_filter("EncyclopediaFilterHeadman")
+	_check(
+		ruler_filter != null and noble_filter != null and headman_filter != null,
+		"刷新后人物筛选控件仍然存在"
+	)
+	if ruler_filter == null or noble_filter == null or headman_filter == null:
+		return
+
+	# 全部取消后显示空状态。
+	headman_filter.set_pressed_no_signal(false)
+	headman_filter.toggled.emit(false)
+	await get_tree().process_frame
+	_check(
+		_list_has_text("没有符合筛选条件的人物。"),
+		"全部人物类别取消后显示空状态"
+	)
+	ruler_filter.set_pressed_no_signal(true)
+	ruler_filter.toggled.emit(true)
+	noble_filter.set_pressed_no_signal(true)
+	noble_filter.toggled.emit(true)
+	headman_filter.set_pressed_no_signal(true)
+	headman_filter.toggled.emit(true)
+	await get_tree().process_frame
+	_check(
+		_find_button("EncyclopediaPerson_%s" % ruler_id) != null
+			and _find_button("EncyclopediaPerson_%s" % noble_id) != null
+			and _find_button("EncyclopediaPerson_%s" % elders[0].elder_id) != null,
+		"恢复勾选后三类人物全部重新出现"
+	)
+
+	# 贵族详情显示真实个人关系，并在数据变化后刷新。
+	_check(
+		_context.relationship_manager.set_relationship(noble_id, 41),
+		"设置贵族个人关系用于百科展示"
+	)
+	_map.call("_refresh_encyclopedia_if_needed")
+	await get_tree().process_frame
+	await _click("EncyclopediaPerson_%s" % noble_id)
+	_check(
+		_title.text.contains(
+			_context.noble_manager.get_noble(noble_id).display_name
+		),
+		"查看贵族个人关系详情"
+	)
+	_check(
+		_person_relation_text() == "与玩家的关系：+41（非常友好）",
+		"贵族详情使用个人关系数值"
+	)
+
+	# 头人详情显示自己的独立关系、所属村庄，并可跳转村庄。
+	var elder: VillageElderData = elders[0]
+	var elder_village: SettlementData = _context.settlement_manager.get_settlement(
+		elder.village_id
+	)
+	_check(elder_village != null, "头人所属村庄存在")
+	if elder_village == null:
+		return
+	_check(
+		_context.relationship_manager.set_village_elder_relationship(
+			elder.elder_id, -40
+		),
+		"设置头人个人关系用于百科展示"
+	)
+	_map.call("_refresh_encyclopedia_if_needed")
+	await get_tree().process_frame
+	await _click("EncyclopediaPerson_%s" % elder.elder_id)
+	_check(
+		_title.text.contains(elder.display_name),
+		"点击头人后右侧显示头人详情"
+	)
+	_check(_list_has_text("身份：村庄头人"), "头人详情标明人物身份")
+	_check(
+		_list_has_text("所属村庄：%s" % elder_village.display_name),
+		"头人详情显示所属村庄"
+	)
+	_check(
+		_person_relation_text() == "与玩家的关系：-40（严重敌视）",
+		"头人详情使用自己的个人关系数值"
+	)
+	var village_button := _find_button(
+		"EncyclopediaHeadmanVillage_%s" % elder_village.settlement_id
+	)
+	_check(village_button != null, "头人详情提供所属村庄入口")
+	if village_button != null:
+		village_button.pressed.emit()
+		await get_tree().process_frame
+		_check(
+			_title.text.contains(elder_village.display_name),
+			"头人详情可跳转到所属村庄"
+		)
+		_back_button.pressed.emit()
+		await get_tree().process_frame
+		_check(_title.text.contains("人物"), "从村庄详情返回人物列表")
+
+
+func _person_relation_text() -> String:
+	var label := _map.find_child(
+		"EncyclopediaPersonRelation", true, false
+	) as Label
+	return label.text if label != null else ""
+
+
+func _find_king_noble_id() -> String:
+	for kingdom: KingdomData in _context.kingdom_manager.get_all_kingdoms():
+		if kingdom == null or kingdom.king_noble_id.is_empty():
+			continue
+		var noble := _context.noble_manager.get_noble(kingdom.king_noble_id)
+		if noble != null and noble.alive:
+			return noble.lord_id
+	return ""
+
+
+func _find_non_king_noble_id() -> String:
+	for noble: NobleData in _context.noble_manager.get_all_nobles():
+		if noble == null or not noble.alive or noble.is_player_lord or noble.is_king:
+			continue
+		return noble.lord_id
+	return ""
+
+
+func _people_filter(node_name: String) -> CheckBox:
+	return _map.find_child(node_name, true, false) as CheckBox
 
 
 func _find_button(node_name: String) -> Button:

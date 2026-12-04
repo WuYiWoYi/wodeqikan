@@ -4,7 +4,7 @@
 **核心脚本：** `Scripts/Systems/WorldMap/world_map_manager.gd`、`Scripts/UI/WorldMap/world_map.gd`
 **大地图 UI 组件：** `map_overlay_registry.gd`（覆盖层登记与暂停计数）、`world_map_encyclopedia.gd`（百科）、`world_map_save_panel.gd`（存档）、`map_ui_kit.gd`（控件辅助）；由 `world_map.gd` 装配，控件名称与根公开方法保持兼容。
 **场景：** `Scenes/WorldMap/world_map.tscn`
-**状态：** 基础移动、NPC 自主商队/巡逻/强盗/治安队、统一 Party 数据、恢复原尺寸的圆形部队标记、放大的村庄圆形标记与位于上方的固定屏幕名称、部队跟随、视野查询、地点交互与村庄入口、底部 NPC 遭遇对话（领袖头像/对白/动态选项）、遭遇原因与敌对追击禁离开、玩家追击接触、追逐焦点保护、人数图标与悬浮信息、日期/时间段 UI、顶栏昼夜滚动窗口、按战斗 ID 独立的多战斗标记与多方战斗汇总、世界日志面板、封地信息与采邑征召入口、部队浮动提示、`WorldMapDefinition` 驱动的 7780×6615 重建地图（不规则边界/湖泊/山脉/道路、绿陆/蓝海/深蓝湖地表配色）与城镇图标、百科入口、地点区域化布局与部队内部旗帜放大、阶段 13 地点家族旗帜与停留部队旗帜条、统一最终移动速度显示、玩家移动目标标记与动态虚线、右侧纵向事件框与可操作事件详情弹窗、家族入口与家族面板、冒险者招募浮动提示、顶栏信息图标 2 倍放大、左上角横向信息栏（生命值/荣誉/金币/移速/食物/草料及食物/草料 ALT 提示）、目标进入建筑后自动结束跟随并暂停、部队黑色基础描边与部队/建筑悬浮白色描边、玩家阵营部队绿/红外环与建筑名称绿/红半透明底板、玩家圆形观测范围与淡入淡出、右侧可折叠 DEBUG 面板（全图视野 / Ctrl+左键瞬移）已实现
+**状态：** 基础移动、NPC 自主商队/巡逻/强盗/治安队、统一 Party 数据、恢复原尺寸的圆形部队标记、放大的村庄圆形标记与位于上方的固定屏幕名称、部队跟随、视野查询、地点交互与村庄入口、底部 NPC 遭遇对话（领袖头像/对白/动态选项）、遭遇原因与敌对追击禁离开、玩家追击接触、追逐焦点保护、人数图标与悬浮信息、日期/时间段 UI、顶栏昼夜滚动窗口、按战斗 ID 独立的多战斗标记与多方战斗汇总、世界日志面板、封地信息与采邑征召入口、部队浮动提示、`WorldMapDefinition` 驱动的 7780×6615 重建地图（不规则边界/湖泊/山脉/道路、绿陆/蓝海/深蓝湖地表配色）与城镇图标、百科入口、地点区域化布局与部队内部旗帜放大、阶段 13 地点家族旗帜与停留部队旗帜条、统一最终移动速度显示、玩家移动目标标记与动态虚线、右侧纵向事件框与可操作事件详情弹窗、家族入口与家族面板、冒险者招募浮动提示、顶栏信息图标 2 倍放大、左上角横向信息栏（生命值/荣誉/金币/移速/食物/草料及食物/草料 ALT 提示）、目标进入建筑后自动结束跟随并暂停、部队黑色基础描边与部队/建筑悬浮白色描边、玩家阵营部队绿/红外环与建筑名称绿/红半透明底板、玩家圆形观测范围与淡入淡出、右侧可折叠 DEBUG 面板（全图视野 / Ctrl+左键瞬移）、村民队伍所属村庄家族旗帜与悬浮、村民队伍地点停留/每日行程与交易 TIPS、地点面板存粮/户数/繁荣度日变化与明细悬浮、玩家进入战斗即宣战已实现
 
 ---
 
@@ -59,6 +59,22 @@ AI 部队由 `AIManager` 调用同一接口设置目标，不直接改字段：
 - 治安队：`GUARD`，无威胁时按围绕驻地的四个 `ai_patrol_points` 循环，发现强盗后追击/拦截；
 - 强盗：`BANDIT`，无目标时沿配置路线游荡，发现敌对目标后追击；
 - AI 每 1 世界秒决策一次；移动仍由 `WorldMapManager` 执行。
+- 村民队伍不属于 `AIManager`：由 `VillageCaravanManager` 按日循环调用 `set_party_target()`，详见 3.2。
+
+### 3.2 村民队伍（2026-12-04 新增，2026-12-04 行程优化）
+
+- **范围**：每个未毁村庄恰好一支，`PartyKind.VILLAGER`、阵营 `FACTION_VILLAGER`；身份是普通村民外出运送货物，不是商业组织。UI/日志/悬浮统一称“村民队伍”，旧存档中的“村民商队”名称在读档时迁移。圆形图标与驻留旗帜均使用所属村庄当前所有者家族的旗帜（见 §16.2）。
+- **数据**：`PartyData.village_id`、`caravan_phase`、`caravan_target_settlement_id`、`caravan_last_depart_day`、`caravan_loaded`、`caravan_arrive_seconds`、`caravan_trade_seconds`、`caravan_depart_seconds`、`caravan_traded_day` 随存档持久化；仍使用 `PartyManager` / `IdGenerator` 的稳定 ID。
+- **初始生成**：新世界创建时由 `VillageCaravanManager._initial_field_position()` 在所属村庄外围的野外生成（`caravan_spawn_min_radius` / `caravan_spawn_max_radius`，默认 120–320，且距任意建筑 ≥ `caravan_spawn_settlement_clearance`、与其他部队 ≥ `caravan_spawn_min_spacing`，可通行并优先避开建筑占用区）。初始 `caravan_phase` 仍为 `AT_VILLAGE` 以沿用当日行程，但位置不在任何建筑判定半径内，因此显示普通大地图队伍图标，不生成驻留旗帜；只有清晨按日程出发后才离开该初始位置。旧存档已有队伍保持原位置与阶段，不重新散布。
+- **速度**：使用独立配置 `caravan_move_speed`，由 `VillageCaravanManager` 创建时写入；当前 315，有效移速 315 × 0.08 = 25.2 世界像素/游戏秒（上一版 630 / 50.4，降低 50%）。只影响村民队伍，不修改领主、强盗、商队或玩家速度。
+- **日循环**：清晨（默认 6:00）从村庄市场实际库存按 `caravan_load_ratio`（30%）补货到 `caravan_capacity`；目的地固定为村庄 `parent_settlement_id` 指向的城镇/城堡，绝不按距离改选。
+- **地点停留**：抵达后立即停止移动，先等待 `caravan_trade_delay_hours`（默认 2 游戏小时）再实际交易；交易完成后至少等待 `caravan_post_trade_stay_hours`（默认 1 游戏小时），且正常交易日不早于 `caravan_earliest_depart_hour`（15:00）离开。
+- **返程时间**：离开时刻 = `max(交易时刻 + 交易后停留, 当日 15:00, 当日 caravan_return_hour - 实际返程耗时)`；短途队伍接近 18:00 回村，长途队伍允许 15:00 后出发并晚归，绝不瞬移。`caravan_return_hour` 不再作为“未到达就放弃”的硬截止。
+- **到达交易**：粮食按 1:1 转入地点存粮（受容量限制）；城镇剩余商品通过现有 `MarketManager.execute_npc_trade()` 出售，金币进入队伍；城堡没有市场，剩余货物带回村庄后出售。
+- **TIPS**：实际发生交付/出售后由 `EventBus.villager_trade_completed` 通知大地图；文本只使用实际地点、数量与货物名，交易为 0 时不显示。进入所属城镇/城堡并处于 `TRADING`、或返村后处于 `AT_VILLAGE` 时圆形图标隐藏、建筑下方显示所属村庄家族旗帜（§16.2），TIPS 改为在建筑位置浮出，确保提示仍可见；尚未进入地点时沿用 `PartyIcon.show_floating_text()`。
+- **逃离**：每 tick 查询 `VisionManager.get_nearest_visible_hostile()`；发现敌对部队时优先中断停留并向远离方向或村庄移动；威胁解除后只有仍在地点附近才继续停留，否则放弃本次交易返村。不主动追击，不直接写坐标。
+- **异常与存档**：停留期间目标被毁或所属关系变化时放弃交易；被消灭后不再执行交易并记录 `PARTY_ELIMINATED` 日志，货物不返还；读档按绝对世界时间恢复剩余停留，`caravan_traded_day` 防止同日重复交易。
+- **表现**：圆形标记尺寸与点击区域不变，圆内绘制所属村庄当前家族的旗帜。悬浮信息与普通 NPC 部队完全一致：只显示名称、移动速度、统领贵族/家族（有则显示）、行动、兵力构成、俘虏与 ALT 明细，不显示所属村庄、目的地、阶段、预计返程、载货等村民专属字段。返村休息（`AT_VILLAGE` 且位于自家村庄）或进入所属城镇/城堡（`TRADING` 且位于目标）时按 §16.2 切换为建筑下方同源家族旗帜；此时驻留旗帜不提供悬浮面板，点击/悬浮让位于建筑。其他位置（含新世界初始野外位置）与普通 NPC 一样显示图标并正常响应悬浮/点击。
 
 ### 3.1.1 玩家速度、输入与跟随
 
@@ -237,7 +253,7 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 4.3 世界日志面板
 
-- 大地图左下角固定显示共享 `WorldLogPanel`，不随摄像机移动；村庄右上角复用同一组件。原先横贯地图底部的玩家信息栏已移除，父容器不再保留占位高度。
+- 大地图左下角固定显示共享 `WorldLogPanel`，不随摄像机移动；村庄/城镇/城堡左下角复用同一组件，位置、尺寸、字体、颜色与折叠规则一致，但小场景只读且鼠标穿透。原先横贯地图底部的玩家信息栏已移除，父容器不再保留占位高度。
 - 面板只读取 `WorldContext.world_log_manager` 的 `WorldLogEntry` 列表：
   - 标题「世界日志」；
   - 时间 + 事件文本；
@@ -320,13 +336,14 @@ WorldSimulation 更新 PartyData.world_position
 |---|---|
 | `SettlementOwnerLabel` | 归属领主显示名；无主时显示“无主” |
 | `SettlementFamilyLabel` | 家族显示名 |
-| `SettlementPopulationLabel` | 人口 |
-| `SettlementProsperityLabel` | 繁荣度 |
-| `SettlementTaxLabel` | `tax_income_per_day`（统一由 `TaxCalculator` 计算） |
+| `SettlementPopulationRow` / `SettlementPopulationLabel` | 人口图标 + `X 户`；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
+| `SettlementProsperityRow` / `SettlementProsperityLabel` | 繁荣度图标 + 数值；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
+| `SettlementTaxLabel` | `tax_income_per_day`（统一由 `TaxCalculator` 按繁荣度计算） |
 | `SettlementFiefLabel` | 采邑储备/上限与补充状态 |
 | `SettlementRecruitStatusLabel` | 上次征召结果或失败原因 |
 | `SettlementRecruitFiefButton` | 仅在玩家自有村庄显示；储备为 0 时禁用 |
 
+- 人口/繁荣度悬浮提示使用独立 `SettlementStatTooltip`，视觉结构与顶部金币/移速提示一致；鼠标离开图标即隐藏，不在地点面板内部插入说明文本，也不改变面板尺寸。
 - 点击按钮调用 `FiefRecruitmentManager.recruit_group(settlement_id, player_lord_id)`；UI 不计算编制、成本或周期。
 - 成功后 `EventBus.fief_recruited` 触发玩家部队图标 `show_floating_text("招募了N组采邑")`，并刷新面板。
 - 非自有村庄隐藏按钮，不显示不可用入口。
@@ -413,6 +430,15 @@ WorldSimulation 更新 PartyData.world_position
 - 同一追击关系只允许触发一次有效遭遇；接触后双方停止，待处理遭遇与拒绝锁避免重复触发。
 - NPC 对 NPC：世界不暂停，每 1 个游戏小时结算一次伤亡，直到一方全灭/平局/48 小时上限；期间第三方可加入。
 - 战斗期间参战部队 `IN_BATTLE`，不移动、不执行 AI。
+
+### 7.2.1 玩家进入战斗即宣战（2026-12-04 新增）
+
+- **触发点**：所有玩家主动开战入口（领主对话选择开战、遭遇面板“战斗”、部队面板攻击确认后的 `begin_battle_with_party()`）都在 `BattleManager.start_battle()` 成功返回后立即调用 `FactionManager.declare_player_hostility_against_party(目标 party_id)`。
+- **不放在伤害/战斗结束**：宣战是持久政治状态，不依赖战斗结算。玩家中途退出、撤退、战斗被中止都不会回滚已建立的关系；伤害或结束回调可能不触发（离屏/中止），放在那里会漏宣战。
+- **身份分支**：目标必须属于政治家族；无家族部队（强盗、普通商队、村民队伍）不产生宣战。玩家属于王国时调用 `KingdomManager.declare_war()` 建立正式王国战争；独立家族/无家族玩家记录在玩家个人宣战表中，目标王国及其成员家族整体敌对。
+- **幂等**：同一家族只扣一次个人关系（-10）并只写一次宣战日志；重复攻击已交战目标不重复创建战争、不重复提示。玩家自己的王国、同王国成员不宣战。
+- **派生表现**：`EventBus.faction_relations_changed` 触发大地图重新读取 `FactionManager` 实时关系，敌对建筑名称底板变红、敌对 NPC 部队外环变红、友方变绿；玩家自身标记不改变。
+- **提示与日志**：王国间宣战写 `DIPLOMACY_WAR_DECLARED`；无王国玩家被王国宣战写 `PLAYER_WAR_DECLARED`。`ImportantEventBanner` 监听同一事件，在屏幕上方排队显示，暂停时仍可显示且不改变暂停原因。
 
 ### 7.3 底部 NPC 遭遇对话
 
@@ -783,10 +809,14 @@ WorldSimulation 更新 PartyData.world_position
 - 每支停留部队显示一个家族旗帜徽章，**不绘制圆形底盘**；多个旗帜从左到右排列，单行超过 `MAX_ROW_WIDTH` 后自动换行并居中。
 - 停留判定只看**当前世界坐标**与建筑距离（`WorldMapManager.PARTY_SETTLEMENT_RADIUS`），不看移动目标；移动中、战斗中、无成员或不可用部队不算停留。`WorldMapManager.get_party_settlement_id()` 是与追踪失效共用的权威判定。
 - 停留部队从大地图普通圆形标记中隐藏，旗帜条出现；离开范围、解散、转移、被摧毁或恢复可移动后，圆形标记恢复、旗帜条对应条目移除。
+- 村民队伍与玩家/NPC 领主共用同一套停留判定与旗帜条，但“成功进入”以村民管理器的权威驻留阶段为准：`VillageCaravanManager._begin_stay()` 只有真实抵达目标建筑后才把 `caravan_phase` 置为 `TRADING`，`_tick_returning()` 只有真实返村后才置为 `AT_VILLAGE`。因此前往途中、抵达但尚未进入、遇敌离开时仍显示普通图标且不生成旗帜；只有以下两种情况才隐藏普通图标并在建筑下方显示驻留旗帜：① `TRADING` 且所在建筑等于 `caravan_target_settlement_id`；② `AT_VILLAGE` 且所在建筑等于 `party.village_id`。该判定同时要求未移动、未参战、成员非空。新世界初始位置在村庄外围野外，不满足任何建筑判定半径，因此初始显示普通图标。
+- 驻留旗帜与 NPC 贵族旗帜使用同一 `SettlementStationedBar` 与同一条目结构，位置、尺寸、显隐规则一致；旗帜只用于识别，不接收鼠标事件，也不弹出部队信息面板（与 NPC 驻留旗帜一致）。
+- **旗帜来源**：村民不使用独立货车图案。`PartyData.village_id` → `SettlementData.family_id` → `FamilyConfig.banner_texture_path / primary_color`；移动图标与驻留旗帜使用同一面所属村庄家族旗帜，不读取玩家家族、目的地建筑所有者或随机家族。村庄视觉家族变化时由 `EventBus.settlement_ownership_changed` 刷新该村村民队伍图标，驻留旗帜按条目签名在下一帧重建。
 - 驻军旗帜条同时受玩家观测范围限制：以玩家 `world_position` 为圆心、`get_observation_radius()` 为半径，建筑在范围外时隐藏旗帜条，建筑图标与地点数据不受影响；DEBUG 全图视野开启时覆盖该限制。判定复用 `is_world_position_in_observation()`，不维护第二套半径，也不每帧重建旗帜节点。
-- 多支部队按 `party_id` 稳定排序，保证旗帜顺序可复现；不同地点的旗帜条互不合并。
+- 多支部队按 `party_id` 稳定排序，保证旗帜顺序可复现；排序只作用于真正停留的少数部队，不对全部部队做全量排序；不同地点的旗帜条互不合并。
 - 旗帜纹理优先取 `PartyData.banner_texture_path`，否则回退家族旗帜；缺失纹理时回退为颜色/默认图形。
 - 只读表现层：`WorldMap` 每帧根据 `PartyManager` 与 `BattleManager` 数据重建条目，不修改权威部队状态。
+- **性能（2026-12-04）**：`WorldMapManager.get_party_settlement_id()` 使用以 `SettlementManager.get_revision()` 为失效条件的空间网格，只检查部队所在格与相邻格，避免每帧对全部部队 × 全部地点做距离遍历；地点坐标创建后不变，新增/删除/读档时版本号递增并惰性重建。地点名称底板的最小尺寸校正降为每 30 帧一次，特产图标路径在地点标签重建时缓存；`PartyIcon` 到达目标位置后不再每帧写 `position`，减少无意义的变换更新与 Y 排序。驻军旗帜与鼠标悬浮仍按原有语义工作。
 
 ### 16.3 旗帜非透明区域裁切（阶段 13 后续）
 

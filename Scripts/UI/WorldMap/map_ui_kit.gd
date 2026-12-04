@@ -6,6 +6,16 @@ extends RefCounted
 ## 项目基准视口；无有效视口尺寸时用于计算覆盖层窗口大小。
 const REFERENCE_VIEWPORT_SIZE := Vector2(1920.0, 1080.0)
 
+## 地点/经济信息使用的统一图标；所有界面共用同一资源，避免各做一套。
+const ICON_GOLD_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_金币.png"
+const ICON_POPULATION_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_人数.png"
+const ICON_PROSPERITY_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_繁荣度.png"
+const ICON_FOOD_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/道具物品贴图/道具贴图_面包.png"
+
 
 ## 按视口比例计算覆盖层窗口尺寸，并限制在允许范围内。
 ## ratio 为可用宽高的占比（例如 0.86 表示 86%）；尺寸不会超过 max_size，
@@ -64,6 +74,53 @@ static func make_button(text: String, node_name: String) -> Button:
 	button.custom_minimum_size = Vector2(64.0, 30.0)
 	button.focus_mode = Control.FOCUS_NONE
 	return button
+
+
+## 图标 + 数值的统一图文行。图标缺失时自动隐藏，数值 Label 留在同一行。
+## 返回值是 HBox：索引 0 为 TextureRect，索引 1 为 Label；调用方也可通过
+## get_meta("value_label") 直接取 Label。
+static func make_icon_value_row(
+	icon_path: String,
+	text: String,
+	icon_size: float = 24.0,
+	font_size: int = 15,
+	label_name: String = ""
+) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var icon := TextureRect.new()
+	icon.name = "Icon"
+	icon.custom_minimum_size = Vector2(icon_size, icon_size)
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists(icon_path):
+		icon.texture = load(icon_path) as Texture2D
+	icon.visible = icon.texture != null
+	row.add_child(icon)
+
+	var label := make_label(text, font_size)
+	if not label_name.is_empty():
+		label.name = label_name
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(label)
+	row.set_meta("value_label", label)
+	return row
+
+
+## 更新图文行的数值文本；row 不是 make_icon_value_row 产物时安全忽略。
+static func set_icon_value_text(row: Control, text: String) -> void:
+	if row == null:
+		return
+	var label := row.get_meta("value_label", null) as Label
+	if label != null:
+		label.text = text
 
 
 static func settlement_type_text(type: SettlementData.SettlementType) -> String:

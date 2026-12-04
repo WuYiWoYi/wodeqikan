@@ -111,9 +111,9 @@ DialogueData (Resource)
 ## 7. UI
 
 - 显示说话者、文本、选项。
-- 选项不可用时显示原因（好感不足、条件不满足）。
+- 村庄 `DialogueManager` 对话仍可显示条件不满足的原因；大地图部队交互对话对不可执行选项直接隐藏，不生成禁用按钮（见第 10 节）。
 - 键盘和鼠标都可操作。
-- 对话 UI 不直接执行效果，只把选择交给 `DialogueManager`。
+- 对话 UI 不直接执行效果，只把选择交给 `DialogueManager` 或控制器。
 
 ## 8. 实现状态
 
@@ -157,6 +157,8 @@ DialogueData (Resource)
 
 - 状态：问候/选项、二次确认、位置列表、结果、开战确认、结束；关闭时清空状态。
 - 关系度 -100..100，默认 0，五级互斥：严重敌视/不友好/中立/友好/非常友好。
+- 领主对话快照包含 `personal_relation_text` / `personal_relation_value` / `personal_relation_tier`，面板显示“与玩家的关系：+30（非常友好）”；数值来自 `RelationshipManager.get_relationship(noble.lord_id)`，不使用家族关系代替。
+- 不满足当前条件的选项在生成列表时直接隐藏，不显示灰色禁用按钮；`EncounterDialogueController.choose()` 仍会复核条件，防止过期选项被执行。
 - 玩家主动接触领主的问候只看个人关系度，不看家族或王国敌对；要求投降另有同族/同国限制。
 - 位置查询只列当前领主家族的存活成员，排除当前领主与玩家；关系 < 0 时拒绝。
 - 战斗请求一次性消费；UI 不结算规则、不直接改世界字段。

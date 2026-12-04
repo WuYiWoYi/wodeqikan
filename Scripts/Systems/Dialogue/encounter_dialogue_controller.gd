@@ -131,11 +131,15 @@ func get_close_action() -> String:
 ## UI 读取的当前节点快照。
 func get_snapshot() -> Dictionary:
 	var party := _get_party(_opponent_party_id)
+	var relation: Dictionary = _personal_relation_snapshot()
 	return {
 		"kind": int(_kind),
 		"speaker_name": _speaker_name,
 		"leader_unit_id": _leader_unit_id,
 		"meta_text": _meta_text(party),
+		"personal_relation_text": str(relation.get("text", "")),
+		"personal_relation_value": int(relation.get("value", 0)),
+		"personal_relation_tier": str(relation.get("tier", "")),
 		"text": _text,
 		"status": _status,
 		"choices": _choices.duplicate(true),
@@ -605,6 +609,26 @@ func _setup_speaker(party: PartyData, noble: NobleData = null) -> void:
 			else party.party_name
 	if _speaker_name.strip_edges().is_empty():
 		_speaker_name = "未知人物"
+
+
+## 当前对话对象与玩家的个人关系；只对贵族领主提供，家族关系不参与。
+func _personal_relation_snapshot() -> Dictionary:
+	if _kind != Kind.LORD or _context == null \
+			or _context.relationship_manager == null:
+		return {}
+	var noble := _get_noble(_opponent_noble_id)
+	if noble == null:
+		return {}
+	var value: int = _context.relationship_manager.get_relationship(noble.lord_id)
+	return {
+		"value": value,
+		"tier": RelationshipManagerScript.tier_key(value),
+		"text": "与玩家的关系：%s%d（%s）" % [
+			"+" if value >= 0 else "",
+			value,
+			RelationshipManagerScript.tier_text(value),
+		],
+	}
 
 
 func _meta_text(party: PartyData) -> String:

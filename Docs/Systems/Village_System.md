@@ -2,7 +2,7 @@
 
 **场景：** `Scenes/Village/village.tscn`（普通入口）；横板 `Scenes/Village/side_scroll_village.tscn` 保留但不再默认使用
 **控制器：** `Scripts/UI/Village/village_scene.gd`；横板控制器 `side_scroll_village_scene.gd` 保留
-**状态：** 进入/离开、原有 WASD 移动与越界倒计时、玩家表现、村庄头人、数据驱动对话、普通/贵族冒险者候选人、采邑对话入口与共享日志面板已实现；横板村庄文件保留，不参与普通入口与长按 TAB 退出流程；商店、任务未实现；城镇/城堡使用各自独立小场景，见 [Scene_System.md](Scene_System.md)
+**状态：** 进入/离开、原有 WASD 移动与越界倒计时、玩家表现、村庄头人、数据驱动对话、普通/贵族冒险者候选人、采邑对话入口与共享日志面板、普通与横板村庄长按 TAB 返回已实现；商店、任务未实现；城镇/城堡使用各自独立小场景，见 [Scene_System.md](Scene_System.md)
 
 ---
 
@@ -51,8 +51,8 @@
 ### 3.2 返回
 
 ```text
-普通村庄：玩家连续越界 5 秒
-横板村庄（保留场景，直接加载时）：长按 TAB 满 1 秒（松开立即取消）
+普通村庄：玩家连续越界 3 秒，或长按 TAB 满 1 秒（松开立即取消）
+横板村庄（保留场景，直接加载时）：同样支持长按 TAB 满 1 秒
   → VillageScene._request_exit()
       ├── 关闭对话（若有）
       ├── GameManager.pending_settlement_latch_id = 当前村庄
@@ -98,14 +98,23 @@
 
 ## 5. 村庄头人 NPC
 
-- 村庄头人使用运行时 `UnitData`（不注册进 `UnitManager`）与同一 `UnitVisual`。
+- 每个村庄有一个持久化人物数据 `SettlementData.village_elder`（`VillageElderData`），
+  不是地点对象本身；由 `SettlementManager.ensure_village_elders()` 在新世界初始化或读档时补齐。
+- 头人使用稳定 `IdGenerator.ELDER` ID（`ELDER_000001` 格式），计数器随存档保存、永不复用；
+  每个村庄只创建一个，重复补齐不会重建或复制。
+- 默认显示名为“村庄名 + 头人”；所属村庄写入 `VillageElderData.village_id`。
+- 玩家与头人拥有独立个人关系，范围 -100..+100，默认 0；通过
+  `RelationshipManager.get_village_elder_relationship()` / `set_village_elder_relationship()`
+  读写，不使用家族关系回退，也不影响贵族个人关系。
+- 村庄表现使用运行时 `UnitData`（不注册进 `UnitManager`）与同一 `UnitVisual`；运行时名称来自
+  `village_elder.display_name`，不另建头人身份。
 - 单独的固定场景位置，独立名称标签。
 - 交互条件：
   - 鼠标左键点击 NPC（点击半径 46 像素）；
   - 玩家与 NPC 中心距离 <= 130 像素。
 - 距离不足时点击不会打开对话，只显示“距离太远”提示。
 - 对话期间玩家移动被禁用，防止误操作。
-- 本阶段没有巡逻、日程、任务、好感度或交易。
+- 本阶段没有巡逻、日程、任务或交易；头人社交玩法与关系变化事件尚未接入。
 
 ### 5.1 冒险者候选人 NPC（阶段 7 新增）
 
@@ -138,15 +147,15 @@
 |---|---:|---|
 | `PLAYABLE_RECT` | `(110, 300, 1700, 700)` | 村庄可活动区域 |
 | `EXIT_TOLERANCE` | `8 px` | 必须越界超过该距离才开始倒计时，抑制边界抖动 |
-| `EXIT_COUNTDOWN_SECONDS` | `5.0` | 连续越界时间 |
+| `EXIT_COUNTDOWN_SECONDS` | `3.0` | 连续越界时间；与城镇/城堡共用 `SettlementSceneBase.PEACEFUL_EXIT_COUNTDOWN_SECONDS` |
 
 规则：
 
 - 玩家走出可活动区域超过容差 → 开始倒计时并显示剩余时间。
 - 玩家回到可活动区域内 → 立即取消倒计时并隐藏提示。
-- 连续越界 5 秒 → 自动返回大地图。
+- 连续越界 3 秒 → 自动返回大地图。
 - 只根据玩家位置判断，不依赖物理碰撞；本阶段没有城门、出口或通道。
-- 普通村庄使用上述越界倒计时返回大地图；横板村庄保留场景直接加载时才使用长按 TAB 1 秒离开。普通入口不进入该流程。
+- 普通村庄除越界倒计时外，还支持长按 TAB 满 1 秒直接返回大地图；不需要站在边缘，松开即取消。横板村庄沿用同一逻辑。
 
 ## 8. 时间规则
 
@@ -185,9 +194,9 @@
 | `set_camera_free_mode(active)` | 切换跟随/自由视角 |
 | `set_test_free_camera_input(direction, active)` | 模拟自由视角移动 |
 | `get_camera_position()` | 查询镜头位置 |
-| `set_test_tab_hold(active)` | 横板保留场景：模拟按住/松开 TAB |
-| `get_tab_hold_progress()` | 横板保留场景：当前按住进度（0–1） |
-| `advance_tab_exit(delta)` | 横板保留场景：手动推进 TAB 离开计时 |
+| `set_test_tab_hold(active)` | 模拟按住/松开 TAB（普通与横板村庄共用） |
+| `get_tab_hold_progress()` | 当前按住进度（0–1） |
+| `advance_tab_exit(delta)` | 手动推进 TAB 离开计时 |
 
 ## 10. 实现状态
 
@@ -195,18 +204,19 @@
 |---|---|
 | 村庄独立场景与场景路径 | 已实现 |
 | 横板卷轴村庄（保留，不再默认） | 已实现但仅保留（A/D 移动、3200 宽世界、NPC 实际位置交互、长按 TAB 离开） |
-| 普通村庄（默认入口） | 已实现（WASD 移动、越界 5 秒返回） |
+| 普通村庄（默认入口） | 已实现（WASD 移动、越界 3 秒或长按 TAB 1 秒返回） |
 | 大地图进入村庄 | 已实现（地点面板“进入村庄”） |
 | 返回大地图与地点交互锁 | 已实现 |
 | 玩家角色复用 UnitData/UnitVisual | 已实现 |
 | 进入村庄隐藏武器表现 | 已实现，不修改装备数据 |
-| 村庄头人 NPC 与距离交互 | 已实现 |
+| 村庄头人 NPC 与距离交互 | 已实现（持久化 `VillageElderData`、稳定 ID、独立个人关系） |
 | 屏幕下方数据驱动对话 | 已实现（单选项） |
-| 越界 5 秒倒计时/取消/返回 | 已实现 |
+| 越界 3 秒倒计时/取消/返回 | 已实现 |
+| 长按 TAB 1 秒直接返回 | 已实现（普通与横板村庄） |
 | 摄像机跟随 / 自由视角 / 边界 | 已实现（与战斗共用 `SceneCameraRig`） |
 | 冒险者候选人 NPC 与按 tier 定价招募 | 已实现（阶段 7；价格统一到 `RecruitmentConfig`） |
 | 玩家自有封地采邑征召对话 | 已实现（与大地图共用 `FiefRecruitmentManager`） |
-| 村庄右上角共享世界日志面板 | 已实现 |
+| 村庄左下角共享世界日志面板 | 已实现（只读折叠，鼠标穿透） |
 | 村庄商店、普通兵员招募、任务、好感度 | 未实现 |
 | 城镇/城堡独立小场景 | 已实现（各自独立场景与控制器，见 [Scene_System.md](Scene_System.md)） |
 | 村庄碰撞、城门、出口通道 | 未实现 |
@@ -232,7 +242,7 @@
 ```
 
 - 再次进入村庄只显示仍为 `AVAILABLE` 的候选人，不会重复显示或重复招募。
-- 村庄右上角 `WorldLogPanel` 与大地图共享 `WorldLogManager`，可立即看到采邑/冒险者招募日志。
+- 村庄左下角 `WorldLogPanel` 与大地图共享 `WorldLogManager`，可立即看到采邑/冒险者招募日志；小场景为只读折叠、鼠标穿透。
 - 日志面板只读，不改变候选人状态或世界数据。
 
 ## 13. 横板卷轴村庄（保留，不再作为默认入口）
@@ -245,6 +255,6 @@
 - 玩家只响应 A/D 水平移动，y 固定在地面线；镜头横向跟随，超出边界时停在地图边缘。
 - 头人、普通/贵族冒险者候选人、贵族战马与名称标签全部按真实世界坐标放在地面上；候选人 x 来自 `candidate.world_position`。
 - 交互复用 `VillageScene` 的点击半径与距离规则；基类通过虚函数 `get_elder_position()` 读取头人实际位置。
-- 直接加载该场景时仍支持长按 TAB 1 秒离开；普通入口不使用此退出方式，恢复原有越界倒计时。
+- 直接加载该场景时支持长按 TAB 1 秒离开；普通入口同样支持长按 TAB 返回，并保留越界 3 秒倒计时。
 - 背景为程序绘制的横板远景（天空、丘陵、地面），正式美术未接入。
 - 本场景不修改 `SettlementData`、候选人数据、玩家部队或存档结构。

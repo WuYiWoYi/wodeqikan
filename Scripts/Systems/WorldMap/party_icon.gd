@@ -64,8 +64,16 @@ func setup(
 func _process(delta: float) -> void:
 	if party == null:
 		return
-	var weight: float = clampf(delta * 12.0, 0.0, 1.0)
-	position = position.lerp(party.world_position, weight)
+	var target: Vector2 = party.world_position
+	# 已到达目标位置时不再写 position：避免每帧无意义地标记变换/重排。
+	if position.distance_squared_to(target) > 0.0001:
+		var weight: float = clampf(delta * 12.0, 0.0, 1.0)
+		position = position.lerp(target, weight)
+		# 收敛到亚像素级后直接贴合，避免无限逼近造成持续变换。
+		if position.distance_squared_to(target) < 0.01:
+			position = target
+	elif position != target:
+		position = target
 	_refresh_count()
 
 
@@ -112,9 +120,9 @@ func _draw() -> void:
 			_style.hover_outline_color, _style.hover_outline_width, true
 		)
 
-	# 没有家族旗帜时，在圆内绘制简易默认旗帜，避免出现空圆。
-	# 三角形顶点需落在旗帜裁剪圈内，因此单独限制半宽，避免越出圆形。
 	if _flag_sprite == null or _flag_sprite.texture == null:
+		# 没有家族旗帜时，在圆内绘制简易默认旗帜，避免出现空圆。
+		# 三角形顶点需落在旗帜裁剪圈内，因此单独限制半宽，避免越出圆形。
 		var inner_radius: float = _style.get_flag_clip_radius()
 		var half: float = minf(
 			_style.flag_max_size * 0.5, inner_radius * 0.62
@@ -199,6 +207,17 @@ func get_marker_style() -> PartyMarkerStyle:
 
 func get_flag_texture_path() -> String:
 	return _flag_texture_path
+
+
+## 家族归属变化后刷新旗帜与底座色；不改变位置、尺寸、点击区域或人数。
+## 主要供村民队伍跟随所属村庄的家族变更刷新。
+func set_family_appearance(flag_texture: Texture2D, marker_color: Color) -> void:
+	_flag_texture = flag_texture
+	_flag_texture_path = flag_texture.resource_path if flag_texture != null else ""
+	if marker_color.a > 0.0:
+		_marker_color = marker_color
+	_create_flag_sprite()
+	queue_redraw()
 
 
 ## 部队上方的一次性浮动提示（例如“招募了1组采邑”）。

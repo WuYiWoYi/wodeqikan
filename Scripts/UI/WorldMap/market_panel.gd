@@ -30,13 +30,15 @@ var _feedback_text: String = ""
 
 var _title_label: Label = null
 var _gold_label: Label = null
+var _net_prefix_label: Label = null
+var _net_amount_label: Label = null
+var _net_icon: TextureRect = null
 var _market_list: VBoxContainer = null
 var _player_list: VBoxContainer = null
 var _market_empty_label: Label = null
 var _player_empty_label: Label = null
 var _purchase_total_label: Label = null
 var _sale_total_label: Label = null
-var _net_label: Label = null
 var _status_label: Label = null
 var _reset_button: Button = null
 var _confirm_button: Button = null
@@ -146,9 +148,7 @@ func get_preview_player_count(item_id: String) -> int:
 func refresh() -> void:
 	if _context == null or _settlement == null or _session == null:
 		return
-	_gold_label.text = "当前金币：%s" % GoldUtils.format(
-		float(_context.player_profile.gold)
-	)
+	_gold_label.text = GoldUtils.format(float(_context.player_profile.gold))
 	_rebuild_market_list()
 	_rebuild_player_list()
 	_update_totals()
@@ -637,11 +637,20 @@ func _update_totals() -> void:
 	_purchase_total_label.text = "玩家购入：%s 金币" % GoldUtils.format(purchase_total)
 	_sale_total_label.text = "玩家售出：%s 金币" % GoldUtils.format(sale_total)
 	if net_gold > 0.0:
-		_net_label.text = "最终需要支付：%s 金币" % GoldUtils.format(net_gold)
+		_net_prefix_label.text = "本次交易需要支付"
+		_net_amount_label.text = GoldUtils.format(net_gold)
+		_net_icon.visible = true
+		_net_amount_label.visible = true
 	elif net_gold < 0.0:
-		_net_label.text = "最终将获得：%s 金币" % GoldUtils.format(-net_gold)
+		_net_prefix_label.text = "本次交易将得到"
+		_net_amount_label.text = GoldUtils.format(-net_gold)
+		_net_icon.visible = true
+		_net_amount_label.visible = true
 	else:
-		_net_label.text = "本次交易无需支付金币"
+		_net_prefix_label.text = "本次交易无需支付金币"
+		_net_amount_label.text = ""
+		_net_icon.visible = false
+		_net_amount_label.visible = false
 
 	_confirm_button.disabled = not _session.is_confirm_enabled()
 	_reset_button.disabled = not _session.has_preview()
@@ -711,9 +720,13 @@ func _build() -> void:
 	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_title_label)
 
-	_gold_label = _make_label("当前金币：0", 16)
-	_gold_label.name = "MarketGoldLabel"
-	header.add_child(_gold_label)
+	# 右上角金币只显示“图标 + 金额”，不再显示“当前金币”前缀。
+	var gold_row := MapUiKitScript.make_icon_value_row(
+		MapUiKitScript.ICON_GOLD_PATH, "0", 24.0, 16, "MarketGoldLabel"
+	)
+	gold_row.name = "MarketGoldRow"
+	header.add_child(gold_row)
+	_gold_label = gold_row.get_meta("value_label") as Label
 
 	column.add_child(HSeparator.new())
 
@@ -759,9 +772,35 @@ func _build() -> void:
 	_sale_total_label.name = "MarketSaleTotalLabel"
 	totals.add_child(_sale_total_label)
 
-	_net_label = _make_label("本次交易无需支付金币", 16)
-	_net_label.name = "MarketNetLabel"
-	totals.add_child(_net_label)
+	# 交易金额提示：文字 + 金币图标 + 金额同一行，按收支方向自动切换。
+	var net_row := HBoxContainer.new()
+	net_row.name = "MarketNetLabel"
+	net_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	net_row.add_theme_constant_override("separation", 4)
+	totals.add_child(net_row)
+
+	_net_prefix_label = _make_label("本次交易无需支付金币", 16)
+	_net_prefix_label.name = "MarketNetPrefixLabel"
+	_net_prefix_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	net_row.add_child(_net_prefix_label)
+
+	_net_icon = TextureRect.new()
+	_net_icon.name = "MarketNetGoldIcon"
+	_net_icon.custom_minimum_size = Vector2(22.0, 22.0)
+	_net_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_net_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_net_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_net_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if ResourceLoader.exists(MapUiKitScript.ICON_GOLD_PATH):
+		_net_icon.texture = load(MapUiKitScript.ICON_GOLD_PATH) as Texture2D
+	_net_icon.visible = false
+	net_row.add_child(_net_icon)
+
+	_net_amount_label = _make_label("", 16)
+	_net_amount_label.name = "MarketNetAmountLabel"
+	_net_amount_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_net_amount_label.visible = false
+	net_row.add_child(_net_amount_label)
 
 	_status_label = _make_label("", 14)
 	_status_label.name = "MarketStatusLabel"
@@ -769,31 +808,44 @@ func _build() -> void:
 	_status_label.custom_minimum_size = Vector2(0.0, 24.0)
 	column.add_child(_status_label)
 
-	var buttons := HBoxContainer.new()
-	buttons.add_theme_constant_override("separation", 12)
-	column.add_child(buttons)
+	# 操作区：重置交易在整个区域内水平居中；取消/确认仍固定在右侧。
+	var button_area := Control.new()
+	button_area.name = "MarketButtonArea"
+	button_area.custom_minimum_size = Vector2(0.0, 40.0)
+	button_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_child(button_area)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	buttons.add_child(spacer)
+	var center := CenterContainer.new()
+	center.name = "MarketResetCenter"
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	button_area.add_child(center)
 
 	_reset_button = _make_button(
 		"MarketResetButton", "重置交易", Vector2(140.0, 38.0)
 	)
 	_reset_button.pressed.connect(_on_reset_pressed)
-	buttons.add_child(_reset_button)
+	center.add_child(_reset_button)
+
+	var right_buttons := HBoxContainer.new()
+	right_buttons.name = "MarketRightButtons"
+	right_buttons.alignment = BoxContainer.ALIGNMENT_END
+	right_buttons.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_buttons.add_theme_constant_override("separation", 12)
+	right_buttons.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	button_area.add_child(right_buttons)
 
 	_cancel_button = _make_button(
 		"MarketCancelButton", "取消交易", Vector2(140.0, 38.0)
 	)
 	_cancel_button.pressed.connect(_on_cancel_pressed)
-	buttons.add_child(_cancel_button)
+	right_buttons.add_child(_cancel_button)
 
 	_confirm_button = _make_button(
 		"MarketConfirmButton", "确认交易", Vector2(140.0, 38.0)
 	)
 	_confirm_button.pressed.connect(_on_confirm_pressed)
-	buttons.add_child(_confirm_button)
+	right_buttons.add_child(_confirm_button)
 
 
 func _build_list_column(

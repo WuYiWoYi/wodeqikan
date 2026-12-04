@@ -36,6 +36,7 @@ func _run() -> void:
 	if ektor != null:
 		_test_ektor_economy(ektor)
 		_test_prestige(ektor)
+		_test_no_npc_house_tax(ektor)
 		_destroy_world(ektor)
 	var vaila := _create_world("IDENTITY_VAILA_LEADER")
 	if vaila != null:
@@ -90,7 +91,7 @@ func _test_ektor_economy(context: WorldContext) -> void:
 	context.player_profile.gold = 0.0
 	var player_party_sentinel: float = 777.0
 	context.get_player_party().gold = player_party_sentinel
-	var distributed: int = family.distribute_to_house_lords(HOUSE_EKTOR, 101)
+	var distributed: float = family.distribute_to_house_lords(HOUSE_EKTOR, 101)
 	_check(distributed == 101, "家族税收完整分配")
 	_check(context.player_profile.gold > 0.0, "玩家参与家族税收并获得份额")
 	_check(
@@ -114,7 +115,7 @@ func _test_ektor_economy(context: WorldContext) -> void:
 	_fund_economic_lords(context, kingdom_lords, 1000)
 	context.player_profile.gold = 1000.0
 	context.get_player_party().gold = player_party_sentinel
-	var before_total: int = _economic_total(context, kingdom_lords)
+	var before_total: float = _economic_total(context, kingdom_lords)
 	var collection: Dictionary = family.collect_tribute_from_kingdom(
 		kingdom.kingdom_id, 100
 	)
@@ -131,7 +132,7 @@ func _test_ektor_economy(context: WorldContext) -> void:
 	)
 
 	# 贡金收入：玩家与 AI 平均领取，总额等于实际收到金额。
-	var before_income: int = _economic_total(context, kingdom_lords)
+	var before_income: float = _economic_total(context, kingdom_lords)
 	var player_income_before: float = context.player_profile.gold
 	family.distribute_to_kingdom_lords(kingdom.kingdom_id, 100)
 	_check(
@@ -189,7 +190,7 @@ func _test_ektor_economy(context: WorldContext) -> void:
 	)
 
 	# AI 分配不受影响：无玩家的家族按原人数平均。
-	var dindani_before: int = _house_economic_total(context, HOUSE_VAILA)
+	var dindani_before: float = _house_economic_total(context, HOUSE_VAILA)
 	family.distribute_to_house_lords(HOUSE_VAILA, 101)
 	_check(
 		_house_economic_total(context, HOUSE_VAILA) == dindani_before + 101,
@@ -238,13 +239,14 @@ func _test_vaila_leader_economy(context: WorldContext) -> void:
 	)
 
 	# 真实每日税收路径同样覆盖玩家。
-	var expected_tax: int = 0
+	var expected_tax: float = 0.0
 	for settlement: SettlementData in context.house_manager.get_house_settlements(
 		HOUSE_VAILA
 	):
 		if settlement != null:
-			expected_tax += maxi(0, settlement.tax_income_per_day)
-	if expected_tax > 0:
+			expected_tax += maxf(0.0, settlement.tax_income_per_day)
+	expected_tax = GoldUtils.normalize(expected_tax)
+	if expected_tax > 0.0:
 		context.player_profile.gold = 0.0
 		if npc_party != null:
 			npc_party.gold = 0.0
@@ -255,13 +257,76 @@ func _test_vaila_leader_economy(context: WorldContext) -> void:
 		family.settle_day(5)
 		_check(context.player_profile.gold > 0.0, "每日家族税收计入玩家份额")
 		_check(
-			_house_economic_total(context, HOUSE_VAILA)
-				+ int(floor(
-					context.house_manager.get_house(HOUSE_VAILA).treasury_gold
-						- house_treasury_before
-				)) == expected_tax,
+			is_equal_approx(
+				_house_economic_total(context, HOUSE_VAILA)
+					+ (context.house_manager.get_house(HOUSE_VAILA).treasury_gold
+						- house_treasury_before),
+				expected_tax
+			),
 			"每日税收由玩家、NPC 与兜底财政完整分摊"
 		)
+
+
+## 无有效 NPC 贵族的家族：税收进入金库，不会全部发给同家族的玩家。
+func _test_no_npc_house_tax(context: WorldContext) -> void:
+	var family := context.family_economy_manager
+	var player_noble := context.get_player_noble()
+	var house := context.house_manager.register_house(
+		"HOUSE_TEST_NO_NPC", "无 NPC 税收测试家族"
+	)
+	var settlement: SettlementData = null
+	for candidate: SettlementData in context.settlement_manager.get_all_settlements():
+		if candidate != null and candidate.tax_income_per_day > 0.0:
+			settlement = candidate
+			break
+	_check(house != null and settlement != null and player_noble != null,
+		"准备无 NPC 家族税收现场")
+	if house == null or settlement == null or player_noble == null:
+		return
+	var original_owner: String = settlement.owner_house_id
+	settlement.owner_house_id = house.house_id
+	_check(
+		context.house_manager.attach_noble(house.house_id, player_noble),
+		"玩家加入无 NPC 家族"
+	)
+	context.player_profile.gold = 0.0
+	var day: int = int(TimeManager.get_date_parts()["total_days"]) + 20
+	family.initialize_last_day(day)
+	family.settle_day(day + 1)
+	_check(
+		is_equal_approx(
+			house.treasury_gold, settlement.tax_income_per_day
+		),
+		"无 NPC 贵族时封地税收全部进入家族金库"
+	)
+	_check(
+		is_equal_approx(context.player_profile.gold, 0.0),
+		"玩家不会在无 NPC 贵族时领取全部税收"
+	)
+	_check(
+		house.last_tax_settled_day == day + 1,
+		"家族金库税收记录结算日"
+	)
+	# 同一游戏日重复结算不重复发放；下一游戏日正常再结算一次。
+	var treasury_after_first_day: float = house.treasury_gold
+	family.settle_day(day + 1)
+	_check(
+		is_equal_approx(house.treasury_gold, treasury_after_first_day),
+		"同一游戏日重复结算不重复入金库"
+	)
+	family.settle_day(day + 2)
+	_check(
+		is_equal_approx(
+			house.treasury_gold,
+			GoldUtils.normalize(
+				treasury_after_first_day + settlement.tax_income_per_day
+			)
+		),
+		"下一游戏日重新结算一次"
+	)
+	# 恢复现场。
+	settlement.owner_house_id = original_owner
+	context.house_manager.attach_noble(HOUSE_EKTOR, player_noble)
 
 
 func _test_prestige(context: WorldContext) -> void:
@@ -381,19 +446,19 @@ func _fund_economic_lords(
 
 func _economic_total(
 	context: WorldContext, lords: Array[NobleData]
-) -> int:
-	var total: int = 0
+) -> float:
+	var total: float = 0.0
 	for noble: NobleData in lords:
 		if noble.is_player_lord:
-			total += int(floor(maxf(0.0, context.player_profile.gold)))
+			total += maxf(0.0, context.player_profile.gold)
 		else:
 			var party := context.party_manager.get_party(noble.party_id)
 			if party != null:
-				total += int(floor(maxf(0.0, party.gold)))
-	return total
+				total += maxf(0.0, party.gold)
+	return GoldUtils.normalize(total)
 
 
-func _house_economic_total(context: WorldContext, house_id: String) -> int:
+func _house_economic_total(context: WorldContext, house_id: String) -> float:
 	return _economic_total(
 		context,
 		context.family_economy_manager.get_valid_economic_lords_of_house(house_id)

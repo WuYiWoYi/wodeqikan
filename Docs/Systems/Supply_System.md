@@ -61,15 +61,16 @@
 
 | 接口 | 说明 |
 |---|---|
-| `get_status(party)` | 面包/草料数量、每日需求、剩余天数、低补给标记、上次缺口 |
+| `get_status(party)` | 面包/草料数量、食物合计、每日需求、剩余天数、低补给/耗尽标记、上次缺口 |
 | `get_food_items(party)` | 当前参与每日消耗且持有的食物明细（目前只有面包） |
+| `get_food_total(party)` | 按 `FOOD_ITEM_IDS` 汇总的实际可用食物数量；缺粮判断与结算统一使用该值 |
 | `get_food_item_ids()` | 食物消耗分类的唯一来源；UI 不得另建食物列表 |
 | `get_fodder_breakdown(party)` | 骑乘马/背包马数量与各自每日草料消耗、总消耗 |
 | `has_low_supply(party)` | 剩余天数 ≤ 3 天（或需求为 0 时不算低） |
 | `get_purchase_needs(party)` | 补到 7 天储备所需数量 |
 | `settle_party(party)` | 单支部队结算一次（测试/特殊流程） |
 
-`EventBus.party_supply_changed` 只在低补给状态切换时广播，避免每 tick 刷提示。
+`EventBus.party_supply_changed(party_id, is_food_empty, is_fodder_empty)` 只在“食物/草料真正耗尽”状态切换时广播，避免每 tick 刷提示；低补给状态仍由 `has_low_supply()` 供 AI 查询。世界日志只在 `is_food_empty` / `is_fodder_empty` 为真时写入“没有东西吃了”/“缺少草料了”；剩余天数 ≤ 3 但仍有库存时不报缺粮日志。
 
 ## 5. NPC 采购
 

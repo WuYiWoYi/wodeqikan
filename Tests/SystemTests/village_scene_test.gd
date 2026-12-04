@@ -74,6 +74,7 @@ func _run() -> void:
 	_check(_village.find_child("VillageElderVisual", true, false) != null,
 		"村庄头人使用 UnitVisual 表现")
 
+	await _test_world_log_panel_read_only()
 	_test_interaction_range()
 	await _test_dialogue_and_movement()
 	_test_exit_countdown()
@@ -82,6 +83,81 @@ func _run() -> void:
 	_check(_context.unit_manager.get_all_units().size() == unit_count_before,
 		"村庄不复制或删除单位")
 	_check(_player_unit.current_hp > 0, "玩家权威生命值未被村庄场景改写")
+
+
+## 小场景复用大地图日志面板：位置/尺寸/折叠规则一致，显示日志但不接收鼠标交互。
+func _test_world_log_panel_read_only() -> void:
+	var panel := _village.get_world_log_panel()
+	_check(panel != null, "村庄创建共用的世界日志面板")
+	if panel == null:
+		return
+	_check(panel.is_collapsible(), "村庄日志沿用大地图折叠规则")
+	_check(panel.is_collapsed(), "村庄日志默认处于折叠状态")
+	_check(not panel.is_interaction_enabled(), "村庄日志禁用鼠标交互")
+	_check(
+		panel.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"村庄日志面板本身不拦截鼠标"
+	)
+	_check(is_equal_approx(panel.anchor_left, 0.0), "村庄日志锚定左侧")
+	_check(is_equal_approx(panel.anchor_top, 1.0), "村庄日志锚定底部")
+	_check(is_equal_approx(panel.anchor_bottom, 1.0), "村庄日志固定在左下角")
+	_check(
+		is_equal_approx(
+			panel.offset_right - panel.offset_left,
+			WorldLogPanel.PANEL_WIDTH
+		),
+		"村庄日志宽度与大地图一致"
+	)
+	_check(
+		is_equal_approx(-panel.offset_bottom, WorldLogPanel.BOTTOM_MARGIN),
+		"村庄日志底边距与大地图一致"
+	)
+	var title := panel.find_child("WorldLogTitle", true, false) as Label
+	var scroll := panel.find_child("WorldLogScroll", true, false) as ScrollContainer
+	var collapsed := panel.find_child(
+		"WorldLogCollapsedText", true, false
+	) as Label
+	_check(
+		title != null and scroll != null and collapsed != null,
+		"村庄日志保留与大地图相同的节点结构"
+	)
+	_check(
+		title != null and not title.visible
+			and scroll != null and not scroll.visible
+			and collapsed != null and collapsed.visible,
+		"村庄日志折叠态显示事件文本而不隐藏内容"
+	)
+	if collapsed != null:
+		_check(
+			collapsed.get_theme_font_size("font_size")
+				== WorldLogPanel.COLLAPSED_FONT_SIZE,
+			"村庄日志折叠字体大小与大地图一致"
+		)
+		_check(
+			collapsed.get_theme_color("font_color")
+				== WorldLogPanel.TONE_NEUTRAL_COLOR,
+			"村庄日志中性事件颜色与大地图一致"
+		)
+	var all_ignore: bool = true
+	for node: Node in panel.find_children("*", "Control", true, false):
+		var control := node as Control
+		if control != null and control.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			all_ignore = false
+			break
+	_check(all_ignore, "村庄日志所有子控件都不拦截鼠标")
+
+	_context.world_log_manager.add_event(
+		WorldLogEntry.EventType.OTHER, "村庄只读日志测试"
+	)
+	await get_tree().process_frame
+	_check(
+		panel.get_collapsed_text().contains("村庄只读日志测试"),
+		"村庄日志继续接收数据并显示最新文本"
+	)
+	_check(
+		panel.is_collapsed() and not title.visible and not scroll.visible,
+		"日志更新后仍保持只读折叠状态"
+	)
 
 
 func _test_interaction_range() -> void:
@@ -108,7 +184,11 @@ func _test_dialogue_and_movement() -> void:
 	var choice := _village.find_child(
 		"VillageDialogueChoice_0", true, false
 	) as Button
-	_check(speaker != null and speaker.text == "村庄头人", "对话显示 NPC 名称")
+	_check(
+		speaker != null
+			and speaker.text == "%s头人" % _village.get_village_name(),
+		"对话显示 NPC 名称"
+	)
 	_check(text_label != null and text_label.text.contains(_village.get_village_name()),
 		"对话文本由数据配置并替换村庄名")
 	_check(choice != null and choice.text == "谢谢你，我要走了", "数据驱动对话选项")
@@ -148,6 +228,21 @@ func _test_exit_countdown() -> void:
 	_village.set_player_position(Vector2(300.0, 900.0))
 	_village.advance_exit_countdown(0.1)
 	_check(is_zero_approx(_village.get_exit_countdown()), "返回边界内取消倒计时")
+
+	# 长按 TAB 不要求站在边缘；松开立即取消。
+	_village.set_test_tab_hold(true)
+	_village.advance_tab_exit(0.5)
+	_check(
+		_village.get_tab_hold_progress() > 0.4
+			and not _village.is_returning_to_world(),
+		"村庄长按 TAB 显示进度且尚未返回"
+	)
+	_village.set_test_tab_hold(false)
+	_village.advance_tab_exit(0.1)
+	_check(
+		is_zero_approx(_village.get_tab_hold_progress()),
+		"村庄松开 TAB 立即取消返回"
+	)
 
 	_village.exit_requested.connect(_on_village_exit_requested)
 

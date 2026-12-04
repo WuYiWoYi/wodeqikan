@@ -17,8 +17,13 @@ const CharacterDepthSortScript = preload(
 const WORLD_MAP_SCENE: String = "res://Scenes/WorldMap/world_map.tscn"
 ## 场景内移动表现速度倍率；不修改 UnitData.move_speed。
 const MOVE_SPEED_MULTIPLIER: float = 2.0
+## 所有和平小场景（村庄/城镇/城堡）统一的边缘返回等待时间。
+## 村庄与基类引用同一常量，避免各场景保留不同的硬编码时间。
+const PEACEFUL_EXIT_COUNTDOWN_SECONDS: float = 3.0
 ## 站在出口区域并连续停留该秒数后返回大地图；四个场景边缘共用同一定时逻辑。
-const EXIT_COUNTDOWN_SECONDS: float = 2.0
+const EXIT_COUNTDOWN_SECONDS: float = PEACEFUL_EXIT_COUNTDOWN_SECONDS
+## 长按 TAB 返回大地图的触发时长（秒），与横板村庄既有设计一致。
+const TAB_EXIT_HOLD_SECONDS: float = 1.0
 ## 距场景边缘多近即视为出口区域。
 const EXIT_EDGE_DISTANCE: float = 40.0
 const PLAYER_COLLISION_RADIUS: float = 14.0
@@ -56,6 +61,12 @@ var _hint_label: Label = null
 var _status_label: Label = null
 var _exit_panel: PanelContainer = null
 var _exit_label: Label = null
+## 长按 TAB 返回大地图：不要求站在场景边缘，松开立即取消。
+var _tab_hold_time: float = 0.0
+var _test_tab_hold: bool = false
+var _tab_panel: PanelContainer = null
+var _tab_progress: ProgressBar = null
+var _tab_label: Label = null
 var _world_log_panel: WorldLogPanel = null
 
 var _dialogue_panel: PanelContainer = null
@@ -698,6 +709,7 @@ func _physics_process(delta: float) -> void:
 
 	_update_character_sorting()
 	_update_exit_state(delta)
+	_update_tab_exit(delta)
 	_update_hint()
 
 
@@ -835,6 +847,7 @@ func _build_ui() -> void:
 
 	_build_header()
 	_build_exit_countdown()
+	_build_tab_exit_ui()
 	_build_world_log_panel()
 	_build_dialogue_panel()
 
@@ -898,16 +911,93 @@ func _build_exit_countdown() -> void:
 	_exit_panel.add_child(_exit_label)
 
 
+## 长按 TAB 的进度提示；与边缘倒计时是两条独立返回路径。
+func _build_tab_exit_ui() -> void:
+	_tab_panel = PanelContainer.new()
+	_tab_panel.name = "SettlementTabExitPanel"
+	_tab_panel.visible = false
+	_tab_panel.anchor_left = 0.5
+	_tab_panel.anchor_right = 0.5
+	_tab_panel.anchor_top = 1.0
+	_tab_panel.anchor_bottom = 1.0
+	_tab_panel.offset_left = -220.0
+	_tab_panel.offset_right = 220.0
+	_tab_panel.offset_top = -250.0
+	_tab_panel.offset_bottom = -196.0
+	_tab_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_tab_panel)
+
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	_tab_panel.add_child(margin)
+
+	var column := VBoxContainer.new()
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 4)
+	margin.add_child(column)
+
+	_tab_label = _make_label("按住 TAB 返回大地图", 14)
+	_tab_label.name = "SettlementTabExitLabel"
+	_tab_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(_tab_label)
+
+	_tab_progress = ProgressBar.new()
+	_tab_progress.name = "SettlementTabExitProgress"
+	_tab_progress.show_percentage = false
+	_tab_progress.custom_minimum_size = Vector2(0.0, 12.0)
+	_tab_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_child(_tab_progress)
+
+
+## 按当前场景类型返回提示中的地点名称；不改变数据与返回流程。
+func _tab_exit_hint_text() -> String:
+	return "按住 TAB 返回大地图"
+
+
+## 长按 TAB 返回：持续满触发时长后复用 _request_exit()；松开立即取消。
+func _update_tab_exit(delta: float) -> void:
+	if _tab_panel == null or _returning:
+		return
+	var blocked: bool = _dialogue_open or _is_modal_overlay_open()
+	var holding: bool = not blocked and (
+		_test_tab_hold or Input.is_physical_key_pressed(KEY_TAB)
+	)
+	if not holding:
+		_tab_hold_time = 0.0
+		_tab_panel.visible = false
+		return
+
+	_tab_hold_time = minf(
+		TAB_EXIT_HOLD_SECONDS, _tab_hold_time + maxf(0.0, delta)
+	)
+	_tab_panel.visible = true
+	if _tab_progress != null:
+		_tab_progress.value = (
+			_tab_hold_time / TAB_EXIT_HOLD_SECONDS * 100.0
+		)
+	if _tab_label != null:
+		_tab_label.text = "%s：%.1f / %.1f 秒" % [
+			_tab_exit_hint_text(),
+			_tab_hold_time,
+			TAB_EXIT_HOLD_SECONDS,
+		]
+	if _tab_hold_time >= TAB_EXIT_HOLD_SECONDS:
+		_tab_hold_time = 0.0
+		_tab_panel.visible = false
+		_request_exit()
+
+
 func _build_world_log_panel() -> void:
 	_world_log_panel = WorldLogPanel.new()
 	_ui_root.add_child(_world_log_panel)
-	_world_log_panel.anchor_left = 1.0
-	_world_log_panel.anchor_right = 1.0
-	_world_log_panel.offset_left = -WorldLogPanel.PANEL_WIDTH - 12.0
-	_world_log_panel.offset_right = -12.0
-	_world_log_panel.offset_top = 112.0
-	_world_log_panel.offset_bottom = 112.0 + WorldLogPanel.PANEL_HEIGHT
+	# 与大地图共用同一位置、尺寸、折叠规则和数据源；小场景只禁用鼠标交互。
 	_world_log_panel.setup(_context.world_log_manager)
+	_world_log_panel.set_collapsible(true)
+	_world_log_panel.set_interaction_enabled(false)
 
 
 func _build_dialogue_panel() -> void:
@@ -1229,6 +1319,19 @@ func set_auto_return_enabled(enabled: bool) -> void:
 
 func advance_exit_countdown(delta: float) -> void:
 	_update_exit_state(delta)
+
+
+## 测试接口：模拟按住/松开 TAB 并推进长按计时。
+func set_test_tab_hold(active: bool) -> void:
+	_test_tab_hold = active
+
+
+func get_tab_hold_progress() -> float:
+	return _tab_hold_time / TAB_EXIT_HOLD_SECONDS
+
+
+func advance_tab_exit(delta: float) -> void:
+	_update_tab_exit(delta)
 
 
 func set_test_input(direction: Vector2, active: bool = true) -> void:

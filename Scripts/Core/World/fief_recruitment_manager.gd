@@ -28,6 +28,8 @@ var _lord_manager: LordManager = null
 var _family_registry: FamilyRegistry = null
 var _economy_config: SettlementEconomyConfig = null
 var _appearance_config: AppearanceConfig = null
+## 记录征召造成的户数/繁荣度变化的统一入口；未注入时只改数值。
+var _economy_manager = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 var last_error: String = ""
@@ -54,6 +56,11 @@ func setup(
 
 func set_appearance_config(config: AppearanceConfig) -> void:
 	_appearance_config = config
+
+
+## 经济管理器负责记录“上次结算以来”的户数/繁荣度明细，避免多写者。
+func set_economy_manager(economy_manager) -> void:
+	_economy_manager = economy_manager
 
 
 func get_economy_config() -> SettlementEconomyConfig:
@@ -93,9 +100,10 @@ func clamp_settlement(settlement: SettlementData) -> void:
 	settlement.population = maxi(
 		_economy_config.population_min, settlement.population
 	)
-	settlement.prosperity = clampi(
+	settlement.households = maxi(0, settlement.households)
+	settlement.prosperity = clampf(
 		settlement.prosperity,
-		_economy_config.prosperity_min,
+		float(_economy_config.prosperity_min),
 		_economy_config.prosperity_max
 	)
 	settlement.fief_recruitment_capacity = (
@@ -118,11 +126,11 @@ func clamp_settlement(settlement: SettlementData) -> void:
 	settlement.tax_income_per_day = get_tax_income(settlement)
 
 
-func get_tax_income(settlement: SettlementData) -> int:
+func get_tax_income(settlement: SettlementData) -> float:
 	if settlement == null:
-		return 0
+		return 0.0
 	return TaxCalculator.compute_daily_tax(
-		settlement.population, settlement.prosperity, settlement.tax_base
+		settlement.prosperity, _economy_config.tax_per_prosperity_per_day
 	)
 
 
@@ -138,7 +146,7 @@ func get_refill_interval(settlement: SettlementData) -> float:
 	)
 	var prosperity_factor: float = clampf(
 		_economy_config.refill_prosperity_reference
-			/ float(maxi(settlement.prosperity, 1)),
+			/ maxf(settlement.prosperity, 1.0),
 		_economy_config.refill_prosperity_factor_min,
 		_economy_config.refill_prosperity_factor_max
 	)
@@ -263,10 +271,12 @@ func recruit_group(settlement_id: String, lord_id: String) -> bool:
 				_rollback_units(created_units)
 				return false
 			created_units.append(unit)
-			unit.recruit_source = RECRUIT_SOURCE
-			unit.recruit_settlement_id = settlement.settlement_id
-			unit.origin_faction_id = party.faction_id
-			unit.joined_at_game_time = TimeManager.world_elapsed_seconds
+			unit.record_initial_recruitment(
+				TimeManager.world_elapsed_seconds,
+				RECRUIT_SOURCE,
+				settlement.settlement_id,
+				party.faction_id
+			)
 			UnitAppearance.ensure_random(
 				unit, config, family, _appearance_config, false, _rng
 			)
@@ -290,13 +300,32 @@ func recruit_group(settlement_id: String, lord_id: String) -> bool:
 		_economy_config.population_min,
 		settlement.population - _economy_config.fief_population_cost
 	)
-	settlement.prosperity = clampi(
-		settlement.prosperity - _economy_config.fief_prosperity_cost,
-		_economy_config.prosperity_min,
+	# 面板人口以户数展示；每次成功征召同步减少户数，最低为 0。
+	var households_before: int = settlement.households
+	var prosperity_before: float = settlement.prosperity
+	settlement.households = maxi(
+		0, settlement.households - _economy_config.fief_household_cost
+	)
+	settlement.prosperity = clampf(
+		settlement.prosperity - float(_economy_config.fief_prosperity_cost),
+		float(_economy_config.prosperity_min),
 		_economy_config.prosperity_max
 	)
 	settlement.fief_recruitment_elapsed = 0.0
 	clamp_settlement(settlement)
+	if _economy_manager != null:
+		var household_delta: int = settlement.households - households_before
+		var prosperity_delta: float = (
+			settlement.prosperity - prosperity_before
+		)
+		if household_delta != 0:
+			_economy_manager.record_household_change(
+				settlement, "fief_recruitment", household_delta
+			)
+		if not is_zero_approx(prosperity_delta):
+			_economy_manager.record_prosperity_change(
+				settlement, "fief_recruitment", prosperity_delta
+			)
 
 	EventBus.fief_recruited.emit(
 		party.party_id, settlement.settlement_id, 1, lord.is_player_lord

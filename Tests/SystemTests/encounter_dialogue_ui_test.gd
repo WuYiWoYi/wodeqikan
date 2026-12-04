@@ -284,7 +284,20 @@ func _test_lord_click_dialogue() -> void:
 		text_label != null and text_label.text == expected,
 		"主动接触领主按个人关系显示问候"
 	)
-	_check(_count_visible_buttons(panel) == 3, "领主对话提供三个选项")
+	var relation_label := panel.find_child(
+		"DialogueRelationLabel", true, false
+	) as Label
+	_check(
+		relation_label != null and relation_label.visible
+			and relation_label.text == "与玩家的关系：+30（非常友好）",
+		"领主对话显示该 NPC 的个人关系"
+	)
+	# 同一阵营/友好状态下“要求投降”不满足条件，应直接隐藏而不是显示禁用按钮。
+	_check(_count_visible_buttons(panel) == 2, "领主对话只显示可执行选项")
+	_check(
+		_find_choice_button_containing(panel, "投降") == null,
+		"不满足条件的投降选项不显示"
+	)
 	_check(_player.focus_party_id.is_empty(), "打开领主对话后清除玩家焦点")
 	_map.call("cancel_player_encounter")
 	await get_tree().process_frame
@@ -312,6 +325,14 @@ func _find_choice_button(panel: PanelContainer, text: String) -> Button:
 	for node: Node in panel.find_children("*", "Button", true, false):
 		var button := node as Button
 		if button != null and button.text == text:
+			return button
+	return null
+
+
+func _find_choice_button_containing(panel: PanelContainer, text: String) -> Button:
+	for node: Node in panel.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button != null and button.visible and button.text.contains(text):
 			return button
 	return null
 

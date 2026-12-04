@@ -34,6 +34,14 @@ var _follow_timer: float = 0.0
 ## party_id → {points: PackedVector2Array, index: int, goal: Vector2}
 ## 路径是移动过程的临时状态，不写入 PartyData，也不进入存档。
 var _party_paths: Dictionary = {}
+## 地点空间索引：Vector2i 单元格 → SettlementData 数组。
+## “部队是否位于建筑内”每帧会被全部停留部队查询；逐地点遍历会随
+## 部队 × 地点数量增长。索引只缓存地点位置（地点创建后不再移动），
+## 在 SettlementManager 的集合版本变化时重建。
+var _settlement_cells: Dictionary = {}
+var _settlement_index_revision: int = -1
+## 单元格边长与进入判定半径一致，保证半径内的地点最多落在相邻单元格。
+const SETTLEMENT_INDEX_CELL_SIZE: float = PARTY_SETTLEMENT_RADIUS
 
 
 func setup(party_manager: PartyManager, vision_manager: VisionManager = null) -> void:
@@ -48,6 +56,9 @@ func bind_vision(vision_manager: VisionManager) -> void:
 ## 由 WorldContext 装配；未绑定时不产生建筑状态判定，旧测试保持原行为。
 func bind_settlement_manager(settlement_manager: SettlementManager) -> void:
 	_settlement_manager = settlement_manager
+	# 换绑仓储后旧索引可能指向旧世界的地点，必须强制重建。
+	_settlement_cells.clear()
+	_settlement_index_revision = -1
 
 
 ## 部队“已进入建筑”的权威判定：必须已停止移动，且当前坐标位于某个建筑范围内。
@@ -58,16 +69,58 @@ func get_party_settlement_id(party: PartyData) -> String:
 		return ""
 	if party.movement_state == PartyData.MovementState.MOVING:
 		return ""
-	var nearest_id: String = ""
+	_ensure_settlement_index()
+	var position: Vector2 = party.world_position
+	var cell := _settlement_cell(position)
+	var nearest: SettlementData = null
 	var nearest_distance: float = PARTY_SETTLEMENT_RADIUS
+	# 半径不超过单元格边长，因此只需检查所在格与相邻 8 格。
+	for offset_x: int in range(-1, 2):
+		for offset_y: int in range(-1, 2):
+			var bucket: Variant = _settlement_cells.get(
+				cell + Vector2i(offset_x, offset_y)
+			)
+			if not bucket is Array:
+				continue
+			for value: Variant in bucket:
+				var settlement := value as SettlementData
+				if settlement == null:
+					continue
+				var distance := settlement.world_position.distance_to(position)
+				# 与旧判定保持一致：正好落在进入半径上也算已进入。
+				if distance <= nearest_distance:
+					nearest_distance = distance
+					nearest = settlement
+	return nearest.settlement_id if nearest != null else ""
+
+
+func _settlement_cell(position: Vector2) -> Vector2i:
+	return Vector2i(
+		floori(position.x / SETTLEMENT_INDEX_CELL_SIZE),
+		floori(position.y / SETTLEMENT_INDEX_CELL_SIZE)
+	)
+
+
+## 惰性重建：地点集合版本变化或首次查询时建立。
+## 地点坐标在创建后不变；毁灭只改变状态，不改变位置，因此无需重新索引。
+func _ensure_settlement_index() -> void:
+	if _settlement_manager == null:
+		return
+	var revision: int = _settlement_manager.get_revision()
+	if revision == _settlement_index_revision:
+		return
+	_settlement_index_revision = revision
+	_settlement_cells.clear()
 	for settlement: SettlementData in _settlement_manager.get_all_settlements():
 		if settlement == null:
 			continue
-		var distance := settlement.world_position.distance_to(party.world_position)
-		if distance <= nearest_distance:
-			nearest_distance = distance
-			nearest_id = settlement.settlement_id
-	return nearest_id
+		var cell := _settlement_cell(settlement.world_position)
+		var bucket: Array[SettlementData] = []
+		if _settlement_cells.has(cell):
+			bucket = _settlement_cells[cell] as Array[SettlementData]
+		else:
+			_settlement_cells[cell] = bucket
+		bucket.append(settlement)
 
 
 ## 由 WorldContext 在新世界尺寸与地图定义匹配时装配；传 null 表示回退到直线移动。

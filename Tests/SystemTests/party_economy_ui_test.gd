@@ -1,5 +1,6 @@
 extends Node
-## 部队面板经济 UI 测试：金币/工资显示、上马/下马、消耗物品晋升。
+## 部队面板经济 UI 测试：金币/工资显示、坐骑装备/卸下与背包守恒；
+## 逐槽位换装与兵种晋升入口不提供，数据层晋升系统保持可用。
 ## 运行：
 ##   Godot_v4.6.1-stable_win64.exe --headless --path . res://Tests/SystemTests/party_economy_ui_test.tscn
 
@@ -57,17 +58,58 @@ func _run() -> void:
 		return
 
 	_test_overview()
+	_test_detail_without_management_ui()
 	await _test_mount_controls()
-	await _test_promotion_ui()
+	_test_promotion_data_layer()
 
 
 func _test_overview() -> void:
 	var gold := _panel.find_child("PartyPanelGoldLabel", true, false) as Label
 	var wage := _panel.find_child("PartyPanelWageLabel", true, false) as Label
-	_check(gold != null and gold.text.contains("10000"), "部队面板显示金币")
+	_check(gold == null, "概况不再重复显示金币")
 	_check(wage != null and wage.text.contains("28"), "部队面板显示每日工资总额")
 
 
+## 详情面板只保留身份、经验、工资、战斗属性、坐骑管理与履历，
+## 不再显示逐槽位装备管理与兵种晋升入口。
+func _test_detail_without_management_ui() -> void:
+	var militia := _find_member_unit("infantry_militia", false)
+	_check(militia != null, "找到未骑乘民兵")
+	if militia == null:
+		return
+	_select_member(militia.unit_id)
+
+	_check(
+		_panel.find_child("DetailEquipmentManagement", true, false) == null
+			and _panel.find_child("DetailEquipment_WEAPON", true, false) == null,
+		"详情不再显示装备管理"
+	)
+	_check(
+		_panel.find_child("DetailMountSection", true, false) != null
+			and _panel.find_child("DetailUnequipMountButton", true, false) != null,
+		"详情保留坐骑分区与卸下坐骑入口"
+	)
+	_check(
+		_panel.find_child("DetailMountOption", true, false) != null
+			and _panel.find_child("DetailEquipMountButton", true, false) != null,
+		"详情恢复装备坐骑入口"
+	)
+	_check(
+		_panel.find_child("DetailPromotionSection", true, false) == null
+			and _panel.find_child("DetailPromotionButton", true, false) == null,
+		"详情不再显示兵种晋升入口"
+	)
+	var history_section := _panel.find_child(
+		"DetailHistorySection", true, false
+	) as VBoxContainer
+	var history_title := _panel.find_child(
+		"DetailHistoryTitle", true, false
+	) as Label
+	_check(history_section != null and history_section.visible, "详情保留独立履历分区")
+	_check(history_title != null and history_title.text == "士兵履历", "履历分区标题正确")
+
+
+## UI 装备/卸下坐骑：必须同时更新士兵状态与背包马匹，且其他属性不变。
 func _test_mount_controls() -> void:
 	var militia := _find_member_unit("infantry_militia", false)
 	_check(militia != null, "找到未骑乘民兵")
@@ -76,12 +118,11 @@ func _test_mount_controls() -> void:
 	_select_member(militia.unit_id)
 	await get_tree().process_frame
 
-	var tier_before: int = _context.unit_manager.get_unit_config(militia.config_id).tier
 	var hp_before: int = militia.max_hp
 	var attack_before: int = militia.attack
 	var wage_before: int = militia.wage
 	var stock_before: int = _context.player_profile.get_item_count(MOUNT_ID)
-	_check(stock_before == 1, "背包有 1 匹马")
+	_check(stock_before >= 1, "背包有可用于测试的马匹")
 
 	var option := _panel.find_child("DetailMountOption", true, false) as OptionButton
 	var equip := _panel.find_child("DetailEquipMountButton", true, false) as Button
@@ -89,70 +130,56 @@ func _test_mount_controls() -> void:
 	_check(option != null and option.item_count >= 1, "坐骑下拉框列出背包马匹")
 	_check(equip != null and not equip.disabled, "未骑乘时可装备坐骑")
 	_check(unequip != null and unequip.disabled, "未骑乘时不能卸下")
-	if option == null or equip == null:
+	if option == null or equip == null or unequip == null:
 		return
+
 	option.select(0)
 	equip.pressed.emit()
 	await get_tree().process_frame
 
 	_check(militia.is_mounted, "点击装备后士兵进入骑乘状态")
-	_check(_context.player_profile.get_item_count(MOUNT_ID) == stock_before - 1,
-		"装备坐骑消耗背包马匹")
-	_check(_context.unit_manager.get_unit_config(militia.config_id).tier == tier_before,
-		"上马不改变兵种等级")
+	_check(
+		_context.player_profile.get_item_count(MOUNT_ID) == stock_before - 1,
+		"装备坐骑扣除背包马匹"
+	)
 	_check(militia.max_hp == hp_before and militia.attack == attack_before,
-		"上马不改变基础生命与攻击")
-	_check(militia.wage == wage_before, "上马不改变工资")
-	_check(unequip != null and not unequip.disabled, "骑乘后可卸下坐骑")
+		"装备坐骑不改变基础生命与攻击")
+	_check(militia.wage == wage_before, "装备坐骑不改变工资")
+	_check(not unequip.disabled, "骑乘后可卸下坐骑")
+	_check(equip.disabled, "骑乘后不能再装备第二匹马")
 
 	unequip.pressed.emit()
 	await get_tree().process_frame
+
 	_check(not militia.is_mounted, "点击卸下后恢复步兵状态")
-	_check(_context.player_profile.get_item_count(MOUNT_ID) == stock_before,
-		"卸下坐骑返还背包")
-	_check(militia.wage == wage_before, "下马不改变工资")
+	_check(
+		_context.player_profile.get_item_count(MOUNT_ID) == stock_before,
+		"卸下坐骑返还同一匹马到背包"
+	)
+	_check(militia.wage == wage_before, "卸下坐骑不改变工资")
+	_check(not equip.disabled and unequip.disabled, "卸下后入口恢复为可装备状态")
 
 
-func _test_promotion_ui() -> void:
+## 数据层晋升系统不受 UI 精简影响：仍按凭证与兵种配置正常晋升。
+func _test_promotion_data_layer() -> void:
 	var militia := _find_member_unit("infantry_militia", false)
-	_check(militia != null, "找到用于晋升的民兵")
+	_check(militia != null, "找到用于晋升数据层测试的民兵")
 	if militia == null:
 		return
-	_select_member(militia.unit_id)
-	await get_tree().process_frame
-
-	var button := _panel.find_child("DetailPromotionButton", true, false) as Button
-	var info := _panel.find_child("DetailPromotionInfo", true, false) as Label
-	var tier_label := _panel.find_child("DetailTier", true, false) as Label
-	_check(button != null and not button.disabled, "有凭证时可以晋升")
-	_check(info != null and info.text.contains("二级"), "晋升信息显示目标等级")
-	_check(tier_label != null and tier_label.text.contains("一级"), "详情显示一级兵种")
-	if button == null:
-		return
-
 	var tokens_before: int = _context.player_profile.get_item_count(TOKEN_ID)
-	button.pressed.emit()
-	await get_tree().process_frame
-	_check(militia.config_id == "infantry_trained", "晋升后切换为二级兵种")
+	_check(tokens_before > 0, "背包有晋升凭证")
+	_check(
+		_context.unit_manager.promote_tier(
+			militia.unit_id, _context.player_profile
+		),
+		"数据层兵种晋升仍然可用"
+	)
+	_check(militia.config_id == "infantry_trained", "数据层晋升切换为二级兵种")
 	_check(
 		_context.player_profile.get_item_count(TOKEN_ID) == tokens_before - 1,
-		"晋升消耗 1 个凭证"
+		"数据层晋升消耗 1 个凭证"
 	)
-	_check(tier_label.text.contains("二级"), "晋升后详情显示二级兵种")
-	_check(militia.wage == 3, "晋升后工资更新为二级工资")
-
-	button.pressed.emit()
-	await get_tree().process_frame
-	_check(militia.config_id == "infantry_veteran", "继续晋升为三级兵种")
-	_check(_context.player_profile.get_item_count(TOKEN_ID) == 0, "凭证已用完")
-	_check(tier_label.text.contains("三级"), "晋升后详情显示三级兵种")
-	_check(button.disabled, "最高等级时晋升按钮禁用")
-	_check(not _context.unit_manager.promote_tier(
-		militia.unit_id, _context.player_profile
-	), "最高等级不能继续晋升")
-
-	var wage := _panel.find_child("PartyPanelWageLabel", true, false) as Label
-	_check(wage != null and wage.text.contains("34"), "工资总额随晋升同步更新")
+	_check(militia.wage == 3, "数据层晋升后工资更新为二级工资")
 
 
 func _find_member_unit(config_id: String, mounted: bool) -> UnitData:

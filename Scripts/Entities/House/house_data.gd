@@ -27,6 +27,12 @@ var is_player_house: bool = false
 ## 家族财政兜底账户：没有有效 AI 领主时，领地税收暂存于此。
 ## 只由 FamilyEconomyManager 写入，不替代任何领主的 PartyData.gold。
 var treasury_gold: float = 0.0
+## 金库收入/支出记录（持久化）。每条包含 type/amount/reason/day/date_text。
+## 只记录进入或离开家族金库的公共资金，不混入领主个人交易。
+var treasury_records: Array[Dictionary] = []
+## 上一次完成家族税收结算的游戏日；-1 表示尚未结算。
+## 用于防止同一日的封地税收重复进入金库或重复分配。
+var last_tax_settled_day: int = -1
 
 
 func has_leader() -> bool:
@@ -53,6 +59,8 @@ func to_dict() -> Dictionary:
 		"banner_id": banner_id,
 		"is_player_house": is_player_house,
 		"treasury_gold": treasury_gold,
+		"treasury_records": treasury_records.duplicate(true),
+		"last_tax_settled_day": last_tax_settled_day,
 	}
 
 
@@ -69,6 +77,15 @@ static func from_dict(data: Dictionary) -> HouseData:
 	house.treasury_gold = GoldUtils.normalize(
 		float(data.get("treasury_gold", 0.0))
 	)
+	house.last_tax_settled_day = int(data.get("last_tax_settled_day", -1))
+	# 旧存档没有金库记录：保持空表，不伪造历史收入/支出。
+	var record_values: Variant = data.get("treasury_records", [])
+	if record_values is Array:
+		for value: Variant in record_values:
+			if value is Dictionary:
+				house.treasury_records.append(
+					(value as Dictionary).duplicate(true)
+				)
 
 	var noble_values: Variant = data.get("noble_ids", [])
 	if noble_values is Array:

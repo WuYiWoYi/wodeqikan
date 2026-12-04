@@ -6,6 +6,231 @@
 
 ---
 
+## 2026-12-04 · 士兵坐骑装备入口恢复与村民移速下调
+
+### 变更
+
+- **坐骑 UI**：`UnitDetailPanel` 恢复士兵详情的背包马匹下拉框与“装备坐骑”按钮，与原有“卸下坐骑”并列。未骑乘时可选择背包中的具体马匹实例装备；已骑乘时不可再装备，可卸下并原样返还背包。装备/卸下仍分别由 `UnitManager.equip_mount_instance()` / `unequip_mount()` 结算，UI 不直接改数据；同一匹马始终只在背包或某名士兵之一。俘虏与雇佣兵禁用并保留原提示。
+- **村民移速**：`SettlementEconomyConfig.caravan_move_speed` 由 630 下调 50% 至 315（有效移速 50.4 → 25.2 世界像素/游戏秒）。只影响 `PartyKind.VILLAGER`，新世界创建与读档同步均读取该配置，不修改其他部队类型。
+
+### 验证
+
+- `party_economy_ui_test`：UI 下拉框列出背包马匹、装备后士兵进入骑乘且背包 -1、卸下后恢复步行且背包复原、生命/攻击/工资不变；`party_panel_test`：坐骑分区与装备/卸下入口存在。
+- `mounted_unit_test`：数据层装备/卸下、实例替换与存档读档保持骑乘。
+- `villager_settlement_station_test`：村民生成、驻留与悬浮不受影响。
+- `village_caravan_economy_test` 的“停留结束后只执行一次交易/增加存粮/触发 TIPS”仍失败，与 HEAD 既有记录一致，本次速度调整不改变该测试的抵达即定位流程。
+
+---
+
+## 2026-12-04 · 村民村庄驻留、初始野外生成与统一悬浮
+
+### 变更
+
+- **返村驻留**：`WorldMap._stationed_settlement_id()` 在原有“`TRADING` 且位于 `caravan_target_settlement_id`”之外，新增“`AT_VILLAGE` 且位于 `party.village_id`”分支。村民真实返村（`VillageCaravanManager._tick_returning()` 抵达后置 `AT_VILLAGE`）后隐藏普通图标，在所属村庄下方显示驻留旗帜；清晨 `_tick_at_village()` 按既有行程出发后旗帜移除、图标恢复。城镇/城堡的 `TRADING` 表现不变。
+- **初始生成**：`VillageCaravanManager._create_caravan()` 不再把队伍放在 `village.world_position`。新增 `_initial_field_position()`，按 `SettlementEconomyConfig` 的 `caravan_spawn_min_radius` / `caravan_spawn_max_radius`（默认 120–320）、`caravan_spawn_settlement_clearance`（默认 100）、`caravan_spawn_min_spacing`（默认 70）在村庄外围野外确定性散布：要求可通行、在地图边界内、避开任意建筑占用区并与其他部队保持间距，失败时按环搜索兜底，最终回退到最近可通行点。初始 `caravan_phase` 仍为 `AT_VILLAGE` 以沿用当日装货/出发日程，但位置不在任何建筑判定半径内，因此显示普通大地图队伍图标。旧存档已有队伍不重新散布。
+- **悬浮统一**：删除 `WorldMap._rebuild_party_hover()` 中的村民专属 `_append_caravan_hover()` 分支及 `_append_caravan_hover()` / `_caravan_phase_text()`。村民悬浮字段与普通 NPC 完全一致（名称、移动速度、统领贵族/家族、行动、兵力构成、俘虏、ALT 明细），不再显示所属村庄、目的地、阶段、预计返程、载货。`_find_party_within()` 不再跳过 `AT_VILLAGE` 村民，野地村民与 NPC 一样可悬浮/点击；驻留旗帜仍不接收鼠标、不弹面板。
+- **配置**：`SettlementEconomyConfig` 新增上述四项初始散布参数并在 `.tres` 中显式配置；`sanitize()` 负责范围校正。
+
+### 验证
+
+- 扩展 `villager_settlement_station_test`：全部村民初始距村庄 ≥ 100、不在建筑判定半径内、不被判定驻留、显示普通图标；返村后村庄下方显示村庄所有者家族旗帜、图标隐藏、30 帧刷新持续、悬浮无面板；清晨出发后图标恢复、旗帜移除；村民悬浮字段结构与同构成普通 NPC 逐项一致，且不含村民专属字段；野地村民可被悬浮命中。
+- 实际运行通过：`villager_settlement_station_test`、`world_map_input_test`、`world_map_observation_visibility_test`、`world_map_milestone6_test`、`stage13_world_map_ui_test`。
+- `village_caravan_economy_test` 的“停留结束后只执行一次交易/增加存粮/触发 TIPS”失败：用旧生成位置复跑仍失败；`settlement_interaction_test` 的“城堡面板仍不提供进入入口”失败：恢复旧 `AT_VILLAGE` 跳过逻辑复跑仍失败。两项均为 HEAD 既有失败，与本次改动无关。
+- 未进行人工实际游玩视觉验收；以上为 headless 运行时测试结果。
+
+---
+
+## 2026-12-04 · 村民进入地点显示与家族旗帜修复
+
+### 变更
+
+- **进入判定**：`WorldMap._stationed_settlement_id()` 对村民改为以 `VillageCaravanManager` 的权威驻留阶段为准：`caravan_phase == TRADING` 且所在建筑等于 `caravan_target_settlement_id`，同时满足未移动、未参战、成员非空。前往途中、抵达但尚未进入、遇敌离开时仍显示普通图标；成功进入后隐藏图标并在目标建筑下方显示驻留旗帜；离开后旗帜移除、图标恢复。不再使用“停在任意建筑附近即算进入”的宽松规则。
+- **家族旗帜**：村民不再绘制货车图案。新增 `WorldMap._resolve_party_family_config()` / `_get_villager_family_config()`，按 `PartyData.village_id → SettlementData.family_id → FamilyConfig` 解析所属村庄当前家族；`_build_world_entities()` 与 `_build_stationed_banner_entry()` 共用该来源，使移动图标与驻留旗帜显示同一面家族旗帜。`PartyIcon` 删除村民货车绘制分支，新增 `set_family_appearance()`；`SettlementStationedBar` 删除 `is_villager` 条目与货车绘制。
+- **家族变化**：`WorldMap` 订阅 `EventBus.settlement_ownership_changed`，村庄视觉家族变化后刷新该村村民队伍图标；驻留旗帜条目签名包含纹理路径与颜色，下一帧自动重建。
+- **悬浮交互**：驻留旗帜只用于识别，不接收鼠标事件、不弹出队伍信息面板（`_find_stationed_banner_party()` 与 `get_party_id_at()` 保持移除状态）。
+- **后续修订（同日）**：进入条件已扩展——返村后 `AT_VILLAGE` 且位于 `party.village_id` 也属于成功进入并显示驻留旗帜；村民悬浮专属字段已全部移除，见“村民村庄驻留、初始野外生成与统一悬浮”。
+
+### 验证
+
+- 扩展 `villager_settlement_station_test`：抵达未进入时图标可见且无旗帜；进入后图标隐藏、旗帜可见；移动图标与驻留旗帜均使用所属村庄家族旗帜；连续 30 帧刷新旗帜持续；悬浮不弹面板；离开后恢复；城堡流程一致；至少两支不同家族村庄的村民旗帜来源正确。
+- 集成探针（真实 `update_party_movement` + `VillageCaravanManager.update` + 大地图 `_process`，36 支村民队伍）：34 支进入 `TRADING`，全部图标隐藏、目标建筑下方旗帜可见、图标与旗帜家族路径均等于所属村庄家族旗帜，失败 0；其余 2 支因遇敌逃离未进入。
+- 实际运行通过：`villager_settlement_station_test`、`stage13_world_map_ui_test`、`world_map_observation_visibility_test`、`world_map_milestone6_test`。
+- 未进行人工实际游玩验收；以上为 headless 运行时测试结果。
+
+---
+
+## 2026-12-04 · 村民驻留旗帜与悬浮交互修复
+
+### 变更
+
+- **停留判定统一**：`WorldMap._stationed_settlement_id()` 不再要求村民 `caravan_phase == TRADING` 且建筑等于 `caravan_target_settlement_id`；村民与 NPC 贵族一样，停在建筑半径内即隐藏普通图标并进入旗帜条。刚停下、交易前、交易中、交易后停留期间旗帜都持续显示，修复“图标已隐藏但旗帜未生成”。仅停在自家村庄（`settlement_id == party.village_id`）时仍显示普通货车图标。（该宽松判定与货车图案已在同日后续“村民进入地点显示与家族旗帜修复”中改为 `TRADING` + 目标建筑判定和所属村庄家族旗帜。）
+- **悬浮交互**：移除 `WorldMap._find_stationed_banner_party()` 与 `_update_party_hover()` 中的旗帜命中分支，驻留旗帜只用于识别，与 NPC 旗帜一致，不再弹出部队信息面板；删除 `SettlementStationedBar.get_party_id_at()`。
+- **测试**：扩展 `villager_settlement_station_test`，覆盖抵达目标后立即显示旗帜、连续 30 帧地图刷新后旗帜仍存在、悬浮建筑/旗帜不弹队伍面板；原有前往途中、进入、交易、离开断言保留。
+
+### 验证
+
+- 实际运行通过：`villager_settlement_station_test`、`stage13_world_map_ui_test`、`world_map_observation_visibility_test`。
+- 未进行人工实际游玩验收；以上为 headless 运行时测试结果。
+
+---
+
+## 2026-12-04 · 村民进入地点表现与大地图摄像机性能
+
+### 变更
+
+- **村民进入地点**：`WorldMap._stationed_settlement_id()` 统一玩家/NPC 领主/村民的停留判定。村民抵达所属城镇/城堡并处于 `TRADING`、所在建筑等于 `caravan_target_settlement_id` 时，隐藏普通货车图标并在建筑下方显示停留旗帜；在自家村庄 `AT_VILLAGE` 休息时仍显示普通图标，不占用地点旗帜。进入/离开不删除或重建 `PartyData`，成员、货物、所属村庄与阶段保持。
+- **村民旗帜**：`SettlementStationedBar` 条目新增 `is_villager`，用固定麦秆色 + 货车图形绘制，不读取家族旗帜；新增 `get_party_id_at()` / `get_entry_rect()` / `get_entry()`，鼠标悬浮旗帜时复用部队悬浮面板显示所属村庄、目的地与阶段。（其中的悬浮面板行为已在同日后续“村民驻留旗帜与悬浮交互修复”中移除。）
+- **交易 TIPS**：村民图标因停留隐藏后，`villager_trade_completed` 的浮动文本改为在建筑世界坐标生成 `WorldFloatingText`；实际交易发生前不会提示。
+- **交互让位**：村民在自家村庄休息时与建筑图标重叠，`_find_party_within()` 跳过该状态，避免村民图标阻挡村庄点击/悬浮。
+- **性能**：`WorldMapManager.get_party_settlement_id()` 改为地点空间网格，按 `SettlementManager.get_revision()` 惰性重建（新增/删除/读档递增）；`_update_stationed_parties()` 只对实际停留部队排序；地点名称底板每 30 帧校正一次并缓存特产图标路径；`PartyIcon._process()` 到达目标后不再写 `position`，减少 Y 排序/变换更新。
+- **文档**：同步更新 `World_Map_System.md` §3.2 / §16.2 与 `Current_Status.md`。
+
+### 验证
+
+- 新增 `Tests/SystemTests/villager_settlement_station_test.tscn`：覆盖前往途中、进入后图标隐藏/旗帜显示、队伍数据保留、交易时机与 TIPS 浮出、离开后恢复图标。
+- 实际运行通过：`villager_settlement_station_test`、`world_map_observation_visibility_test`、`stage13_world_map_ui_test`、`world_map_input_test`、`world_map_layout_test`、`world_map_move_target_test`、`world_map_click_passability_test`、`world_map_battle_marker_test`、`world_map_milestone6_test`、`castle_garrison_system_test`、`save_persistence_test`、`party_manager_test`。
+- 性能探针 `Tests/_debug/world_map_perf_probe.tscn`：Headless 200 部队 `_process` 5.10→1.78ms；实时渲染（D3D12，关闭垂直同步，40 帧预热后采样）200 部队帧均 5.46→2.73ms、P95 5.95→3.02ms；20/50 规模受现有世界影响实际为 91 支部队，帧均 4.85/4.87→2.42/2.37ms。
+- 已知既有失败（与本次改动无关）：`village_caravan_economy_test` 所选村民队伍在 8:00 因遇敌未出发，手动置为 `TO_DESTINATION` 后 `caravan_last_depart_day` 仍为 -1，导致交易断言失败；`settlement_interaction_test` 的“城堡面板仍不提供进入入口”断言失败。`party_architecture_test` 运行超过 5 分钟未结束，未取得结果。
+
+---
+
+## 2026-12-04 · 村民队伍身份、地点停留交易与每日行程优化
+
+### 变更
+
+- **身份命名**：所有 UI、日志、悬浮与阵营显示将“村民商队”统一改为“村民队伍”；旧存档中的旧名称在读档时迁移。村民仍是普通村民外出运送/出售村庄货物，不是独立商业组织。
+- **移动速度**：`SettlementEconomyConfig.caravan_move_speed` 由 700 降为 630（有效移速 56.0 → 50.4 世界像素/游戏秒，约 -10%）；只影响村民队伍，领主、强盗、商队与玩家速度不变。
+- **地点停留**：新增 `caravan_arrive_seconds` / `caravan_trade_seconds` / `caravan_depart_seconds` / `caravan_traded_day` 并随存档保存。抵达目标后停止移动，先等待 `caravan_trade_delay_hours`（2 游戏小时）再实际交易；交易后至少停留 `caravan_post_trade_stay_hours`（1 游戏小时），正常交易日不早于 15:00 离开，短途按返程耗时倒推以接近 18:00 回村，长途允许晚归；不再在 19:00 未到达时强制放弃。
+- **交易 TIPS**：新增 `EventBus.villager_trade_completed(party_id, settlement_id, settlement_name, food_delivered, sold_items)`；大地图复用 `PartyIcon.show_floating_text()` 展示实际交付/出售内容，没有实际交易时不弹出。停留期间村民圆形图标保留，便于查看阶段与 TIPS。
+- **状态与异常**：`TRADING` 阶段区分“等待交易/交易完成等待返程”；遇敌逃离中断停留，威胁解除后仍在地点附近才继续，否则放弃交易返村；目标被毁或所属关系变化时放弃交易；读档按绝对世界时间恢复剩余停留，`caravan_traded_day` 防止同日重复交易。
+- **UI 阶段文本**：悬浮显示在村中休息/准备出发、前往目的地、地点停留等待交易、交易完成等待返程、返回村庄与遇敌逃跑。
+
+### 验证
+
+- 更新 `village_caravan_economy_test`：修正小时换算（1 游戏小时 = 2 世界秒），新增抵达后不立即交易、最早 15:00 离开、交易触发一次 TIPS、交易后进入返程等断言。
+- **本轮环境未找到 Godot 可执行文件，测试与 `--import` 均未实际运行**；仅完成静态诊断与调用链检查。
+
+---
+
+## 2026-12-04 · 村民队伍、存粮/繁荣度经济、进入战斗即宣战与卸下坐骑
+
+### 新增
+
+- **村民队伍**：新增 `VillageCaravanManager` 与 `PartyKind.VILLAGER` / `FACTION_VILLAGER`。每个未毁村庄恰好一支稳定商队，早晨从村庄市场实际库存按 30% 装货（载量 120），目的地固定为 `parent_settlement_id` 所属城镇/城堡；到达后粮食 1:1 转入地点存粮，城镇剩余商品通过 `MarketManager.execute_npc_trade()` 出售，城堡无市场则带回村庄出售；傍晚未到达时带货返回，遇敌对部队只逃离、不追击、不瞬移；被消灭时写 `PARTY_ELIMINATED` 日志。商队阶段/日/目的地/载货随 `PartyData` 存档，读档不重复装货或交付。该条中的“村民商队”称呼与 19:00 未到达硬截止已由上方“村民队伍身份、地点停留交易与每日行程优化”取代。
+- **存粮与每日经济**：新增 `SettlementEconomyManager`，按日结算城镇/城堡存粮（容量 500）：农户产出 `户数 × 0.15`、村民队伍实际到达、城镇低于 100 时每日采购 125、驻军消耗 `人数 × 2`、繁荣度消耗 `繁荣度 × 0.1`、缺粮损失、盈余转繁荣度（`(库存−500)/50`，不保留超出部分）。户数自然 +1/天、高繁荣停止增长、低繁荣按比例流失；所有来源写入 `food_report` / `household_report` / `prosperity_report`，通过 `EventBus.settlement_economy_settled` 驱动地点面板与悬浮明细。村庄没有存粮。
+- **繁荣度税收**：`TaxCalculator` 改为 `繁荣度 × 0.1`，户数不再直接决定税收；`FamilyEconomyManager` 分配规则不变。
+- **进入战斗即宣战**：领主对话、遭遇面板与部队攻击确认三条入口均在 `BattleManager.start_battle()` 成功返回后调用 `FactionManager.declare_player_hostility_against_party()`；宣战是持久政治状态，中途退出/撤退/中止不回滚。保持幂等：同家族只扣一次关系 -10、只写一次宣战日志；玩家有王国时建立正式王国战争，无王国时记录个人宣战。
+- **卸下坐骑**：`UnitDetailPanel` 恢复坐骑分区与“卸下坐骑”，调用 `UnitManager.unequip_mount()` 将同一 `MountInstanceData` 原样返还玩家背包；俘虏与雇佣兵按钮禁用，数据层仍二次拒绝。
+- **UI**：地点面板新增存粮图标行（`MapUiKit.ICON_FOOD_PATH`）与 `存粮：20/500（+20）`；户数/繁荣度显示日变化；悬浮按来源列出农户产出、逐村商队、市场采购、驻军/繁荣度消耗、缺粮、盈余与繁荣度变化。商队圆内绘制货车而非家族旗帜，悬浮显示村庄/目的地/阶段/载货，点击区域不变。
+- **Schema v18**：地点存粮/户数/繁荣度日变化明细、`last_food_settled_day`、缺粮计数/采购状态、商队字段。旧档城镇/城堡按满库存迁移、村庄为 0；`last_food_settled_day` 以读档当天为起点；读档为缺商队村庄补建，已有户数/繁荣度/库存/所有权保持不变。
+
+### 变更
+
+- `WorldSimulation` 每日 tick 顺序：移动/视野 → 封地/候选/补给/村庄库存 → 村民队伍 → 存粮与户数/繁荣度结算 → 外交/家族税收 → 驻军工资。商队先于经济结算，保证当日到达粮食进入当天明细。
+- `WorldInitializer` 新世界在村庄/城镇/城堡与市场建立后调用 `ensure_caravans()`；旧档读档后也补建。`FiefRecruitmentManager` 的户数/繁荣度变化通过 `SettlementEconomyManager.record_*_change()` 追加到当日明细。
+- 大地图位置面板的税收文案改为读取 `tax_income_per_day` 缓存；`FactionManager` 重复攻击幂等逻辑补齐。
+
+### 验证
+
+- 新增 `village_caravan_economy_test`；扩展 `diplomacy_incident_test`（埃克托次子攻击弗拉尼 NPC）；更新 `save_persistence_test`（v18）、`tax_calculator_test`、`fief_adventurer_system_test`、`fief_adventurer_ui_test`、`party_economy_ui_test`、`party_panel_test`、`milestone1_test`、`milestone1_restart_test`、`political_hierarchy_test`、`world_map_layout_test`。
+- **本轮环境未找到 Godot 可执行文件，以上测试与 `--import` 均未实际运行**；静态检查已核对新增管理器装配、存档字段与调用接口，运行时编译/行为仍需下次启动编辑器验证。
+
+---
+
+## 2026-12-04 · 玩家主动攻击外交联动与重要事件提示
+
+### 变更
+
+- **攻击识别**：唯一入口仍是 `WorldMap.begin_battle_with_party()`；战斗成功创建后才调用 `FactionManager.declare_player_hostility_against_party()`，同一次攻击不会因伤害结算重复触发外交后果。
+- **个人关系**：攻击有指挥贵族的部队时，经 `RelationshipManager` 将被攻击贵族与玩家的关系降低 10 点（`FactionManager.PLAYER_ATTACK_RELATION_PENALTY`）。
+- **三种身份**：玩家已有王国且攻击他国成员 → `KingdomManager.declare_war()` 建立正式王国战争；独立家族玩家 → 目标王国整体敌对并由 `EventBus.player_war_declared(..., true)` 宣告向家族宣战；无家族玩家 → 同样记录王国敌对并广播向个人宣战，不创建虚假家族。攻击本王国 NPC 不产生王国战争；已交战不重复宣战。
+- **统一关系**：`FactionManager.get_player_relation_for_house()` / `get_player_relation_for_kingdom()` 先检查玩家宣战记录，`get_party_relation()` 对玩家本人部队统一委托以玩家为中心的关系查询，AI/战斗自动识别无家族玩家被宣战后的敌对状态。
+- **事件与日志**：`KingdomManager.declare_war()` 只在战争关系真正新增时广播 `EventBus.kingdom_war_declared`；`WorldLogManager` 新增 `PLAYER_WAR_DECLARED`、`PLAYER_SETTLEMENT_UNDER_ATTACK` 并统一消费宣战/领地受攻/领地易主事实。新事件类型只追加在枚举末尾，不改变旧存档整数映射。
+- **屏幕提示**：新增 `ImportantEventBanner`（大地图 `UI` CanvasLayer 内，位于「已暂停」下方），订阅同一组 `EventBus` 事实，淡入 → 保持 3 秒 → 淡出；队列依次显示、相同事件 8 秒去重、不拦截鼠标、不修改时间倍率或暂停状态。领地受攻/失守的正式围城入口仍未实现，`DiplomacyManager.report_settlement_under_attack()` 为预留接入点。
+
+### 验证
+
+- 新增 `diplomacy_incident_test`；实际运行并通过：`diplomacy_incident_test`、`player_faction_relation_ui_test`、`political_hierarchy_test`、`world_log_manager_test`。
+- `diplomacy_war_test` 在“存在可用于测试的接壤王国对”准备检查处失败，为 HEAD 既有失败，与本次无关。
+
+---
+
+## 2026-12-04 · 地点悬浮提示、采邑户数、补给日志与小场景返回
+
+### 变更
+
+- **地点人口/繁荣度图标**：大地图建筑信息面板的两个图标改为按 PNG 非透明区域缩放到 28×28，消除透明留白造成的视觉偏小；数值 Label 保持垂直居中，面板尺寸与其他内容不变。
+- **独立悬浮提示**：人口与繁荣度不再在面板内展开说明文本，改用新增的 `SettlementStatTooltip`（结构与顶部金币/移速提示一致）。鼠标进入图标显示、离开隐藏，优先放在图标右侧并在屏幕边缘夹紧；地点面板关闭或切换视图时同步隐藏。
+- **采邑征召户数**：`SettlementEconomyConfig` 新增 `fief_household_cost`（默认 2）。`FiefRecruitmentManager.recruit_group()` 在全部单位成功入队后与繁荣度一起扣减 `SettlementData.households`，最低为 0；失败/取消不扣，原有 `population` 与繁荣度规则保留。
+- **食物不足日志**：`SupplyManager` 新增 `get_food_total()`，食物可用量统一按 `FOOD_ITEM_IDS` 合计，结算按同一列表顺序扣除；`get_status()` 新增 `is_food_empty` / `is_fodder_empty`；`party_supply_changed` 的布尔参数改为“耗尽”状态且只在耗尽状态变化时广播。`WorldLogManager` 仅在真正耗尽时写“没有东西吃了”/“缺少草料了”，剩余天数 ≤ 3 但仍有库存时不再误报。
+- **和平小场景返回**：`SettlementSceneBase` 新增共享常量 `PEACEFUL_EXIT_COUNTDOWN_SECONDS = 3.0`，村庄、城镇、城堡边缘返回统一为 3 秒；村庄与城镇/城堡同时恢复长按 TAB 1 秒返回大地图（不要求站在边缘，松开取消，`_request_exit()` 防重复触发）。战斗场景不接入该逻辑。横板村庄删除重复实现，改为继承村庄的 TAB 逻辑。
+
+### 验证
+
+- 已运行并通过：`main_map_info_test`、`fief_adventurer_ui_test`、`fief_adventurer_system_test`、`settlement_scenes_test`、`village_scene_test`、`village_flow_test`、`side_scroll_village_test`、`world_log_manager_test`。
+- `supply_manager_test`：仅既有 KI534“NPC 记录 1 份草料缺口”失败，其余断言通过。
+- 未进行非 headless 人工视觉验收。
+
+---
+
+## 2026-12-04 · 户数、统一税收、家族金库与信息 UI
+
+### 变更
+
+- **地点户数**：`SettlementData.households` 扩展为村庄/城镇/城堡共用；新世界按类型一次性随机（村庄/城堡 100–300、城镇 1000–2000，整数含端点）并写入 `households_initialized = true`。村庄特产配置的非零户数仍可覆盖。旧存档缺失户数时按 `settlement_id` 稳定种子补齐一次；已有户数视为已初始化，进出场景、重开与读档均不重掷。`SettlementManager.roll_households()` / `ensure_households()` 是唯一写入入口。
+- **统一税收**：`TaxCalculator.compute_daily_tax(households, rate_per_household)` 改为户数 × 每户 0.1 金币/日，村庄/城镇/城堡同率（2026-12-04 阶段 25 已改为繁荣度 × 0.1，户数不再直接参与税收）；`SettlementData.tax_income_per_day` 改为浮点缓存，`tax_base` 仅保留兼容。`GoldUtils` 统一以整数分计算并四舍五入到两位小数，10.004→10.00、10.005→10.01、10.126→10.13。
+- **家族税收修复**：`FamilyEconomyManager` 按家族汇总封地税收，存在有效 NPC 贵族时在有效经济成员（NPC + 同家族玩家）间平均分配；**没有有效 NPC 贵族时，整笔进入 `HouseData.treasury_gold`，不再把全部税收发给同家族玩家**。每位成员按整数分平均，余数给第一位成员；`HouseData.last_tax_settled_day` 保证同一家族同日只结算一次。
+- **家族金库**：`HouseData` 新增 `treasury_records`，与既有 `treasury_gold` 一起持久化；`FamilyEconomyManager` 新增 `get_house_treasury()` / `get_house_treasury_records()` / `add_house_treasury()` / `spend_house_treasury()`。支出先做原子余额检查，失败不扣任何金额；记录包含类型、金额、来源/用途、游戏日、日期文本与世界秒，最多 500 条。金库独立于玩家个人金币与交易记录。
+- **交易面板**：右上角金币改为金币图标 + 金额；下方净额提示改为“本次交易需要支付/将得到 + 金币图标 + 金额”，零金额沿用“无需支付金币”且不显示图标/金额；“重置交易”移入操作区 CenterContainer 水平居中，取消/确认仍靠右。
+- **家族面板**：左上角按 `banner_id` 显示真实家族旗帜（加载失败隐藏，等比缩放）；封地按钮内部左侧显示村庄/城镇/城堡地点美术，右侧显示名称与人口/繁荣度/税收，移除“管理者：XXX家族”；新增“金库”页签，展示余额与收入/支出记录。
+- **人口/繁荣度图标**：`MapUiKit` 新增 `ICON_POPULATION_PATH` / `ICON_PROSPERITY_PATH` 与共享图文行组件；大地图地点信息、百科地点详情、家族封地详情统一使用图标 + 数值（`X 户` / 繁荣度数值），数据仍来自 `SettlementData`，不新增缓存或计算。
+- **Schema**：`CURRENT_SCHEMA_VERSION = 17`；新增 `settlements[].households_initialized`、`houses[].treasury_records`、`houses[].last_tax_settled_day`，旧档缺失时分别按是否有户数推断、空数组、-1。
+- **测试与文档**：新增 `tax_calculator_test`；更新 `fief_adventurer_system_test`、`fief_adventurer_ui_test`、`player_political_economy_test`、`diplomacy_war_test`、`family_panel_ui_test`、`encyclopedia_ui_test`、`town_market_ui_test`、`save_persistence_test`；同步 `Settlement_System.md`、`Inventory_Economy_System.md`、`Fief_Recruitment_System.md`、`Political_Hierarchy_System.md`、`Save_System.md`、`Current_Status.md`。
+
+### 验证
+
+- 已运行并通过：`tax_calculator_test`、`fief_adventurer_system_test`、`fief_adventurer_ui_test`、`player_political_economy_test`、`family_panel_ui_test`、`encyclopedia_ui_test`、`save_persistence_test`、`save_migration_test`、`castle_garrison_system_test`。
+- `town_market_ui_test`：新增交易 UI 断言全部通过，仅既有“城镇不显示进入村庄入口”失败；`diplomacy_war_test`：在既有“存在可用于测试的接壤王国对”准备检查处失败。两项均已在 HEAD 基线复现，与本次改动无关。
+- 未进行非 headless 人工视觉验收。
+
+---
+
+## 2026-12-04 · 部队信息面板精简与士兵履历
+
+### 变更
+
+- **左侧部队概况**：标题统一为“部队”，删除部队名称/阵营/移速/状态/移动目标/金币等重复概览；步兵、远程、骑兵数量按 `UnitConfig.unit_class` 逐成员统计并放在同一行，每日工资单独一行。士兵与俘虏标题显示实际人数，中间以分隔线区分。
+- **士兵缩略信息**：`PartyMemberItem` 改为头像 + 三行（姓名-兵种、战斗经验称号、生命血条）；玩家角色第一行只显示姓名。新增 `PartyHpBar`，按当前/最大生命值比例填充，文本居中显示 `当前/最大`，生命变化时同步更新；不再显示经验值、工资、攻击/防御等详细数据。
+- **右侧详情**：兵种名称与兵种等级（`UnitConfig.tier`）合并为一行，战斗经验称号与当前等级经验进度单独一行（沿用 `UnitConfig.exp_to_next_level()`），工资使用该士兵实际值；战斗属性只读取现有 `UnitData` 最终属性缓存。
+- **面板精简**：右侧详情彻底移除装备槽/装备管理、坐骑管理（背包马匹数量、装备/卸下坐骑）与兵种晋升按钮及说明；本面板现在只读，只保留身份、经验、工资、实际战斗属性与履历。底层装备、坐骑、晋升数据与接口，以及其他场景原有功能均保留。
+- **履历**：新增 `UnitData.battles_participated` / `kills`；`BattleUnitState.kills` 在向敌方造成致死伤害时 +1（按战斗侧判断敌我，同侧友军/环境伤害不归属个人），`BattleManager._settle_session()` 每场结算各累加一次，重复结算不重复累计，`ABORTED`（场景加载失败/无效会话清理）不计入。所有招募入口统一经 `UnitData.record_initial_recruitment()` 记录首次加入时间/地点/来源/原阵营，已有记录不被转队或重新加入覆盖。详情底部使用真实征召时间、地点、来源、跟随天数与战斗统计生成独立“士兵履历”分区；缺失项目省略，完全没有记录时显示“暂无记录”，旧档默认 0，不伪造历史。
+- **排序兼容**：“按等级”改为按 `UnitConfig.tier` 兵种等级排序，与战斗经验排序独立；玩家角色仍固定首位，排序不写回成员数据，列表操作仍按 `unit_id` 绑定。
+- **Schema**：`CURRENT_SCHEMA_VERSION = 16`，v15→v16 仅新增单位履历统计字段，旧档缺失时按 0 恢复。
+- **测试与文档**：新增 `unit_battle_history_test`；更新 `party_panel_test`、`party_economy_ui_test`、`wounded_system_test`、`save_persistence_test`；同步 `Party_System.md`、`Unit_System.md`、`Combat_System.md`、`Save_System.md`、`Current_Status.md`。
+
+### 验证
+
+- 已运行：`party_panel_test`、`party_economy_ui_test`、`wounded_system_test`、`unit_battle_history_test`、`combat_experience_award_test`、`fief_adventurer_system_test`、`mercenary_system_test`、`unit_manager_test`、`mount_instance_test`、`mounted_unit_test`、`unit_tier_wage_test`、`unit_controller_test`、`battle_manager_test`、`battle_result_test`、`save_persistence_test`、`save_migration_test`、`political_hierarchy_test`、`battle_result_delay_test`、`battle_side_result_test`、`battle_retreat_test`、`battle_reinforcement_test`，全部通过。
+- 未进行非 headless 人工视觉验收。
+
+---
+
+## 2026-12-04 · 小场景日志、百科人物、村庄头人与部队排序
+
+### 变更
+
+- **小场景日志复用**：村庄、城镇、城堡继续使用大地图同一个 `WorldLogPanel` 与 `WorldLogManager`，统一左下角位置、宽度、字体、颜色与折叠状态；新增 `set_interaction_enabled(false)`，把面板及全部子控件设为 `MOUSE_FILTER_IGNORE`，日志仍随 `entry_added` 更新，不隐藏内容、不阻挡 NPC/建筑交互。返回大地图后继续使用大地图实例的完整交互。
+- **领主对话选项**：`EncounterDialoguePanel._rebuild_choices()` 跳过 `disabled` 选项，不再生成灰色禁用按钮；`EncounterDialogueController.choose()` 仍复核条件。对话快照增加 `personal_relation_text/value/tier`，面板显示该 NPC 的个人关系。
+- **人物关系与百科**：贵族与头人详情统一通过 `RelationshipManager.get_person_relationship()` 显示“与玩家的关系”，不使用家族关系。百科一级分类改为双列网格并增加按钮内部占位插图；人物列表增加统治者/贵族/头人三选多选筛选，头人按 `SettlementData.village_elder` 稳定 ID 去重收录，支持头人详情与所属村庄跳转。修复人物筛选/选择后下一帧整页重建释放控件引用的问题，并显式区分左列表/右详情写入目标。
+- **村庄头人持久化**：新增 `VillageElderData` 与 `IdGenerator.ELDER`；每个村庄由 `SettlementManager.ensure_village_elders()` 创建唯一头人，已有记录不重建；`RelationshipManager` 提供玩家-头人独立 -100..+100 关系。新旧存档均通过同一补齐路径，Schema v14→v15；生成新 ID 时避开全部已有头人 ID，旧档计数器缺失/落后也不会碰撞。
+- **部队排序**：`PartyPanel` 增加按经验/按等级与独立升降序控件；玩家角色固定首位并排除排序，其余成员按真实 `exp`/`level` 排序，同值使用原成员顺序与 `unit_id` 稳定次级排序。排序不写回 `member_unit_ids`，列表项仍按 `unit_id` 绑定操作。
+- **文档与测试**：同步 `World_Log_System.md`、`Dialogue_System.md`、`Encyclopedia_System.md`、`Village_System.md`、`Save_System.md`、`Party_System.md`、`World_Map_System.md`、`Adventurer_Recruitment_System.md`、`Current_Status.md`；新增 `village_elder_test`，扩展 `encyclopedia_ui_test`、`party_panel_test`、`encounter_dialogue_ui_test`、`village_scene_test`、`settlement_scenes_test`。
+
+### 验证
+
+- 实际运行并通过（Godot 4.6.1 headless）：`village_elder_test`、`party_panel_test`、`encyclopedia_ui_test`、`encounter_dialogue_ui_test`、`encounter_dialogue_flow_test`、`village_scene_test`、`settlement_scenes_test`、`world_log_ui_test`、`save_persistence_test`。
+- 未做非 headless 人工视觉验收；窗口缩放下的分类按钮与筛选栏实际观感仍建议手动确认。
+
 ## 2026-12-04 · 城堡驻军家族罩袍与大地图昼夜遮罩
 
 ### 变更

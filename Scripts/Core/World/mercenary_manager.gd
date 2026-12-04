@@ -486,10 +486,12 @@ func _recruit_mercenary(
 		return _failure("无法创建雇佣兵单位。")
 	unit.exp = mercenary.exp
 	unit.is_mercenary = true
-	unit.recruit_source = UnitData.MERCENARY_RECRUIT_SOURCE
-	unit.recruit_settlement_id = settlement_id
-	unit.origin_faction_id = party.faction_id
-	unit.joined_at_game_time = TimeManager.world_elapsed_seconds
+	unit.record_initial_recruitment(
+		TimeManager.world_elapsed_seconds,
+		UnitData.MERCENARY_RECRUIT_SOURCE,
+		settlement_id,
+		party.faction_id
+	)
 	# 预览与实战共用同一份持久化外观；克隆后单位独立持有，不共享字典。
 	unit.appearance = get_mercenary_appearance(mercenary)
 	if not _party_manager.add_member(party.party_id, unit.unit_id):

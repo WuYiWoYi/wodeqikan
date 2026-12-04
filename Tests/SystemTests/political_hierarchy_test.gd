@@ -259,8 +259,8 @@ func _test_noble_parties() -> void:
 			)
 	_check(_context.noble_manager.get_all_nobles().size() == 51,
 		"世界中存在 51 名贵族（50 NPC + 玩家）")
-	_check(_context.party_manager.get_all_parties().size() == 55,
-		"世界共 55 支部队（50 贵族 + 玩家 + 商队 + 3 强盗）")
+	_check(_context.party_manager.get_all_parties().size() == 91,
+		"世界共 91 支部队（50 贵族 + 玩家 + 商队 + 3 强盗 + 36 村民队伍）")
 
 	# 上下级关系不能自我引用或形成循环。
 	for noble: NobleData in _context.noble_manager.get_all_nobles():
@@ -377,7 +377,10 @@ func _test_relations() -> void:
 
 func _test_save_roundtrip() -> void:
 	var save := _context.to_save_data()
-	_check(save.schema_version == 13, "存档版本为 v13")
+	_check(
+		save.schema_version == SaveData.CURRENT_SCHEMA_VERSION,
+		"存档版本为当前 Schema"
+	)
 	_check(save.houses.size() == 17, "存档包含 17 个正式家族")
 	_check(save.kingdoms.size() == 6, "存档包含 6 个王国")
 	_check(save.nobles.size() == 51, "存档包含 51 名贵族")

@@ -67,6 +67,49 @@ func set_relationship(noble_id: String, value: int) -> bool:
 	return true
 
 
+## 读取玩家与指定村庄头人的个人关系度；缺失数据一律返回 0。
+## 头人关系与贵族个人关系、家族关系完全独立，不使用家族关系回退。
+func get_village_elder_relationship(elder_id: String) -> int:
+	var elder := _get_village_elder(elder_id)
+	if elder == null:
+		return DEFAULT_RELATIONSHIP
+	var key: String = get_player_relation_key()
+	if key.is_empty():
+		return DEFAULT_RELATIONSHIP
+	return elder.get_relationship(key)
+
+
+## 写入玩家与指定村庄头人的关系度；自动限制在 -100..100。
+func set_village_elder_relationship(elder_id: String, value: int) -> bool:
+	var elder := _get_village_elder(elder_id)
+	if elder == null:
+		return false
+	var key: String = get_player_relation_key()
+	if key.is_empty():
+		return false
+	elder.set_relationship(key, clampi(value, MIN_RELATIONSHIP, MAX_RELATIONSHIP))
+	return true
+
+
+## 按稳定人物 ID 读取个人关系：优先贵族，其次村庄头人。
+## 仅用于百科等需要统一人物入口的界面；两类关系数据不会互相覆盖。
+func get_person_relationship(person_id: String) -> int:
+	if person_id.is_empty():
+		return DEFAULT_RELATIONSHIP
+	if _noble_manager != null and _noble_manager.get_noble(person_id) != null:
+		return get_relationship(person_id)
+	return get_village_elder_relationship(person_id)
+
+
+func _get_village_elder(elder_id: String) -> VillageElderData:
+	if _world_context == null or elder_id.is_empty():
+		return null
+	var settlement_manager = _world_context.settlement_manager
+	if settlement_manager == null:
+		return null
+	return settlement_manager.get_village_elder(elder_id)
+
+
 ## 唯一的关系区间分级入口；边界互斥。
 static func tier_for(value: int) -> Tier:
 	var clamped: int = clampi(value, MIN_RELATIONSHIP, MAX_RELATIONSHIP)

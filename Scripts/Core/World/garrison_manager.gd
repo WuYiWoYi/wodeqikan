@@ -181,10 +181,12 @@ func _create_garrison_unit(
 	)
 	if unit == null:
 		return null
-	unit.recruit_source = RECRUIT_SOURCE
-	unit.recruit_settlement_id = settlement.settlement_id
-	unit.origin_faction_id = settlement.faction_id
-	unit.joined_at_game_time = TimeManager.world_elapsed_seconds
+	unit.record_initial_recruitment(
+		TimeManager.world_elapsed_seconds,
+		RECRUIT_SOURCE,
+		settlement.settlement_id,
+		settlement.faction_id
+	)
 	if _appearance_config != null:
 		UnitAppearance.ensure_random(
 			unit, config, family, _appearance_config, false, rng

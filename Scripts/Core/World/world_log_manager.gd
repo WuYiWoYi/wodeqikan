@@ -75,6 +75,18 @@ func dispose() -> void:
 		EventBus.player_escaped.disconnect(_on_player_escaped)
 	if EventBus.kingdom_policy_changed.is_connected(_on_kingdom_policy_changed):
 		EventBus.kingdom_policy_changed.disconnect(_on_kingdom_policy_changed)
+	if EventBus.kingdom_war_declared.is_connected(_on_kingdom_war_declared):
+		EventBus.kingdom_war_declared.disconnect(_on_kingdom_war_declared)
+	if EventBus.player_war_declared.is_connected(_on_player_war_declared):
+		EventBus.player_war_declared.disconnect(_on_player_war_declared)
+	if EventBus.settlement_under_attack.is_connected(_on_settlement_under_attack):
+		EventBus.settlement_under_attack.disconnect(_on_settlement_under_attack)
+	if EventBus.settlement_ownership_changed.is_connected(
+		_on_settlement_ownership_changed
+	):
+		EventBus.settlement_ownership_changed.disconnect(
+			_on_settlement_ownership_changed
+		)
 	_connected = false
 	_battle_sessions.clear()
 
@@ -175,6 +187,18 @@ func _connect_events() -> void:
 		EventBus.player_escaped.connect(_on_player_escaped)
 	if not EventBus.kingdom_policy_changed.is_connected(_on_kingdom_policy_changed):
 		EventBus.kingdom_policy_changed.connect(_on_kingdom_policy_changed)
+	if not EventBus.kingdom_war_declared.is_connected(_on_kingdom_war_declared):
+		EventBus.kingdom_war_declared.connect(_on_kingdom_war_declared)
+	if not EventBus.player_war_declared.is_connected(_on_player_war_declared):
+		EventBus.player_war_declared.connect(_on_player_war_declared)
+	if not EventBus.settlement_under_attack.is_connected(_on_settlement_under_attack):
+		EventBus.settlement_under_attack.connect(_on_settlement_under_attack)
+	if not EventBus.settlement_ownership_changed.is_connected(
+		_on_settlement_ownership_changed
+	):
+		EventBus.settlement_ownership_changed.connect(
+			_on_settlement_ownership_changed
+		)
 	_connected = true
 
 
@@ -339,11 +363,15 @@ func _log_player_captured_lords(
 
 
 func _on_party_supply_changed(
-	party_id: String, is_food_low: bool, is_fodder_low: bool
+	party_id: String, is_food_empty: bool, is_fodder_empty: bool
 ) -> void:
-	if party_id != _player_party_id() or (not is_food_low and not is_fodder_low):
+	if party_id != _player_party_id():
 		return
-	var text: String = "你的部队没有东西吃了！" if is_food_low \
+	# “低补给”只是剩余天数偏少，背包仍有食物时不能提示“没有东西吃了”。
+	# SupplyManager 只在食物/草料真正耗尽时传 true；信号本身负责状态去重。
+	if not is_food_empty and not is_fodder_empty:
+		return
+	var text: String = "你的部队没有东西吃了！" if is_food_empty \
 		else "你的部队缺少草料了！"
 	add_event(
 		WorldLogEntry.EventType.PLAYER_SUPPLY_LOW,
@@ -396,6 +424,156 @@ func _on_kingdom_policy_changed(
 		int(WorldLogEntry.Category.PUBLIC),
 		int(WorldLogEntry.Tone.NEUTRAL)
 	)
+
+
+# ---------------------------------------------------------------------------
+# 战争宣战与领地事件
+# ---------------------------------------------------------------------------
+
+
+## 王国正式宣战：日志与屏幕提示共用这一条既成事实。
+func _on_kingdom_war_declared(
+	declaring_kingdom_id: String, target_kingdom_id: String
+) -> void:
+	if _kingdom_manager == null:
+		return
+	var declaring := _kingdom_manager.get_kingdom(declaring_kingdom_id)
+	var target := _kingdom_manager.get_kingdom(target_kingdom_id)
+	add_event(
+		WorldLogEntry.EventType.DIPLOMACY_WAR_DECLARED,
+		"%s 向 %s 宣战。" % [
+			declaring.kingdom_name if declaring != null else "王国",
+			target.kingdom_name if target != null else "王国",
+		],
+		{
+			"declaring_kingdom_id": declaring_kingdom_id,
+			"target_kingdom_id": target_kingdom_id,
+		},
+		int(WorldLogEntry.Category.PUBLIC),
+		int(WorldLogEntry.Tone.NEGATIVE)
+	)
+
+
+## 非王国玩家被目标王国宣战：日志按玩家家族/个人区分文本。
+func _on_player_war_declared(
+	kingdom_id: String, target_house_id: String, player_has_house: bool
+) -> void:
+	if _kingdom_manager == null:
+		return
+	var kingdom := _kingdom_manager.get_kingdom(kingdom_id)
+	if kingdom == null:
+		return
+	var text: String = "%s向你的家族宣战。" % kingdom.kingdom_name \
+		if player_has_house else "%s向你宣战。" % kingdom.kingdom_name
+	add_event(
+		WorldLogEntry.EventType.PLAYER_WAR_DECLARED,
+		text,
+		{"kingdom_id": kingdom_id, "target_house_id": target_house_id},
+		int(WorldLogEntry.Category.PLAYER),
+		int(WorldLogEntry.Tone.NEGATIVE)
+	)
+
+
+## 玩家家族或所属王国的领地遭到攻击。
+func _on_settlement_under_attack(
+	settlement_id: String, attacker_house_id: String
+) -> void:
+	if _settlement_manager == null or _house_manager == null:
+		return
+	var settlement := _settlement_manager.get_settlement(settlement_id)
+	if settlement == null or settlement.owner_house_id.is_empty():
+		return
+	if settlement.owner_house_id == _player_house_id():
+		add_event(
+			WorldLogEntry.EventType.PLAYER_SETTLEMENT_UNDER_ATTACK,
+			"你的家族领地%s正在遭受攻击。" % settlement.display_name,
+			{
+				"settlement_id": settlement_id,
+				"house_id": settlement.owner_house_id,
+				"attacker_house_id": attacker_house_id,
+			},
+			int(WorldLogEntry.Category.FAMILY),
+			int(WorldLogEntry.Tone.NEGATIVE)
+		)
+		return
+	var player_kingdom_id: String = _player_kingdom_id()
+	if player_kingdom_id.is_empty():
+		return
+	var owner_kingdom := _kingdom_manager.get_kingdom_for_house(
+		settlement.owner_house_id
+	)
+	if owner_kingdom == null or owner_kingdom.kingdom_id != player_kingdom_id:
+		return
+	add_event(
+		WorldLogEntry.EventType.PLAYER_SETTLEMENT_UNDER_ATTACK,
+		"你的王国领地%s正在遭受攻击。" % settlement.display_name,
+		{
+			"settlement_id": settlement_id,
+			"kingdom_id": player_kingdom_id,
+			"attacker_house_id": attacker_house_id,
+		},
+		int(WorldLogEntry.Category.KINGDOM),
+		int(WorldLogEntry.Tone.NEGATIVE)
+	)
+
+
+## 地点所有权已写入新归属；只记录与玩家家族/王国相关的得失。
+func _on_settlement_ownership_changed(
+	settlement_id: String, old_house_id: String, new_house_id: String
+) -> void:
+	if _settlement_manager == null or _house_manager == null \
+			or _kingdom_manager == null:
+		return
+	var settlement := _settlement_manager.get_settlement(settlement_id)
+	if settlement == null:
+		return
+	var old_kingdom := _kingdom_manager.get_kingdom_for_house(old_house_id)
+	var new_kingdom := _kingdom_manager.get_kingdom_for_house(new_house_id)
+	# 同王国内部的封地转移不属于战争得失。
+	if old_kingdom != null and new_kingdom != null \
+			and old_kingdom.kingdom_id == new_kingdom.kingdom_id:
+		return
+	var metadata: Dictionary = {
+		"settlement_id": settlement_id,
+		"from_house_id": old_house_id,
+		"to_house_id": new_house_id,
+	}
+	if not _player_house_id().is_empty() and old_house_id == _player_house_id():
+		metadata["house_id"] = old_house_id
+		add_event(
+			WorldLogEntry.EventType.DIPLOMACY_SETTLEMENT_LOST,
+			"你的家族失去了%s。" % settlement.display_name,
+			metadata,
+			int(WorldLogEntry.Category.FAMILY),
+			int(WorldLogEntry.Tone.NEGATIVE)
+		)
+		return
+	var player_kingdom_id: String = _player_kingdom_id()
+	if player_kingdom_id.is_empty():
+		return
+	if old_kingdom != null and old_kingdom.kingdom_id == player_kingdom_id:
+		metadata["from_kingdom_id"] = old_kingdom.kingdom_id
+		if new_kingdom != null:
+			metadata["to_kingdom_id"] = new_kingdom.kingdom_id
+		add_event(
+			WorldLogEntry.EventType.DIPLOMACY_SETTLEMENT_LOST,
+			"你的王国失去了%s。" % settlement.display_name,
+			metadata,
+			int(WorldLogEntry.Category.KINGDOM),
+			int(WorldLogEntry.Tone.NEGATIVE)
+		)
+		return
+	if new_kingdom != null and new_kingdom.kingdom_id == player_kingdom_id:
+		if old_kingdom != null:
+			metadata["from_kingdom_id"] = old_kingdom.kingdom_id
+		metadata["to_kingdom_id"] = new_kingdom.kingdom_id
+		add_event(
+			WorldLogEntry.EventType.KINGDOM_SETTLEMENT_CAPTURED,
+			"你的王国攻占了%s。" % settlement.display_name,
+			metadata,
+			int(WorldLogEntry.Category.KINGDOM),
+			int(WorldLogEntry.Tone.POSITIVE)
+		)
 
 
 func _on_player_encounter_requested(
