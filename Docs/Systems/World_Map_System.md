@@ -269,6 +269,15 @@ WorldSimulation 更新 PartyData.world_position
 - 驱动：`_update_time_ui()` 在 `world_time_changed` / `world_speed_changed` 时调用 `DayNightClock.set_world_seconds(TimeManager.world_elapsed_seconds)`；不逐帧累加、不使用现实时间计时器。暂停时世界累计秒不变，窗口自然停住；倍速与读档由同一值直接换算。
 - 测试接口：`get_scroll_phase()`、`get_texture_offset_pixels()`，供 `main_map_info_test` 校验各时刻、跨午夜、暂停、倍速与读档位置。
 
+### 4.6 大地图昼夜暗色遮罩
+
+- 组件：`Scripts/UI/WorldMap/day_night_overlay.gd`（`ColorRect`），在 `world_map.gd::_build_day_night_overlay()` 中创建为 `DayNightMask`，位于独立 `CanvasLayer`（layer 1）；大地图 UI `CanvasLayer` 提升到 layer 2，因此遮罩压暗地图美术与场景内标记，但不会压暗地点名称、旗帜条、顶栏或任何交互面板。
+- 遮罩铺满整个视口：`Control.PRESET_FULL_RECT` + `MouseFilter.IGNORE`；CanvasLayer 不受相机移动/缩放影响，始终覆盖正确且不阻挡点击、悬停、移动与建筑交互。
+- 时间区间：06:00–08:00 黎明（夜晚暗度 → 0）、08:00–17:00 白天（0）、17:00–19:00 黄昏（0 → 夜晚暗度）、19:00–次日 06:00 夜晚（固定暗度）。两个过渡段使用 `smoothstep`，首尾导数为 0，不出现突然切换。
+- 唯一输入：`TimeManager.world_elapsed_seconds`；`_update_time_ui()` 在 `world_time_changed` / `world_speed_changed` 时调用 `DayNightOverlay.set_world_seconds()`。暂停时没有时间信号，遮罩自然停住；倍速与读档由同一世界时间换算。
+- 视觉强度：统一暗蓝色 `NIGHT_TINT`，夜晚最大不透明度 0.42；白天完全透明，不修改任何地图/建筑/士兵贴图资源。
+- 测试接口：`get_day_night_overlay()`；纯曲线函数 `compute_night_alpha()` / `get_hour_of_day()` 由 `day_night_overlay_test` 校验，`main_map_info_test` 校验实际挂载与运行期接线。
+
 ## 5. 地点交互（Milestone 1，阶段 7 修订）
 
 点击地点 = 设置移动目标；到达地点 = 停止、暂停、打开面板。两者严格分离：

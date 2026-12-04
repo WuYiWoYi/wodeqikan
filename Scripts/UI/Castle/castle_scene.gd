@@ -105,6 +105,11 @@ func _build_scene_content() -> void:
 	_setup_garrison_guards(_guard_slots(), GUARD_DISPLAY_LIMIT)
 
 
+## 城堡驻军按城堡当前所有者家族显示罩袍；只影响本场景表现。
+func _should_apply_owner_family_tabard() -> bool:
+	return true
+
+
 func _sync_gate_with_settlement() -> void:
 	if _gate == null:
 		return

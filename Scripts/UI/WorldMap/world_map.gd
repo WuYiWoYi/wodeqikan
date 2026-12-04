@@ -13,6 +13,7 @@ const EventFeedScript = preload("res://Scripts/UI/WorldMap/event_feed.gd")
 const EventDetailDialogScript = preload("res://Scripts/UI/WorldMap/event_detail_dialog.gd")
 const EventReminderScript = preload("res://Scripts/UI/WorldMap/event_reminder.gd")
 const DayNightClockScript = preload("res://Scripts/UI/WorldMap/day_night_clock.gd")
+const DayNightOverlayScript = preload("res://Scripts/UI/WorldMap/day_night_overlay.gd")
 const GarrisonManagementPanelScript = preload(
 	"res://Scripts/UI/WorldMap/garrison_management_panel.gd"
 )
@@ -149,6 +150,11 @@ const PAUSE_TIP_HEIGHT: float = 30.0
 const TOP_BAR_CLOCK_SIZE: float = 36.0
 ## 昼夜窗口与世界时间文本之间的间距。
 const TOP_BAR_CLOCK_TEXT_GAP: float = 6.0
+## 昼夜遮罩独立 CanvasLayer：位于世界美术/标记之上、大地图 UI 之下，
+## 因此只压暗地图，不影响名称、旗帜条与任何交互面板。
+const DAY_NIGHT_CANVAS_LAYER: int = 1
+## 原有大地图 UI 提升到遮罩之上的层，相对顺序与原默认层一致。
+const UI_CANVAS_LAYER: int = 2
 
 ## 大地图镜头模式：默认平滑跟随玩家；按 WASD 后自由移动，直到玩家重新下达移动/跟随指令。
 enum CameraMode {
@@ -180,6 +186,8 @@ var _overlays = MapOverlayRegistryScript.new()
 var _world_time_label: Label = null
 ## 顶栏正中的昼夜窗口；位置只由 TimeManager 的世界累计时间换算。
 var _day_night_clock = null
+## 大地图昼夜暗色遮罩；只读取世界时间，鼠标事件全部穿透。
+var _day_night_overlay: ColorRect = null
 ## 昼夜窗口右侧的时间段文本（清晨/深夜等），只读 TimeManager。
 var _day_night_period_label: Label = null
 ## 世界时间为 0（基础暂停或任意 UI 暂停）时显示的琥珀色提示。
@@ -1480,9 +1488,24 @@ func get_settlement_name_tag(settlement_id: String) -> SettlementNameTag:
 	return _settlement_name_tags.get(settlement_id) as SettlementNameTag
 
 
+## 昼夜遮罩：独立 CanvasLayer 覆盖整个视口，位于世界内容与 UI 之间。
+## 相机移动/缩放不影响 CanvasLayer，因此遮罩始终铺满屏幕且不会错位。
+func _build_day_night_overlay() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "DayNightLayer"
+	layer.layer = DAY_NIGHT_CANVAS_LAYER
+	add_child(layer)
+	_day_night_overlay = DayNightOverlayScript.new()
+	_day_night_overlay.name = "DayNightMask"
+	layer.add_child(_day_night_overlay)
+
+
 func _build_ui() -> void:
+	_build_day_night_overlay()
+
 	var canvas := CanvasLayer.new()
 	canvas.name = "UI"
+	canvas.layer = UI_CANVAS_LAYER
 	add_child(canvas)
 
 	_ui_root = Control.new()
@@ -4545,6 +4568,11 @@ func get_camera_mode_name() -> String:
 		else "FOLLOW_PLAYER"
 
 
+## 供测试/调试读取当前昼夜遮罩；返回 null 表示界面尚未构建。
+func get_day_night_overlay() -> ColorRect:
+	return _day_night_overlay
+
+
 ## 镜头中心限制在地图边界内；地图小于视野时居中显示。
 func _clamp_camera_position(desired: Vector2) -> Vector2:
 	var viewport_size := get_viewport_rect().size
@@ -5975,9 +6003,11 @@ func _on_follow_target_entered_settlement(
 func _update_time_ui() -> void:
 	if _world_time_label == null:
 		return
-	# 昼夜窗口只读取世界累计时间；暂停时该值不变，滚动也随之停止。
+	# 昼夜窗口与暗色遮罩只读取世界累计时间；暂停时该值不变，表现也随之停住。
 	if _day_night_clock != null:
 		_day_night_clock.set_world_seconds(TimeManager.world_elapsed_seconds)
+	if _day_night_overlay != null:
+		_day_night_overlay.set_world_seconds(TimeManager.world_elapsed_seconds)
 	var effective := TimeManager.get_effective_world_scale()
 	var speed_text := "暂停"
 	if is_equal_approx(effective, TimeManager.SPEED_NORMAL):

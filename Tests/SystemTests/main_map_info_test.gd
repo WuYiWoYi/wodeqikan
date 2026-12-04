@@ -7,6 +7,10 @@ extends Node
 ##   Godot_v4.6.1-stable_win64_console.exe --headless --path . \
 ##     res://Tests/SystemTests/main_map_info_test.tscn
 
+const DayNightOverlayScript = preload(
+	"res://Scripts/UI/WorldMap/day_night_overlay.gd"
+)
+
 var _failed: bool = false
 var _context: WorldContext = null
 var _map: Node = null
@@ -349,6 +353,13 @@ func _test_day_night_clock() -> void:
 	var clock := _map.find_child("DayNightClock", true, false) as Control
 	if clock == null:
 		return
+	var overlay := _map.get_day_night_overlay() as ColorRect
+	_check(overlay != null, "大地图存在昼夜暗色遮罩")
+	if overlay != null:
+		_check(
+			overlay.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+			"昼夜遮罩不阻挡地图点击"
+		)
 	var original_seconds: float = TimeManager.world_elapsed_seconds
 	var original_speed: float = TimeManager.get_base_world_speed()
 
@@ -361,6 +372,33 @@ func _test_day_night_clock() -> void:
 	await _check_clock_at_hour(clock, 36.0, 0.0, "次日 12:00 回到白天")
 	await _check_clock_at_hour(clock, 23.5, 46.0, "午夜前滚动位置连续")
 	await _check_clock_at_hour(clock, 24.5, 50.0, "跨午夜后滚动位置连续")
+
+	# 昼夜遮罩同样只读世界时间：白天透明、黄昏过渡、夜晚固定暗度。
+	if overlay != null:
+		TimeManager.restore_world_time(
+			12.0 * TimeManager.REAL_SECONDS_PER_GAME_HOUR, TimeManager.SPEED_PAUSED
+		)
+		await get_tree().process_frame
+		_check(is_zero_approx(overlay.get_night_alpha()), "白天大地图遮罩完全透明")
+		TimeManager.restore_world_time(
+			18.0 * TimeManager.REAL_SECONDS_PER_GAME_HOUR, TimeManager.SPEED_PAUSED
+		)
+		await get_tree().process_frame
+		var dusk_alpha: float = overlay.get_night_alpha()
+		_check(
+			dusk_alpha > 0.0 and dusk_alpha < DayNightOverlayScript.NIGHT_MAX_ALPHA,
+			"黄昏遮罩处于平滑过渡（%.2f）" % dusk_alpha
+		)
+		TimeManager.restore_world_time(
+			22.0 * TimeManager.REAL_SECONDS_PER_GAME_HOUR, TimeManager.SPEED_PAUSED
+		)
+		await get_tree().process_frame
+		_check(
+			is_equal_approx(
+				overlay.get_night_alpha(), DayNightOverlayScript.NIGHT_MAX_ALPHA
+			),
+			"夜晚遮罩达到固定暗度"
+		)
 
 	# 暂停：世界时间不推进时偏移保持不变。
 	TimeManager.restore_world_time(

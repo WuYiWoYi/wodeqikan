@@ -118,6 +118,12 @@ func _build_scene_content() -> void:
 	pass
 
 
+## 子类返回 true 时，展示的驻军按地点当前所有者家族显示罩袍（仅表现层）。
+## 目前只有城堡启用；城镇/村庄等场景保持原有外观。
+func _should_apply_owner_family_tabard() -> bool:
+	return false
+
+
 ## 构建场景专属 UI 覆盖层（如市场、俘虏交易）。
 func _after_scene_ui_built() -> void:
 	pass
@@ -317,6 +323,10 @@ func _setup_garrison_guards(
 	_garrison_all_units = _context.garrison_manager.get_garrison_units(
 		get_settlement_id()
 	)
+	# 城堡驻军按真实所有者家族显示罩袍；无主/家族缺失时保留单位自身外观。
+	var owner_family: FamilyConfig = null
+	if _should_apply_owner_family_tabard():
+		owner_family = _get_owner_family_config()
 	var selected := _select_display_guards(_garrison_all_units, display_limit)
 	for index: int in range(selected.size()):
 		var unit: UnitData = selected[index]
@@ -328,6 +338,8 @@ func _setup_garrison_guards(
 		visual.name = "GarrisonVisual_%s" % unit.unit_id
 		visual.position = slot_position
 		add_child(visual)
+		if owner_family != null:
+			_apply_owner_family_tabard_override(visual, unit, owner_family)
 		visual.setup(unit, _visual_equipment_configs(unit))
 		# 和平场景中骑兵以步行状态出现；只改本次表现，不修改装备/坐骑归属。
 		if unit.is_mounted:
@@ -352,6 +364,36 @@ func _setup_garrison_guards(
 	_garrison_summary_text = "驻军 %d 人，场景展示 %d 人。" % [
 		_garrison_all_units.size(), selected.size()
 	]
+
+
+## 地点真实所有者家族 → 家族外观配置。
+## 权威链路：SettlementData.owner_house_id → HouseData.banner_id → FamilyRegistry。
+## 不使用地点名称、坐标或 family_id 推断；无主或配置缺失时返回 null。
+func _get_owner_family_config() -> FamilyConfig:
+	if _context == null or _settlement == null:
+		return null
+	if _settlement.owner_house_id.is_empty():
+		return null
+	if _context.house_manager == null or _context.family_registry == null:
+		return null
+	var house := _context.house_manager.get_house(_settlement.owner_house_id)
+	if house == null or house.banner_id.is_empty():
+		return null
+	return _context.family_registry.get_config(house.banner_id)
+
+
+## 只替换本次场景中驻军罩袍的家族贴图与回退色；保留单位原有的主/副罩袍
+## 差异，不修改 UnitData.appearance、family_id、装备、属性或驻军归属。
+func _apply_owner_family_tabard_override(
+	visual: UnitVisual, unit: UnitData, family: FamilyConfig
+) -> void:
+	if visual == null or unit == null or family == null:
+		return
+	var use_primary: bool = UnitAppearance.get_tabard_variant(unit) != "SECONDARY"
+	visual.set_family_tabard_override(
+		family.get_tabard_texture_path(use_primary),
+		family.get_tabard_color(use_primary)
+	)
 
 
 ## 优先展示骑兵（用于呈现下马状态），其余按真实驻军顺序补足。

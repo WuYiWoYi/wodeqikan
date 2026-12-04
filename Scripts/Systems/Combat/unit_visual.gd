@@ -35,6 +35,11 @@ var _equipment_configs: Dictionary = {}
 var _facing: float = -1.0
 var _mounted: bool = false
 var _plume_texture_path: String = HumanVisualScript.PLUME_TEXTURE_PATH
+## 仅表现层的家族罩袍覆盖（城堡驻军）：由场景按地点真实所有者家族设置，
+## 不写入 UnitData.appearance / family_id / 装备；为空时沿用单位自己的外观。
+var _tabard_override_active: bool = false
+var _tabard_override_texture_path: String = ""
+var _tabard_override_color: Color = Color.WHITE
 var _idle_time: float = 0.0
 var _run_time: float = 0.0
 var _locomotion_blend: float = 0.0
@@ -90,6 +95,9 @@ func rebuild() -> void:
 	var tabard_texture_path: String = str(
 		appearance.get("tabard_texture_path", "")
 	)
+	# 场景表现覆盖优先：家族归属变化后重新进入场景即自动跟随新家族。
+	if _tabard_override_active:
+		tabard_texture_path = _tabard_override_texture_path
 	var plume_texture_path: String = _plume_texture_path
 	if plume_texture_path.is_empty():
 		plume_texture_path = str(appearance.get("plume_texture_path", ""))
@@ -527,6 +535,8 @@ func get_faction_color() -> Color:
 ## 罩袍着色优先级：家族外观持久化的颜色 > 阵营默认色。
 ## 家族贴图存在时颜色不会覆盖贴图，仅作为缺失资源时的回退。
 func get_tabard_color() -> Color:
+	if _tabard_override_active:
+		return _tabard_override_color
 	if unit_data == null:
 		return DEFAULT_FACTION_COLOR
 	var color_text: String = UnitAppearance.get_appearance(unit_data).get(
@@ -535,6 +545,39 @@ func get_tabard_color() -> Color:
 	if color_text.is_empty():
 		return get_faction_color()
 	return Color.from_string(color_text, get_faction_color())
+
+
+## 仅表现层替换家族罩袍：用于让城堡驻军显示当前城堡所有者家族的服装。
+## 不修改 UnitData.appearance、family_id、装备或任何战斗数据。
+func set_family_tabard_override(
+	texture_path: String, fallback_color: Color
+) -> void:
+	_tabard_override_active = true
+	_tabard_override_texture_path = texture_path
+	_tabard_override_color = fallback_color
+	if unit_data != null:
+		rebuild()
+
+
+func clear_family_tabard_override() -> void:
+	if not _tabard_override_active:
+		return
+	_tabard_override_active = false
+	_tabard_override_texture_path = ""
+	_tabard_override_color = Color.WHITE
+	if unit_data != null:
+		rebuild()
+
+
+func has_family_tabard_override() -> bool:
+	return _tabard_override_active
+
+
+## 当前实际使用的罩袍贴图路径（包含表现层覆盖），供测试与排查读取。
+func get_effective_tabard_texture_path() -> String:
+	if _tabard_override_active:
+		return _tabard_override_texture_path
+	return str(UnitAppearance.get_appearance(unit_data).get("tabard_texture_path", ""))
 
 
 func get_human_visual() -> Node2D:

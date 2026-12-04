@@ -6,6 +6,21 @@
 
 ---
 
+## 2026-12-04 · 城堡驻军家族罩袍与大地图昼夜遮罩
+
+### 变更
+
+- **城堡驻军家族罩袍**：`UnitVisual` 新增纯表现层 `set_family_tabard_override()` / `clear_family_tabard_override()`；`SettlementSceneBase` 通过 `owner_house_id → HouseData.banner_id → FamilyRegistry` 解析当前所有者家族，并只对城堡（`_should_apply_owner_family_tabard()`）替换展示中驻军的罩袍贴图与回退色。保留单位原有主/副罩袍差异，不写入 `UnitData.appearance` / `family_id`，不改变装备、属性、经验或驻军人数；无主城堡保留单位自身外观。
+- **大地图昼夜遮罩**：新增 `Scripts/UI/WorldMap/day_night_overlay.gd`（`ColorRect`），独立 `CanvasLayer`（layer 1）位于世界美术/标记之上、大地图 UI（layer 2）之下；06–08 黎明、08–17 白天、17–19 黄昏、19–06 夜晚，`smoothstep` 平滑过渡，夜晚最大不透明度 0.42。只读 `TimeManager.world_elapsed_seconds`，暂停/倍速/读档由同一世界时间换算；`MouseFilter.IGNORE` 不阻挡任何交互。
+- **士兵颜色审计**：未发现全角色颜色滤镜。非罩袍部件共用的受击白闪材质在 `flash_amount = 0` 时等价于默认贴图采样（`texture * COLOR`），不改变原色；躯干上可见的颜色差异来自既有家族/阵营罩袍层，且家族罩袍贴图与占位身体蓝色罩袍区域逐像素完全覆盖，无蓝色渗色。
+- **文档与测试**：同步 `World_Map_System.md`、`Settlement_System.md`、`Current_Status.md`；新增 `day_night_overlay_test`、`castle_guard_tabard_test`，扩展 `main_map_info_test` 校验遮罩挂载与时间映射。
+
+### 验证
+
+- 实际运行并通过（Godot 4.6.1 headless）：`day_night_overlay_test`、`castle_guard_tabard_test`（所有者家族罩袍、归属变化后更新、无主默认外观、外观数据不变）、`main_map_info_test`（遮罩存在/不挡点击/白天-黄昏-夜晚）、`castle_garrison_system_test`、`world_map_layout_test`。
+- `unit_visual_test` 仍只有既有的马前腿2/马后腿2 基础位置断言失败（KI557），本次改动未触及。
+- 未做非 headless 人工视觉验收；夜间可读性以遮罩 0.42 上限与 UI 层级设计保证，仍建议实际观感确认。
+
 ## 2026-12-03 · 城堡/城镇通行重做与角色整体排序
 
 ### 变更
