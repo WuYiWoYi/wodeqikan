@@ -118,6 +118,19 @@ func _test_sale_and_accept_with_ui() -> void:
 		return
 	_check(feed.get_event_ids() == [str(event.get("event_id", ""))], "事件框显示当前事件")
 	_check(
+		feed.size.y > 0.0 and feed.size.y < EventFeed.MAX_HEIGHT,
+		"单条事件时事件框按内容收缩而非固定最大高度"
+	)
+	var feed_panel := feed.find_child("EventFeedPanel", true, false) as PanelContainer
+	var feed_style := (
+		feed_panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if feed_panel != null else null
+	)
+	_check(
+		feed_style != null and feed_style.bg_color.a <= 0.35,
+		"事件框底部 Panel 背景保持非常透明"
+	)
+	_check(
 		is_equal_approx(TimeManager.get_effective_world_scale(), 1.0),
 		"只显示事件框不会暂停世界时间"
 	)
@@ -357,25 +370,23 @@ func _test_captive_request_accept() -> void:
 		"关押期记录进入已请求状态"
 	)
 
-	# 右侧小型提醒由真实事件状态驱动，点击可直接打开唯一事件详情。
+	# 右侧事件框是待处理事件的唯一展示入口；不再额外创建独立提醒面板。
 	_map.call("_refresh_event_feed_if_needed")
-	var reminder = _map.call("get_event_reminder")
-	_check(reminder != null and reminder.visible, "右侧出现待处理事件提醒")
-	if reminder != null:
-		_check(reminder.get_event_count() == 1, "提醒显示当前待处理事件数")
+	var feed = _map.call("get_event_feed")
+	_check(feed != null and feed.visible, "右侧事件框显示赎买事件")
+	if feed != null:
+		_check(feed.get_event_count() == 1, "事件框只显示一条待处理事件")
 		_check(
-			reminder.get_text().contains("有新的事件待处理"),
-			"提醒使用简洁待处理文案"
+			_map.find_child("EventReminder", true, false) == null,
+			"不再创建重复的独立事件提醒面板"
 		)
-		var reminder_button := reminder.find_child(
-			"EventReminderButton", true, false
-		) as Button
-		_check(reminder_button != null, "提醒包含可点击按钮")
-		if reminder_button != null:
-			reminder_button.pressed.emit()
+		var item := _first_feed_button(feed)
+		_check(item != null, "事件框包含可点击条目")
+		if item != null:
+			item.pressed.emit()
 			await get_tree().process_frame
 			var dialog = _map.call("get_event_detail_dialog")
-			_check(dialog.visible, "点击提醒直接打开唯一事件详情")
+			_check(dialog.visible, "点击事件框条目打开唯一事件详情")
 
 	# 关押期请求存档/读档：保留来源、赎金与唯一事件，不重复触发。
 	var captive_save := _context.to_save_data()
@@ -450,9 +461,10 @@ func _test_captive_request_accept() -> void:
 	_check(_context.player_profile.gold == gold_after, "重复接受不重复支付")
 
 	_map.call("_refresh_event_feed_if_needed")
+	var cleared_feed = _map.call("get_event_feed")
 	_check(
-		not _map.call("get_event_reminder").visible,
-		"没有待处理事件时右侧提醒消失"
+		cleared_feed != null and not cleared_feed.visible,
+		"没有待处理事件时右侧事件框隐藏"
 	)
 
 

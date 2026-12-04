@@ -6,11 +6,11 @@ extends Resource
 ## PartyIcon 不各自硬编码尺寸。
 
 @export_category("Marker")
-## 标准圆形标记半径。所有部队类型共用该尺寸，保持扩编前的原始大小。
-@export var marker_radius: float = 18.0
+## 标准圆形标记半径。所有部队类型共用该尺寸；当前为略微放大后的统一值。
+@export var marker_radius: float = 20.0
 @export var border_width: float = 2.0
 @export var shadow_offset_y: float = 10.0
-@export var shadow_radius: float = 12.0
+@export var shadow_radius: float = 13.0
 @export var marker_fill_color: Color = Color(0.11, 0.13, 0.16, 0.92)
 @export var marker_border_color: Color = Color(0.86, 0.82, 0.70, 0.95)
 @export var player_ring_color: Color = Color("#4ea1ff")
@@ -21,7 +21,8 @@ extends Resource
 
 @export_category("Outline")
 ## 加粗前的基础描边宽度（1.5 像素沿 marker_radius 绘制）。
-## 仅用于锁定描边外缘位置：加粗时外缘保持在 18.75，厚度全部向圆内扩展。
+## 仅用于锁定描边外缘位置：加粗时外缘保持在 marker_radius + 0.75（当前 20.75），
+## 厚度全部向圆内扩展。
 const BASELINE_OUTLINE_WIDTH: float = 1.5
 ## 部队标记圆形主体的基础黑色描边：始终绘制。
 ## 外缘不随宽度变化，因此部队标记最外侧轮廓与整体视觉尺寸不变。
@@ -40,19 +41,20 @@ const BASELINE_OUTLINE_WIDTH: float = 1.5
 	"FACTION_BANDIT": Color("#b94b42"),
 	"FACTION_GUARD": Color("#338c8f"),
 	"FACTION_VILLAGER": Color("#8a9a4b"),
+	"FACTION_DESERTER": Color("#8c6a3f"),
 }
 
 @export_category("Flag")
 ## 旗帜等比缩放后的最大边长（像素，按贴图画布计算）。
-## 当前家族旗帜为 48×48 画布、有效像素约 30×36；48 将有效内容等比放大到
-## 最长边 48，保持放大观感同时留出更清晰的黑色描边。
+## 当前家族旗帜为 48×48 画布、有效像素约 30×36；52 将有效内容等比放大到
+## 最长边 52，与放大的圆形底盘保持协调，同时留出清晰的黑色描边。
 ## 圆形底盘、边框与点击区域不受影响，旗帜仍由 shader 裁到黑色描边内缘。
-@export var flag_max_size: float = 48.0
+@export var flag_max_size: float = 52.0
 @export var flag_vertical_offset: float = 0.0
 
 @export_category("Count")
-@export var count_offset: Vector2 = Vector2(0.0, 24.0)
-@export var count_font_size: int = 16
+@export var count_offset: Vector2 = Vector2(0.0, 28.0)
+@export var count_font_size: int = 18
 
 
 ## 阵营回退色；未知阵营使用默认敌方色。

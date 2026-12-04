@@ -25,6 +25,7 @@ func _run() -> void:
 	_check(WorldInitializer.create_new_world(context), "初始化世界")
 	if not context.is_valid_world():
 		return
+	WorldInitializer.spawn_transient_map_parties(context)
 
 	var player := context.get_player_party()
 	var merchant := _find_party(context, WorldInitializer.TEST_ENEMY_PARTY_NAME)

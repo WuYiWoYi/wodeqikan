@@ -71,8 +71,8 @@ extends Resource
 @export var food_stock_capacity: float = 500.0
 ## 每户每天产出的粮食。
 @export var food_per_household_per_day: float = 0.15
-## 每名驻军每天消耗的粮食。
-@export var food_per_garrison_per_day: float = 2.0
+## 每名驻军每天消耗的粮食；城堡与城镇使用同一规则。
+@export var food_per_garrison_per_day: float = 1.0
 ## 每点繁荣度每天消耗的粮食。
 @export var food_per_prosperity_per_day: float = 0.1
 ## 城镇存粮低于该值时启动市场短缺采购；城堡不采购。
@@ -114,9 +114,17 @@ extends Resource
 @export var caravan_move_speed: float = 315.0
 ## 村民队伍识敌半径；发现敌对部队后优先逃离。
 @export var caravan_sight_range: float = 320.0
-## 村民队伍成员数量与使用的兵种配置。
+## 村民队伍初始成员数量范围（含端点，按村庄随机一次并持久化）。
+@export var caravan_member_min: int = 5
+@export var caravan_member_max: int = 10
+## 旧字段：仅作为缺失 min/max 时的回退值，新世界不再直接使用。
 @export var caravan_member_count: int = 3
 @export var caravan_unit_config_id: String = "villager_caravan"
+## 村民队伍被消灭后，重建等待时间范围（游戏小时，含端点）。
+@export var caravan_rebuild_delay_min_hours: int = 24
+@export var caravan_rebuild_delay_max_hours: int = 48
+## 重建时从村庄扣除的户数；不足时扣到 0。
+@export var caravan_rebuild_household_cost: int = 4
 ## 新世界初始生成时，村民队伍围绕所属村庄散布的半径范围。
 ## 与贵族部队一致：必须生成在野外，不能直接落在村庄内。
 @export var caravan_spawn_min_radius: float = 120.0
@@ -201,7 +209,14 @@ func sanitize() -> void:
 	caravan_earliest_depart_hour = clampi(caravan_earliest_depart_hour, 0, 23)
 	caravan_move_speed = maxf(1.0, caravan_move_speed)
 	caravan_sight_range = maxf(1.0, caravan_sight_range)
+	caravan_member_min = maxi(1, caravan_member_min)
+	caravan_member_max = maxi(caravan_member_min, caravan_member_max)
 	caravan_member_count = maxi(1, caravan_member_count)
+	caravan_rebuild_delay_min_hours = maxi(0, caravan_rebuild_delay_min_hours)
+	caravan_rebuild_delay_max_hours = maxi(
+		caravan_rebuild_delay_min_hours, caravan_rebuild_delay_max_hours
+	)
+	caravan_rebuild_household_cost = maxi(0, caravan_rebuild_household_cost)
 	if caravan_unit_config_id.strip_edges().is_empty():
 		caravan_unit_config_id = "villager_caravan"
 	caravan_spawn_min_radius = maxf(0.0, caravan_spawn_min_radius)

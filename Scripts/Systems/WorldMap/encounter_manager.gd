@@ -124,21 +124,38 @@ func update_encounters() -> bool:
 
 	var player_party_id: String = _battle_manager.player_party_id
 	var parties: Array[PartyData] = _party_manager.get_all_parties()
-	for i: int in range(parties.size()):
-		var a := parties[i]
-		if not _has_encounter_presence(a):
+	var count: int = parties.size()
+	# 每 tick 只计算一次部队状态与参战关系，避免在 O(N²) 配对循环里重复查询。
+	# 循环内一旦成功加入/开战会立即 return，因此本 tick 内这些快照不会失效。
+	var presence: PackedByteArray = PackedByteArray()
+	presence.resize(count)
+	var cooling: PackedByteArray = PackedByteArray()
+	cooling.resize(count)
+	var party_battles: Array[BattleSession] = []
+	party_battles.resize(count)
+	for index: int in range(count):
+		var party: PartyData = parties[index]
+		presence[index] = 1 if _has_encounter_presence(party) else 0
+		cooling[index] = 1 if _is_engagement_cooling(party) else 0
+		party_battles[index] = (
+			_battle_manager.get_battle_for_party(party.party_id)
+			if party != null else null
+		)
+	var encounter_radius_squared: float = AI_ENCOUNTER_RADIUS * AI_ENCOUNTER_RADIUS
+	for i: int in range(count):
+		if presence[i] == 0:
 			continue
-		for j: int in range(i + 1, parties.size()):
-			var b := parties[j]
-			if not _has_encounter_presence(b):
+		var a := parties[i]
+		var a_battle: BattleSession = party_battles[i]
+		for j: int in range(i + 1, count):
+			if presence[j] == 0:
 				continue
 			# 刚结束战斗的部队优先脱离接触，不能被同一对手立刻拖回战斗。
-			if _is_engagement_cooling(a) or _is_engagement_cooling(b):
+			if cooling[i] != 0 or cooling[j] != 0:
 				continue
 
-			# 查询双方各自正在参与的战斗；不同部队的战斗互不阻塞。
-			var a_battle: BattleSession = _battle_manager.get_battle_for_party(a.party_id)
-			var b_battle: BattleSession = _battle_manager.get_battle_for_party(b.party_id)
+			var b := parties[j]
+			var b_battle: BattleSession = party_battles[j]
 			if a_battle != null and a_battle == b_battle:
 				# 已经在同一场战斗中，不得重复创建或加入。
 				continue
@@ -172,9 +189,13 @@ func update_encounters() -> bool:
 			if a_battle != null or b_battle != null:
 				continue
 
-			if not _faction_manager.is_party_hostile(a.party_id, b.party_id):
+			# 双方都未参战时，遭遇必须发生在接触半径内：
+			# 先做廉价距离过滤，再查询家族/王国敌对关系（后者开销远高）。
+			# 与原先“先判敌对再判距离”的结果完全等价。
+			if a.world_position.distance_squared_to(b.world_position) \
+					> encounter_radius_squared:
 				continue
-			if a.world_position.distance_to(b.world_position) > AI_ENCOUNTER_RADIUS:
+			if not _faction_manager.is_party_hostile(a.party_id, b.party_id):
 				continue
 
 			# 攻击意图必须明确指向对方，避免“正在追商队却顺手拦截玩家”。

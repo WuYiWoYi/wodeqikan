@@ -110,6 +110,11 @@ var encounter_manager: EncounterManager = EncounterManager.new()
 var world_log_manager: WorldLogManager = WorldLogManager.new()
 var ai_manager: AIManager = AIManager.new()
 var battle_manager: BattleManager = BattleManager.new()
+## 领主战死后的残部处理与逃兵延迟刷新；由战斗结算直接调用。
+const DeserterManagerScript = preload(
+	"res://Scripts/Core/World/deserter_manager.gd"
+)
+var deserter_manager = DeserterManagerScript.new()
 var dialogue_manager: DialogueManager = DialogueManager.new()
 ## 事件中心是只读聚合层：事件由现有系统状态实时推导，不保存独立副本。
 var event_center = EventCenterScript.new()
@@ -390,24 +395,33 @@ func get_stationed_troop_entries(settlement_id: String) -> Array[Dictionary]:
 	if settlement == null:
 		return entries
 
-	if settlement.settlement_type == SettlementData.SettlementType.CASTLE \
-			and garrison_manager != null:
+	# 城堡与城镇共用同一套驻扎驻军展示；村庄没有驻军。
+	var has_garrison: bool = (
+		settlement.settlement_type == SettlementData.SettlementType.CASTLE
+		or settlement.settlement_type == SettlementData.SettlementType.TOWN
+	)
+	if has_garrison and garrison_manager != null:
 		var garrison_units: Array[UnitData] = garrison_manager.get_garrison_units(
 			settlement_id
 		)
 		var garrison_count: int = garrison_units.size()
 		if garrison_count > 0:
+			var garrison_label: String = (
+				"城镇驻军"
+				if settlement.settlement_type == SettlementData.SettlementType.TOWN
+				else "城堡驻军"
+			)
 			entries.append({
 				"kind": "garrison",
 				"party_id": "",
 				"settlement_id": settlement_id,
-				"name": "城堡驻军",
+				"name": garrison_label,
 				"count": garrison_count,
 				"unit_id": "",
 				"family_id": settlement.family_id,
 				"house_id": settlement.owner_house_id,
 				"is_player": false,
-				"type_text": "城堡驻军",
+				"type_text": garrison_label,
 				"leader_name": settlement.display_name,
 				"settlement_name": settlement.display_name,
 				"family_name": _stationed_family_name(
@@ -633,6 +647,7 @@ func to_save_data() -> SaveData:
 	save.ransoms = lord_ransom_manager.to_dict()
 	save.mercenaries = mercenary_manager.to_dict()
 	save.captivity = captivity_manager.to_dict()
+	save.deserters = deserter_manager.to_dict()
 	save.nobles = noble_manager.to_dict()
 	# v4 兼容字段：旧读取方仍然可以只读 lords，但内容已经是完整贵族数据。
 	save.lords = save.nobles.duplicate(true)
@@ -719,6 +734,70 @@ func _clear_destroyed_party_references(destroyed: Dictionary) -> void:
 			party.focus_party_id = ""
 
 
+## 大地图暂不保留的部队类型：商队与强盗/劫匪（两者按同一类处理）。
+## 只按明确 type/阵营判断，不通过部队名称猜测；玩家部队永不在此范围内。
+func _is_retired_map_party(party: PartyData) -> bool:
+	if party == null or party.party_id == player_party_id:
+		return false
+	if party.party_kind == PartyData.PartyKind.BANDIT \
+			or party.party_kind == PartyData.PartyKind.MERCHANT:
+		return true
+	return party.faction_id == FactionManager.BANDIT_FACTION_ID \
+		or party.faction_id == FactionManager.MERCHANT_FACTION_ID
+
+
+## 读档兼容清理：移除旧存档中的商队/强盗队伍、成员单位与指向它们的引用。
+## 不删除被这些队伍关押的俘虏（可能是村民或玩家单位），只解除其归属。
+## 返回 { removed_parties, removed_units } 供测试与日志核对。
+func remove_retired_map_parties() -> Dictionary:
+	var retired: Dictionary = {}
+	for party: PartyData in party_manager.get_all_parties():
+		if _is_retired_map_party(party):
+			retired[party.party_id] = true
+	var result := {"removed_parties": 0, "removed_units": 0}
+	if retired.is_empty():
+		return result
+
+	for party_id_value: Variant in retired.keys():
+		var party_id: String = str(party_id_value)
+		var party := party_manager.get_party(party_id)
+		if party == null:
+			continue
+		var member_ids: Array[String] = party.member_unit_ids.duplicate()
+		# remove_party 会清空成员的 current_party_id，并解除本队俘虏的归属。
+		party_manager.remove_party(party_id)
+		for unit_id: String in member_ids:
+			var unit := unit_manager.get_unit(unit_id)
+			if unit == null or unit.is_player_character:
+				continue
+			if not unit.current_party_id.is_empty():
+				continue
+			if unit_manager.remove_unit(unit_id):
+				result["removed_units"] = int(result["removed_units"]) + 1
+		result["removed_parties"] = int(result["removed_parties"]) + 1
+
+	_clear_retired_party_references(retired)
+	return result
+
+
+## 其他部队不得继续追击/跟随已被移除的商队或强盗。
+func _clear_retired_party_references(retired: Dictionary) -> void:
+	for party: PartyData in party_manager.get_all_parties():
+		if party == null:
+			continue
+		if retired.has(party.current_target_id):
+			party.current_target_id = ""
+			party.attack_intent = false
+			party.chase_started_at = 0.0
+			if party.current_order == PartyData.OrderType.FOLLOW_PARTY:
+				party.current_order = PartyData.OrderType.NONE
+			if party.movement_state == PartyData.MovementState.MOVING:
+				party.movement_state = PartyData.MovementState.IDLE
+				party.target_position = party.world_position
+		if retired.has(party.focus_party_id):
+			party.focus_party_id = ""
+
+
 ## 旧存档迁移：只给完全没有补给记录的部队补起始物资，避免开局立即全员缺粮。
 ## 已有任意物品或金币的部队视为玩家/NPC 自己管理过补给，不再补发。
 func _migrate_party_supplies() -> void:
@@ -798,6 +877,9 @@ func load_from_save_data(save: SaveData) -> bool:
 	# 旧存档没有 control_type / party_kind / banner_texture_path：
 	# 按 player_party_id、阵营、家族与 AI 类型补齐安全默认值。
 	party_manager.apply_runtime_defaults(player_party_id)
+	# 大地图暂不保留商队与强盗/劫匪：旧存档加载后移除对应队伍与成员单位，
+	# 并清理其他部队指向它们的追击/跟随引用。正式新游戏不再生成这些队伍。
+	remove_retired_map_parties()
 	# 存档不保存活动战斗会话：清理读档后不可能成立的战斗/追逐状态。
 	var sanitize_notes: Array[String] = party_manager.sanitize_loaded_runtime_state()
 	for message: String in sanitize_notes:
@@ -870,6 +952,9 @@ func load_from_save_data(save: SaveData) -> bool:
 	# v10：俘虏恢复/逃脱计时与保护期按存档恢复；玩家被俘状态在全部实体
 	# 恢复并校验后再以实际归属为准做一次校正。
 	captivity_manager.load_from_dict(save.captivity, save.world_elapsed_seconds)
+	# 战死领主残部的延迟生成记录：保留原预计时间，不重新随机；
+	# 依赖已恢复的 units/parties/nobles，因此放在这些实体之后。
+	deserter_manager.load_from_dict(save.deserters)
 
 	# 旧存档没有贵族数据时，至少恢复玩家贵族身份；不伪造封地归属。
 	# 平民新存档（带身份字段）明确不创建贵族，读档不得补成贵族。
@@ -1267,6 +1352,15 @@ func _wire_managers() -> void:
 		) as WoundedConfig
 		if wounded_config != null:
 			battle_manager.set_wounded_config(wounded_config)
+	# 领主战死残部：在战斗结算内标记贵族死亡并安排延迟逃兵生成。
+	deserter_manager.setup(
+		unit_manager,
+		party_manager,
+		noble_manager,
+		world_map_manager,
+		world_log_manager
+	)
+	battle_manager.set_deserter_manager(deserter_manager)
 	encounter_manager.setup(
 		party_manager, faction_manager, battle_manager, world_map_manager
 	)
@@ -1430,6 +1524,7 @@ func _wire_managers() -> void:
 		diplomacy_manager,
 		garrison_manager,
 		settlement_economy_manager,
-		village_caravan_manager
+		village_caravan_manager,
+		deserter_manager
 	)
 	event_center.setup(self)

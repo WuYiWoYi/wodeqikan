@@ -18,6 +18,7 @@ enum Kind {
 	NONE,
 	BANDIT,
 	LORD,
+	DESERTER,
 }
 
 enum State {
@@ -66,6 +67,15 @@ func begin_encounter(
 	var party := _get_party(attacker_party_id)
 	if party == null:
 		return false
+	if _is_deserter_party(party):
+		_kind = Kind.DESERTER
+		_closed = false
+		_setup_speaker(party)
+		if reason == EncounterManager.EncounterReason.ENEMY_PURSUIT:
+			_show_deserter_pursuit()
+		else:
+			_show_deserter_player_initiated()
+		return true
 	if _is_bandit_party(party):
 		_kind = Kind.BANDIT
 		_closed = false
@@ -157,6 +167,8 @@ func choose(choice_id: String) -> void:
 	match _kind:
 		Kind.BANDIT:
 			_choose_bandit(choice_id)
+		Kind.DESERTER:
+			_choose_deserter(choice_id)
 		Kind.LORD:
 			_choose_lord(choice_id)
 
@@ -227,6 +239,50 @@ func _show_bandit_pursuit() -> void:
 	_continue_hint = ""
 
 
+func _show_deserter_player_initiated() -> void:
+	_text = _dialogue("deserter_player_open", "我们只是不想再为领主送命，请放我们一条生路。")
+	_status = ""
+	_choices = [
+		_choice("deserter_accuse", _dialogue(
+			"deserter_player_accuse", "你们已经背弃军旗，还想蒙混过去？"
+		)),
+		_choice("deserter_release", _dialogue(
+			"deserter_player_release", "走吧，我不拦你们。"
+		)),
+	]
+	_state = State.CHOICES
+	_continue_hint = ""
+
+
+func _show_deserter_pursuit() -> void:
+	_text = _dialogue("deserter_pursuit_open", "把补给交出来，我们只要一条活路！")
+	_status = ""
+	_choices = [
+		_choice("deserter_refuse", _dialogue("deserter_pursuit_refuse", "想都别想。")),
+	]
+	_state = State.CHOICES
+	_continue_hint = ""
+
+
+func _choose_deserter(choice_id: String) -> void:
+	match choice_id:
+		"deserter_accuse":
+			_show_continue(
+				_dialogue("deserter_player_accuse_reply", "那就只好动手了。"),
+				"battle"
+			)
+		"deserter_release":
+			_show_continue(
+				_dialogue("deserter_player_release_reply", "多谢，我们不会忘记。"),
+				"close_release_attacker"
+			)
+		"deserter_refuse":
+			_show_continue(
+				_dialogue("deserter_pursuit_refuse_reply", "那就拼命吧！"),
+				"battle"
+			)
+
+
 func _choose_bandit(choice_id: String) -> void:
 	match choice_id:
 		"bandit_accuse":
@@ -259,7 +315,10 @@ func _show_lord_greeting() -> void:
 		{"player": _player_name()}
 	)
 	_status = ""
-	var block_reason: String = _surrender_block_reason(noble)
+	var surrender_blocked: bool = _is_surrender_blocked(noble)
+	# 同家族时仍禁止要求投降，但不再向玩家显示解释文本。
+	var block_reason: String = "" if _is_same_house_as_player(noble) \
+		else _surrender_block_reason(noble)
 	var enemy_kingdom: bool = _is_enemy_kingdom(noble)
 	var surrender_text: String = _dialogue(
 		"lord_demand_surrender_enemy" if enemy_kingdom else "lord_demand_surrender",
@@ -267,7 +326,7 @@ func _show_lord_greeting() -> void:
 	)
 	_choices = [
 		_choice("lord_ask_location", _dialogue("lord_ask_location", "我想知道某人的位置……")),
-		_choice("lord_demand_surrender", surrender_text, not block_reason.is_empty()),
+		_choice("lord_demand_surrender", surrender_text, surrender_blocked),
 		_choice("lord_goodbye", _dialogue("lord_goodbye", "没什么，再见。")),
 	]
 	if not block_reason.is_empty():
@@ -379,7 +438,7 @@ func _handle_demand_surrender() -> void:
 	if noble == null:
 		_close_now()
 		return
-	if not _surrender_block_reason(noble).is_empty():
+	if _is_surrender_blocked(noble):
 		return
 	if _is_enemy_kingdom(noble):
 		_show_continue(
@@ -535,15 +594,24 @@ func _direction_text(delta: Vector2) -> String:
 	return DIRECTION_TEXTS[index]
 
 
+## 同家族或同王国均不可要求投降；只有同王国需要向玩家显示原因。
+func _is_surrender_blocked(noble: NobleData) -> bool:
+	if _is_same_house_as_player(noble):
+		return true
+	return not _surrender_block_reason(noble).is_empty()
+
+
+func _is_same_house_as_player(noble: NobleData) -> bool:
+	if _context == null or noble == null:
+		return false
+	var player_house := _context.get_player_house()
+	return player_house != null and not player_house.house_id.is_empty() \
+		and player_house.house_id == noble.house_id
+
+
 func _surrender_block_reason(noble: NobleData) -> String:
 	if _context == null or noble == null:
 		return ""
-	var player_house := _context.get_player_house()
-	if player_house != null and not player_house.house_id.is_empty() \
-			and player_house.house_id == noble.house_id:
-		return _dialogue(
-			"same_house_surrender_blocked", "你与对方同属一个家族，无法要求投降。"
-		)
 	var player_kingdom := _context.get_player_kingdom()
 	var target_kingdom := _target_kingdom(noble)
 	if player_kingdom != null and target_kingdom != null \
@@ -696,6 +764,13 @@ func _is_bandit_party(party: PartyData) -> bool:
 		return false
 	return party.party_kind == PartyData.PartyKind.BANDIT \
 		or party.faction_id == FactionManager.BANDIT_FACTION_ID
+
+
+func _is_deserter_party(party: PartyData) -> bool:
+	if party == null:
+		return false
+	return party.party_kind == PartyData.PartyKind.DESERTER \
+		or party.faction_id == FactionManager.DESERTER_FACTION_ID
 
 
 func _is_lord_party(party: PartyData) -> bool:

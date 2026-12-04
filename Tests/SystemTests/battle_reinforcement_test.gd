@@ -37,6 +37,7 @@ func _run() -> void:
 		if catalog != null else null
 	_check(commoner != null, "加载平民身份配置")
 	_check(WorldInitializer.create_new_world(_context, commoner), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context)
 	if not _context.is_valid_world():
 		return
 	var player_house := _context.house_manager.register_house(

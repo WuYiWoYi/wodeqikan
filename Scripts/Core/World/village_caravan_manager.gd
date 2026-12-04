@@ -15,6 +15,12 @@ extends RefCounted
 ## 这里保留同值字符串，避免首次导入前全局类常量缓存未刷新导致无法开档。
 const VILLAGER_FACTION_ID: String = "FACTION_VILLAGER"
 
+## 与 AIManager 保持一致：tier 1/2/3 = 1/2/4，只统计存活战斗成员。
+const UNIT_TIER_POWER: Dictionary = {1: 1.0, 2: 2.0, 3: 4.0}
+const FIELD_POWER_ADVANTAGE: float = 8.0
+## 村民队伍重建扣除户数时使用的来源标签。
+const REBUILD_HOUSEHOLD_SOURCE: String = "村民队伍重建"
+
 var _party_manager: PartyManager = null
 var _settlement_manager: SettlementManager = null
 var _market_manager: MarketManager = null
@@ -27,6 +33,8 @@ var _config: SettlementEconomyConfig = null
 
 ## party_id -> 威胁部队 ID；仅在发现威胁期间存在，不进入存档。
 var _flee_threat: Dictionary = {}
+## 单次 update 内的部队兵力缓存；多个村民队伍会查询同一批敌军。
+var _power_cache: Dictionary = {}
 ## party_id -> 村庄显示名；用于村民队伍被消灭时的日志文本。
 var _known_caravans: Dictionary = {}
 
@@ -81,7 +89,16 @@ func ensure_caravans() -> void:
 			continue
 		if settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
 			continue
-		if _find_caravan_for_village(settlement.settlement_id) != null:
+		var existing := _find_caravan_for_village(settlement.settlement_id)
+		if existing != null:
+			# 已有队伍时清除任何残留重建标记，保证一村最多一支。
+			_clear_rebuild_state(settlement)
+			continue
+		# 已排定重建的村庄不得立即补建；读档时保留原时间，不重新随机。
+		if settlement.villager_caravan_eliminated \
+				or settlement.villager_caravan_rebuild_at > 0.0:
+			if settlement.villager_caravan_rebuild_at <= 0.0:
+				_schedule_caravan_rebuild(settlement)
 			continue
 		_create_caravan(settlement)
 
@@ -90,7 +107,9 @@ func ensure_caravans() -> void:
 func update(_world_delta: float) -> void:
 	if _party_manager == null or _config == null:
 		return
+	_power_cache.clear()
 	_cleanup_destroyed()
+	_process_rebuilds()
 	var day: int = _current_day()
 	var hour: int = _current_hour()
 	for party: PartyData in _party_manager.get_all_parties():
@@ -267,11 +286,12 @@ func _tick_returning(party: PartyData) -> void:
 		_send_to(party, village)
 
 
-## 发现敌对部队时优先逃离；返回 true 表示本 tick 已被逃离行为接管。
+## 发现满足兵力差的敌对部队时优先逃离；返回 true 表示本 tick 已被逃离行为接管。
+## 村民不主动攻击、不追击；只有敌方加权兵力高出自身 8 点才逃跑。
 func _try_flee(party: PartyData) -> bool:
 	if _vision_manager == null:
 		return false
-	var threat := _vision_manager.get_nearest_visible_hostile(party.party_id)
+	var threat := _find_strongest_flee_threat(party)
 	if threat == null:
 		# 威胁解除后恢复原本的阶段目标。
 		if _flee_threat.erase(party.party_id):
@@ -299,6 +319,54 @@ func _try_flee(party: PartyData) -> bool:
 			_world_map_manager.set_party_target(party.party_id, flee_target)
 	_flee_threat[party.party_id] = threat.party_id
 	return true
+
+
+## 可见敌对部队中满足“敌方加权兵力 > 我方 + 8”的最强威胁。
+## 多支敌军时从最强的那支逃跑；不满足兵力差则不触发逃跑。
+func _find_strongest_flee_threat(party: PartyData) -> PartyData:
+	if party == null or _vision_manager == null:
+		return null
+	var own_power: float = _party_power(party)
+	var best: PartyData = null
+	var best_power: float = -1.0
+	var best_distance: float = INF
+	for enemy: PartyData in _vision_manager.get_visible_hostile_parties(
+		party.party_id
+	):
+		if enemy == null:
+			continue
+		var power: float = _party_power(enemy)
+		if power < own_power + FIELD_POWER_ADVANTAGE:
+			continue
+		var distance: float = party.world_position.distance_to(enemy.world_position)
+		if power > best_power or (is_equal_approx(power, best_power) \
+				and distance < best_distance):
+			best = enemy
+			best_power = power
+			best_distance = distance
+	return best
+
+
+## 与 AIManager 使用同一套加权兵力，保证村民与领主判断一致。
+func _party_power(party: PartyData) -> float:
+	if party == null:
+		return 0.0
+	if _power_cache.has(party.party_id):
+		return float(_power_cache[party.party_id])
+	if _unit_manager == null:
+		return float(party.member_unit_ids.size())
+	var power: float = 0.0
+	for unit_id: String in party.member_unit_ids:
+		var unit := _unit_manager.get_unit(unit_id)
+		if unit == null or not unit.is_alive() or unit.is_prisoner():
+			continue
+		var tier: int = 1
+		var config := _unit_manager.get_unit_config(unit.config_id)
+		if config != null:
+			tier = clampi(config.tier, 1, 3)
+		power += float(UNIT_TIER_POWER.get(tier, 1.0))
+	_power_cache[party.party_id] = power
+	return power
 
 
 func _resume_phase_target(party: PartyData) -> void:
@@ -412,7 +480,8 @@ func _execute_trade(
 		var delivered: float = _economy_manager.record_caravan_delivery(
 			destination.settlement_id,
 			_village_name(party.village_id),
-			float(food_count)
+			float(food_count),
+			party.village_id
 		)
 		var removed: int = mini(food_count, int(floor(delivered)))
 		if removed > 0:
@@ -556,7 +625,8 @@ func _create_caravan(village: SettlementData) -> void:
 			_config.caravan_unit_config_id
 		)
 		if unit_config != null:
-			for _index: int in range(_config.caravan_member_count):
+			# 初始人数一次性随机 5~10 并写入成员列表；读档不会重新随机。
+			for _index: int in range(_roll_caravan_member_count()):
 				var unit := _unit_manager.create_unit(
 					unit_config, party.faction_id, "村民"
 				)
@@ -676,6 +746,77 @@ func _nearest_passable_point(position: Vector2) -> Vector2:
 	return _world_map_manager.terrain.nearest_passable_point(position)
 
 
+func _roll_caravan_member_count() -> int:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	return rng.randi_range(
+		_config.caravan_member_min, _config.caravan_member_max
+	)
+
+
+## 重建排期：只在“永久消灭且尚未排期”时随机一次 24~48 游戏小时。
+## 读档后只保留 settlement.villager_caravan_rebuild_at，不重新随机。
+func _schedule_caravan_rebuild(settlement: SettlementData) -> void:
+	if settlement == null or settlement.is_destroyed():
+		return
+	if settlement.villager_caravan_rebuild_at > 0.0:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var hours: int = rng.randi_range(
+		_config.caravan_rebuild_delay_min_hours,
+		_config.caravan_rebuild_delay_max_hours
+	)
+	settlement.villager_caravan_eliminated = true
+	settlement.villager_caravan_rebuild_at = (
+		TimeManager.world_elapsed_seconds
+		+ float(hours) * TimeManager.REAL_SECONDS_PER_GAME_HOUR
+	)
+
+
+## 到达重建时间：先扣 4 户，再生成一支新的 5~10 人村民队伍。
+## 每村最多一支：已有队伍时只清理排期，不重复生成。
+func _process_rebuilds() -> void:
+	if _settlement_manager == null or _config == null:
+		return
+	var now: float = TimeManager.world_elapsed_seconds
+	for settlement: SettlementData in _settlement_manager.get_all_settlements():
+		if settlement == null or settlement.is_destroyed():
+			continue
+		if settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
+			continue
+		if settlement.villager_caravan_rebuild_at <= 0.0:
+			continue
+		if settlement.villager_caravan_rebuild_at > now:
+			continue
+		if _find_caravan_for_village(settlement.settlement_id) != null:
+			_clear_rebuild_state(settlement)
+			continue
+		_create_caravan(settlement)
+		var rebuilt := _find_caravan_for_village(settlement.settlement_id)
+		if rebuilt == null or rebuilt.member_unit_ids.is_empty():
+			# 生成失败（例如单位配置缺失）时不扣户数，保留排期下次重试。
+			if rebuilt != null:
+				_party_manager.remove_party(rebuilt.party_id)
+				_known_caravans.erase(rebuilt.party_id)
+			continue
+		# 生成成功后才扣除村庄户数；同一次重建只扣一次。
+		if _economy_manager != null:
+			_economy_manager.consume_households(
+				settlement,
+				REBUILD_HOUSEHOLD_SOURCE,
+				_config.caravan_rebuild_household_cost
+			)
+		_clear_rebuild_state(settlement)
+
+
+func _clear_rebuild_state(settlement: SettlementData) -> void:
+	if settlement == null:
+		return
+	settlement.villager_caravan_eliminated = false
+	settlement.villager_caravan_rebuild_at = 0.0
+
+
 func _cargo_count(party: PartyData) -> int:
 	if party == null:
 		return 0
@@ -702,6 +843,12 @@ func _cleanup_destroyed() -> void:
 				int(WorldLogEntry.Category.PUBLIC),
 				int(WorldLogEntry.Tone.NEGATIVE)
 			)
+		# 原队伍永久消失后才排定重建；已有排期时保持原等待时间。
+		var village := _settlement_manager.get_settlement(village_id) \
+			if _settlement_manager != null else null
+		if village != null and not village.is_destroyed() \
+				and _find_caravan_for_village(village_id) == null:
+			_schedule_caravan_rebuild(village)
 
 
 func _is_caravan(party: PartyData) -> bool:

@@ -33,16 +33,23 @@ func _run() -> void:
 	_check(WorldInitializer.create_new_world(_context), "新世界初始化成功")
 	_check(_context.world_id.begins_with("WORLD_"), "世界 ID 使用 WORLD 前缀")
 	_check(_context.world_size == Vector2(7780.0, 6615.0), "世界尺寸为 7780x6615")
-	_check(_context.party_manager.get_all_parties().size() == 91, "生成 91 支部队")
+	_check(_context.party_manager.get_all_parties().size() == 87, "生成 87 支部队")
 	_check(_context.settlement_manager.get_all_settlements().size() == 61, "生成 61 个地点")
 	_check(_context.get_player_party() != null, "玩家部队存在")
+	var retired_spawned: bool = false
+	for party: PartyData in _context.party_manager.get_all_parties():
+		if party.party_kind == PartyData.PartyKind.BANDIT \
+				or party.party_kind == PartyData.PartyKind.MERCHANT:
+			retired_spawned = true
+			break
+	_check(not retired_spawned, "新游戏不生成商队与强盗/劫匪")
 
 	var unique_ids: Dictionary = {}
 	for party: PartyData in _context.party_manager.get_all_parties():
 		unique_ids[party.party_id] = true
 	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
 		unique_ids[settlement.settlement_id] = true
-	_check(unique_ids.size() == 152, "152 个实体 ID 全部唯一")
+	_check(unique_ids.size() == 148, "148 个实体 ID 全部唯一")
 
 	var player := _context.get_player_party()
 	var start_position := player.world_position
@@ -79,7 +86,7 @@ func _run() -> void:
 	var save := _context.to_save_data()
 	_check(save.world_id == _context.world_id, "存档包含世界 ID")
 	_check(save.player_party_id == _context.player_party_id, "存档包含玩家部队 ID")
-	_check(save.parties.size() == 91, "存档包含 91 支部队")
+	_check(save.parties.size() == 87, "存档包含 87 支部队")
 	_check(save.settlements.size() == 61, "存档包含 61 个地点")
 	_check(save.id_counters.size() > 0, "存档包含 ID 计数器")
 	_check(is_equal_approx(save.world_elapsed_seconds, 321.0), "存档包含世界时间")
@@ -98,7 +105,7 @@ func _run() -> void:
 	add_child(_second_context)
 	_check(_second_context.load_from_save_data(loaded), "WorldContext 从存档恢复")
 	_check(_second_context.world_id == _context.world_id, "世界 ID 恢复一致")
-	_check(_second_context.party_manager.get_all_parties().size() == 91, "部队数量恢复一致")
+	_check(_second_context.party_manager.get_all_parties().size() == 87, "部队数量恢复一致")
 	_check(_second_context.settlement_manager.get_all_settlements().size() == 61, "地点数量恢复一致")
 	_check(
 		_second_context.get_player_party().world_position == player.world_position,
@@ -201,7 +208,7 @@ func _run() -> void:
 	await get_tree().process_frame
 
 	var entities := _map.get_node("WorldEntities") as Node2D
-	_check(entities.get_child_count() == 152, "大地图生成 91 个部队图标与 61 个地点图标")
+	_check(entities.get_child_count() == 148, "大地图生成 87 个部队图标与 61 个地点图标")
 	_check(_map.find_child("TopBar", true, false) != null, "大地图时间 UI 已生成")
 	_check(_map.find_child("SettlementPanel", true, false) != null, "地点交互面板已生成")
 

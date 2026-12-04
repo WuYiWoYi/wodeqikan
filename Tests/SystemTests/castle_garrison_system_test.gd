@@ -48,6 +48,8 @@ func _run() -> void:
 	_test_fief_isolation()
 	_test_management_permission()
 	await _test_stationed_entries()
+	await _test_town_stationed_entries()
+	_test_garrison_food_consumption()
 	_test_transfers()
 	_test_wage_settlement()
 	_test_save_roundtrip()
@@ -203,6 +205,115 @@ func _test_stationed_entries() -> void:
 		not player_entry.is_empty()
 			and str(player_entry.get("party_id", "")) == player.party_id,
 		"驻军与个人部队分开返回，不把驻军当作领主部队"
+	)
+
+
+func _test_town_stationed_entries() -> void:
+	var town := _find_settlement_by_type(SettlementData.SettlementType.TOWN)
+	_check(town != null, "找到用于驻军展示的城镇")
+	if town == null:
+		return
+	var garrison_count: int = _context.garrison_manager.get_garrison_count(
+		town.settlement_id
+	)
+	_check(garrison_count > 0, "城镇初始化了真实驻军")
+	var player := _context.get_player_party()
+	player.world_position = town.world_position
+	player.target_position = player.world_position
+	player.movement_state = PartyData.MovementState.IDLE
+	await get_tree().process_frame
+	var entries: Array[Dictionary] = _context.get_stationed_troop_entries(
+		town.settlement_id
+	)
+	var garrison_entry: Dictionary = {}
+	for entry: Dictionary in entries:
+		if str(entry.get("kind", "")) == "garrison":
+			garrison_entry = entry
+			break
+	_check(not garrison_entry.is_empty(), "城镇驻扎列表包含驻军条目")
+	if garrison_entry.is_empty():
+		return
+	_check(
+		str(garrison_entry.get("settlement_id", "")) == town.settlement_id,
+		"城镇驻军条目绑定城镇 ID"
+	)
+	_check(
+		str(garrison_entry.get("name", "")) == "城镇驻军"
+			and str(garrison_entry.get("type_text", "")) == "城镇驻军",
+		"城镇驻军沿用城堡驻军布局并使用城镇驻军名称"
+	)
+	_check(
+		int(garrison_entry.get("count", -1)) == garrison_count,
+		"城镇驻军条目人数等于真实驻军人数"
+	)
+	_check(
+		garrison_entry.get("composition") is Dictionary,
+		"城镇驻军条目提供兵种构成"
+	)
+	# 恢复玩家位置，后续城堡 UI 测试仍需要同时出现驻军与个人部队。
+	player.world_position = _player_castle.world_position
+	player.target_position = player.world_position
+	player.movement_state = PartyData.MovementState.IDLE
+
+
+func _test_garrison_food_consumption() -> void:
+	var config := _context.settlement_economy_manager.get_config()
+	_check(config != null, "加载地点经济配置")
+	if config == null:
+		return
+	_check(
+		is_equal_approx(config.food_per_garrison_per_day, 1.0),
+		"每名驻军每天消耗 1 份粮食"
+	)
+	var examples: Dictionary = {0: 0.0, 10: 10.0, 50: 50.0, 100: 100.0, 200: 200.0}
+	for count: int in examples.keys():
+		_check(
+			is_equal_approx(
+				SettlementEconomyManager.compute_garrison_food_consumption(
+					count, config
+				),
+				float(examples[count])
+			),
+			"驻军 %d 人每日消耗 %.0f 份粮食" % [count, float(examples[count])]
+		)
+
+	# 跨日后由经济管理器真实结算：日报中的驻军消耗必须等于实际驻军人数。
+	TimeManager.world_elapsed_seconds += DAY_SECONDS
+	_context.settlement_economy_manager.update_daily()
+	var castle_report: Dictionary = (
+		_context.settlement_economy_manager.get_last_food_report(_player_castle)
+	)
+	var castle_count: int = _context.garrison_manager.get_garrison_count(
+		_player_castle.settlement_id
+	)
+	_check(
+		is_equal_approx(
+			float(castle_report.get("garrison_consumption", -1.0)),
+			float(castle_count)
+		),
+		"城堡日报驻军消耗等于驻军人数"
+	)
+	var town := _find_settlement_by_type(SettlementData.SettlementType.TOWN)
+	if town != null:
+		var town_report: Dictionary = (
+			_context.settlement_economy_manager.get_last_food_report(town)
+		)
+		var town_count: int = _context.garrison_manager.get_garrison_count(
+			town.settlement_id
+		)
+		_check(
+			is_equal_approx(
+				float(town_report.get("garrison_consumption", -1.0)),
+				float(town_count)
+			),
+			"城镇日报驻军消耗等于驻军人数"
+		)
+	# 同一游戏日重复调用不会再次结算。
+	var food_before_repeat: float = _player_castle.food_stock
+	_context.settlement_economy_manager.update_daily()
+	_check(
+		is_equal_approx(_player_castle.food_stock, food_before_repeat),
+		"同一游戏日不重复结算驻军粮食"
 	)
 
 
@@ -453,6 +564,40 @@ func _test_garrison_ui() -> void:
 	add_child(_map)
 	await get_tree().process_frame
 	await get_tree().process_frame
+
+	# 城镇与城堡共用同一地点面板：城镇也必须生成驻军条目。
+	var town := _find_settlement_by_type(SettlementData.SettlementType.TOWN)
+	_check(town != null, "找到用于驻军 UI 验证的城镇")
+	if town != null:
+		_map.call("_open_settlement", town)
+		await get_tree().process_frame
+		var town_box := _map.find_child(
+			"SettlementStationedBox", true, false
+		) as Control
+		var town_panels: Array[Node] = []
+		if town_box != null:
+			town_panels = town_box.find_children(
+				"Stationed_*", "PanelContainer", true, false
+			)
+		_check(not town_panels.is_empty(), "城镇地点面板生成驻军 Panel")
+		var town_entry: Dictionary = {}
+		for entry: Dictionary in _context.get_stationed_troop_entries(
+			town.settlement_id
+		):
+			if str(entry.get("kind", "")) == "garrison":
+				town_entry = entry
+				break
+		_check(
+			not town_entry.is_empty()
+				and str(town_entry.get("name", "")) == "城镇驻军"
+				and int(town_entry.get("count", -1))
+					== _context.garrison_manager.get_garrison_count(
+						town.settlement_id
+					),
+			"城镇面板驻军条目使用真实驻军人数"
+		)
+		_map.call("_on_settlement_leave_pressed")
+		await get_tree().process_frame
 
 	_map.call("_open_settlement", _player_castle)
 	await get_tree().process_frame

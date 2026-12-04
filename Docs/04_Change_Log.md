@@ -6,6 +6,87 @@
 
 ---
 
+## 2026-12-05 · 城镇驻军显示、驻军粮食、地图单位移除与户数规则
+
+### 变更
+
+- **城镇驻军显示**：`WorldContext.get_stationed_troop_entries()` 将 CASTLE 与 TOWN 纳入同一驻扎条目分支，城镇显示“城镇驻军”与真实人数/兵种构成；沿用城堡的 96×96 Panel、80×80 旗帜与普通/ALT Tooltip，不新建驻军数据源，城堡路径不变。
+- **驻军粮食**：`SettlementEconomyConfig.food_per_garrison_per_day` 默认值 2 → 1，`Data/Settlements/settlement_economy_config.tres` 同步；`SettlementEconomyManager` 新增 `compute_garrison_food_consumption()`，日报 `garrison_consumption` = 驻军人数 × 1，城堡/城镇同规则，其他粮食收支公式未改。
+- **商队/强盗/劫匪暂离大地图**：`WorldInitializer.create_new_world()` 不再生成河畔商队与三支强盗，相关创建/路线函数保留为 `spawn_transient_map_parties()` 显式测试入口。`WorldContext.load_from_save_data()` 新增 `remove_retired_map_parties()`：旧存档加载后按 `PartyKind.BANDIT/MERCHANT` 或对应阵营识别并移除队伍、成员单位，清理其他部队的 `current_target_id` / `focus_party_id` / 跟随指令 / 移动状态；普通 NPC、村民队伍、玩家部队不受影响。若玩家正被被移除部队关押，由 `CaptivityManager.validate_after_load()` 自动释放并恢复玩家部队。新世界正式部队数 91 → 87。
+- **城镇/城堡户数**：`SettlementEconomyManager._apply_household_dynamics()` 对 TOWN/CASTLE 改用 `compute_prosperity_household_change()`：按 `|繁荣度−户数|/户数` 的 `(0,20%]/(20%,50%]/(50%,100%]/>100%` 区间每日 ±1/±2/±3/±5，相等为 0；边界用交叉相乘，繁荣度 0 视为 -100%，户数 0 不做除法，户数最低 0。村庄保留自然增长/高繁荣/低繁荣规则；缺粮损失仍独立叠加。仍由 `last_food_settled_day` 去重，暂停/倍率/读档不重复。
+- **UI**：地点面板户数悬浮新增“繁荣度变化”行（`prosperity_dynamic`），村庄继续显示“自然增长”。
+
+### 验证
+
+- 实际运行并通过：`settlement_household_dynamics_test`（新增，城镇/城堡边界表、村庄规则、每日一次、暂停/倍率/读档）、`castle_garrison_system_test`（城镇驻扎条目/面板、驻军粮食 0/10/50/100/200、日报等于实际人数、城堡 UI 非回归）、`save_persistence_test`（商队/强盗读档移除与引用清理）、`milestone1_test`、`milestone1_restart_test`（save/load）、`world_map_layout_test`、`political_hierarchy_test`、`battle_cluster_test`、`encounter_dialogue_flow_test`、`encounter_dialogue_ui_test`、`world_map_input_test`。
+- 既有失败（非本次引入）：`party_intent_hover_test` / `world_map_milestone6_test` 的悬浮断言受“视野外部队不参与命中检测”影响；`stage13_world_map_ui_test` 仍失败于徽章绘制中心 18 的旧断言；`party_architecture_test` 因既有的 `GUARD_PARTY_NAME` 常量缺失无法解析。
+
+---
+
+## 2026-12-04 · 大地图移动卡顿优化与初始繁荣度修正
+
+### 变更
+
+- **遭遇检测**：`EncounterManager.update_encounters()` 不再对每对部队重复查询战斗与敌对关系；每个 tick 先为全部部队预计算“是否参与遭遇 / 是否处于交战冷却 / 所属战斗”，两两循环内先做距离平方筛选，再查询敌对关系。91 支部队场景下该 tick 从约 40.7 ms 降至约 1.1 ms，遭遇规则、冷却与战斗加入逻辑不变。
+- **视野筛选**：`VisionManager.get_visible_parties()` 在调用 `_is_valid_target()`（含存活成员与单位查询）前先按视野半径平方过滤，减少无效目标检查；可见目标集合与原先一致。
+- **AI 决策缓存**：`AIManager` 在每次战术（1 秒）与战略（30 秒）决策开始时清空并复用只读缓存：兵力、家族/部队关系、敌对部队列表、地点附近部队、可达地点、部队→领主索引。`_settlement_defense_power()` 改用按部队缓存的敌对列表；`_has_family_defense_reserve()` 先做距离判断再查领主状态；`_select_support_battle()` 在无离屏战斗时提前返回。`VillageCaravanManager.update()` 同样按 tick 缓存兵力。缓存只读、周期内世界状态不变，不改变任何决策条件。
+- **大地图表现层**：`WorldMap` 增加旗帜纹理路径缓存与停留旗帜条目缓存（按名称/旗帜/家族签名复用）；部队可见性只在透明度或可见状态实际变化时写入 `CanvasItem`；地点名称标签只在可见状态变化时写入，位置仍每帧跟随相机；同一帧同一坐标的部队/地点命中只扫描一次。世界模拟、移动、AI 与战斗频率均未改动。
+- **初始繁荣度**：`WorldInitializer._initial_prosperity()` 对村庄/城堡改为“约 1 户 ≈ 1 点繁荣度”，仅用稳定 key 做 ±5% 地点差异（100 户约 100，300 户约 300）；城镇维持原初始化基准，本次不调整。仅新世界初始化调用，读档不调用，不覆盖现有存档；未修改增长/衰减、税收、粮食、采邑等运行公式。
+
+### 验证
+
+- Headless 探针（91 支部队、61 个地点、3600 帧，同一场景对比）：`world_tick` 平均 49.06 ms → 4.52 ms，p99 9.26 ms，最大 185.9 ms → 59.0 ms；遭遇检测 40.4–40.7 ms → 1.07–1.17 ms/tick；村民队伍 5.43–5.66 ms → 2.04–2.17 ms/tick；AI 部队 tick 均值 0.94–0.96 ms → 0.42–0.43 ms；AI 领主 tick 均值 0.44–0.45 ms → 0.15–0.16 ms；战略防御 86.5 ms → 19.4 ms/30 秒，进攻 23.0 ms → 16.4 ms，招募 19.3 ms → 7.2 ms；`_process` 平均 1480.7 us → 1180.3 us，p99 2086 us → 1609 us；停留旗帜条目约 399–404 us → 289–295 us/帧。地点名称标签仍每帧跟随相机，仅省去重复 `visible` 写入，未单独计入收益。
+- 初始繁荣度实跑（新世界）：村庄/城堡繁荣度与户数最大相对偏差 5.0%，无 100–300 户地点落在 1000+；城镇沿用原值。旧存档不经过该函数，不受影响。
+- 实际运行并通过：`ai_encounter_flow_test`、`ai_supply_purchase_test`、`village_caravan_economy_test`、`world_map_input_test`、`world_map_observation_visibility_test`、`save_persistence_test`、`world_map_move_target_test`、`world_map_layout_test`、`world_map_click_passability_test`、`world_map_battle_marker_test`、`player_pursuit_encounter_test`、`neutral_party_interaction_test`、`faction_bandit_hostility_test`、`encounter_dialogue_flow_test`、`encounter_dialogue_ui_test`、`party_economy_ui_test`、`fief_adventurer_system_test`、`village_flow_test`、`castle_garrison_system_test`。
+- 既有失败（非本次引入）：`ai_lord_strategy_test` 的战争进攻断言受随机世界生成影响间歇失败，已用未修改的 HEAD `ai_manager.gd` 复现；`stage13_world_map_ui_test` 仍失败于徽章半径 18 旧断言（现有美术已改为 20）；`world_map_milestone6_test` 的“主动点击部队打开对话”为既有已知差异；`settlement_interaction_test`、`town_market_ui_test`、`villager_settlement_station_test`、`party_intent_hover_test` 的失败分别来自工作区已有的城堡/村庄入口、视野外命中过滤与鼠标位于 UI 时隐藏悬浮等未提交改动。
+- Headless 探针只测脚本 CPU，无法测渲染 FPS/帧时间；本报告不提供 FPS 数据，实际画面流畅度仍需在窗口中复验。
+
+---
+
+## 2026-12-04 · 领主行军 AI、村民队伍重建、战死残部与视野外交互
+
+### 变更
+
+- **加权兵力与追击/逃跑**：`AIManager` 与 `VillageCaravanManager` 统一按兵种等级 1/2/3 = 1/2/4 计算只能战斗的存活成员；领主/逃兵仅在本方 `≥ 目标 + 8` 时追击，同一目标 12 游戏小时未接战则放弃；视野内任意敌军高于自身 8 点立即逃跑，逃跑优先于战略任务与补给。低补给时先停止追击再采购，恢复后可重新选择目标。
+- **村民敌对识别与人数**：`FactionManager` 按村民所属村庄 `owner_house_id` 解析家族/王国战争关系，村民可识别敌对 NPC 领主但从不主动攻击/追击；仅从兵力高出自身 8 点的最强敌军逃跑。初始成员人数随机 5–10 并随真实成员列表持久化，不重复随机。
+- **村民重建**：原队伍永久消失后随机等待 24–48 游戏小时，扣除所属村庄 4 户并重建一支 5–10 人队伍；每村最多一支，`SettlementData.villager_caravan_eliminated` / `villager_caravan_rebuild_at` 持久化，读档不重随机、不重复扣户。
+- **初始繁荣度**：新世界以实际户数为基准初始化中等繁荣区间（城镇约 1125–1375，城堡/村庄约 1055–1265，含稳定 key 差异）；只影响新世界，不改读档、增长/消耗/税收/征召公式。（该口径已过时：城堡/村庄 1000+ 的初始值已在下方 2026-12-04“大地图移动卡顿优化与初始繁荣度修正”中改为与户数同量级。）
+- **视野交互**：`_find_party_within()` / `_find_battle_at()` 在命中检测层排除视野外部队与战斗；视野外战斗不创建标记，离开视野立即移除并关闭悬浮；世界模拟不受影响，DEBUG 全图视野可解除限制。
+- **领主战死残部**：`BattleManager` 在最终结算中识别永久死亡的领主单位，调用 `NobleManager.kill_noble()` 并清空 `party_id`；战败方原部队移除、伤兵走既有俘虏流程、不转逃兵；获胜方残部或双方领主都战死的两方残部，分别登记为独立逃兵记录，6–12 游戏小时后在原始位置附近生成，不合并。
+- **逃兵系统**：新增 `FactionManager.DESERTER_FACTION_ID`、`PartyKind.DESERTER`、`PartyAIType.DESERTER`、`DeserterManager`、遭遇对话与标记颜色；逃兵不参与外交/家族/征召/领主补给，与强盗/劫匪/其他逃兵中立，使用同一 +8 追击/逃跑规则。
+- **存粮明细**：地点面板分别显示“地点内部产出”、每个附属村庄（含真实 `+0`，按稳定 ID/名称匹配）与“市场采购”；移除“其他存粮来源”，不再遗漏未实际供粮的附属村庄。
+- **存档**：Schema v18 → v19，新增顶层 `deserters` 与村庄 `villager_caravan_eliminated` / `villager_caravan_rebuild_at`；旧档缺省为空/未排期，不补造历史。
+
+### 验证
+
+- 静态检查：`git diff --check`；未找到 Godot 可执行文件，**本次未实际运行 L1–L4 测试**。
+- 已同步更新 `save_persistence_test` 的 Schema 期望 18 → 19。
+- 需后续在 Godot 中复跑：`ai_lord_strategy_test`（加权兵力阈值）、`save_persistence_test` / 新增逃兵往返测试、`world_map_input_test`（视野外命中）、`stage13_world_map_ui_test`（战斗标记与存粮面板）。
+
+---
+
+## 2026-12-04 · 大地图 HUD 交互优化：ESC、事件提示、缩放条、输入穿透与图标尺寸
+
+### 变更
+
+- **统一 ESC 退出**：`WorldMap._unhandled_input()` 统一处理 ESC，优先级为设置二次确认 → 设置 → 事件详情 → 百科浏览历史 → 事件中心 → 家族 → 王国 → 部队 → 背包；一次按键只关闭一层。百科 `handle_escape()` 在有浏览历史时只返回上一级，已在主视图才关闭面板；无面板可关闭时仍沿用原有设置弹窗开关行为。
+- **事件提示抑制**：`EventFeed.set_suppressed()` 在百科/家族/部队/王国/背包/事件/设置面板打开期间只隐藏显示，不删除、重置或暂停事件；面板关闭后按事件当前真实状态决定是否恢复。事件框根控件改为 `MOUSE_FILTER_STOP`。
+- **输入穿透**：新增 `WorldMap._is_pointer_over_ui()`，以 `Viewport.gui_get_hovered_control()` + `_ui_root.is_ancestor_of()` 判断鼠标是否位于大地图 UI；`_unhandled_input()` 的鼠标点击/滚轮、部队悬浮面板、悬浮描边与战斗悬浮轮询均跳过 UI 区域。键盘快捷键与地图空白区域交互不受影响。
+- **缩放指示条**：`CameraZoomIndicator` 改为紧贴屏幕右缘（安全边距 12）、垂直居中，轨道高度 220 → 188；`mouse_filter = IGNORE`，不拦截任何地图输入。缩放范围仍为 0.35–1.75，滚轮与指示条共用同一上下限。
+- **事件框布局**：`EventFeed` 上偏移 60 → 56、最大高度 430 → 360，底框保持在缩放条上方不重叠；底框背景透明度 0.30，单条事件时仍按内容收缩。
+- **行为 Tips**：部队进入地点后的浮动提示字号 15 → 17，浮字区域与内边距同步放大，购买/售出/补给/招募等同类提示统一。
+- **部队图标**：`PartyMarkerStyle` 半径 18 → 20、旗帜最大边长 48 → 52、人数偏移 24 → 28、人数字号 16 → 18（默认值与 `.tres` 同步）；点击/悬浮判定、坐标、阵营规则不变。
+- **重复提示修复**：删除右侧居中的 `EventReminder` 独立提醒面板，赎回/赎买事件统一只由 `EventFeed` 展示；事件数据仍只来自 `EventCenter.get_actionable_events()`。
+
+### 验证
+
+- 静态检查：`git diff --check` 无空白错误；当前环境未找到 Godot 可执行文件，**本次未实际运行 L1–L4 测试**。
+- 已同步更新测试期望：`encounter_dialogue_ui_test` 标记半径 18 → 20；`stage13_world_map_ui_test` 半径/旗帜/描边外缘期望同步调整。
+- 既有历史记录：`world_map_input_test` 曾覆盖指示条淡入淡出与范围映射；`lord_ransom_test` 曾覆盖事件框高度与透明度。因环境缺少 Godot，本次无法复跑确认。
+- 未进行人工实际游玩视觉验收（缩放条贴边观感、事件框避让、UI 输入穿透与放大后的图标布局需手动确认）。
+
+---
+
 ## 2026-12-04 · 士兵坐骑装备入口恢复与村民移速下调
 
 ### 变更

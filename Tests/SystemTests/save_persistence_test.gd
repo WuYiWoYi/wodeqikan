@@ -36,15 +36,24 @@ func _run() -> void:
 	if not context.is_valid_world():
 		return
 	_check(
-		SaveData.CURRENT_SCHEMA_VERSION == 18,
-		"存档 Schema 版本为 18"
+		SaveData.CURRENT_SCHEMA_VERSION == 19,
+		"存档 Schema 版本为 19"
 	)
 
+	# 大地图新游戏不再自动生成商队/强盗；本测试显式生成仅用于存档清理验证与战斗目标。
+	_check(
+		WorldInitializer.spawn_transient_map_parties(context),
+		"生成测试用商队/强盗"
+	)
 	var player := context.get_player_party()
 	var bandit := _find_party_by_ai(context, PartyData.PartyAIType.BANDIT)
 	var merchant := _find_party_by_kind(context, PartyData.PartyKind.MERCHANT)
-	_check(player != null and bandit != null and merchant != null, "找到玩家/强盗/商队")
-	if player == null or bandit == null or merchant == null:
+	var npc_party := _find_party_by_kind(context, PartyData.PartyKind.FAMILY)
+	_check(
+		player != null and bandit != null and merchant != null and npc_party != null,
+		"找到玩家/强盗/商队/家族部队"
+	)
+	if player == null or bandit == null or merchant == null or npc_party == null:
 		return
 
 	# --- 玩家位置、经济与成员变化 ---
@@ -75,12 +84,12 @@ func _run() -> void:
 		_check(context.unit_manager.equip_item(veteran_id, "weapon_sword_01"), "成员装备武器")
 		veteran.current_hp = maxi(1, veteran.current_hp - 3)
 
-	var saved_merchant_route: Array[String] = merchant.ai_route_settlement_ids.duplicate()
-	var saved_merchant_route_index: int = merchant.ai_route_index
-	var saved_merchant_banner: String = merchant.banner_texture_path
-	var saved_merchant_kind: int = int(merchant.party_kind)
-	var saved_merchant_leader: String = merchant.leader_unit_id
-	var saved_merchant_position: Vector2 = merchant.world_position
+	var saved_npc_route: Array[String] = npc_party.ai_route_settlement_ids.duplicate()
+	var saved_npc_route_index: int = npc_party.ai_route_index
+	var saved_npc_banner: String = npc_party.banner_texture_path
+	var saved_npc_kind: int = int(npc_party.party_kind)
+	var saved_npc_leader: String = npc_party.leader_unit_id
+	var saved_npc_position: Vector2 = npc_party.world_position
 
 	var family_settlement := _find_family_settlement(context)
 	_check(family_settlement != null, "找到带家族的地点")
@@ -206,6 +215,12 @@ func _run() -> void:
 		veteran.appearance.duplicate(true) if veteran != null else {}
 	)
 
+	# 旧存档中其他部队可能仍在追击商队/强盗；读档清理后这些引用必须失效。
+	player.current_target_id = merchant.party_id
+	player.focus_party_id = merchant.party_id
+	npc_party.current_target_id = bandit.party_id
+	npc_party.focus_party_id = bandit.party_id
+
 	# --- 保存并读取 ---
 	var save := context.to_save_data()
 	_check(save.schema_version == int(SaveData.CURRENT_SCHEMA_VERSION), "存档写入当前 Schema")
@@ -294,6 +309,10 @@ func _run() -> void:
 		_check(not restored_player.attack_intent, "读档清除攻击意图")
 		_check(restored_player.focus_party_id.is_empty(), "读档清除追击焦点")
 		_check(
+			restored_player.current_target_id.is_empty(),
+			"读档清除指向被移除商队的追击目标"
+		)
+		_check(
 			restored_player.engagement_cooldown_until == 0.0,
 			"战斗冷却不进入存档"
 		)
@@ -343,31 +362,43 @@ func _run() -> void:
 			"恢复成员外观版本"
 		)
 
-	var restored_merchant := restored.party_manager.get_party(merchant.party_id)
-	_check(restored_merchant != null, "恢复商队")
-	if restored_merchant != null:
+	var restored_npc := restored.party_manager.get_party(npc_party.party_id)
+	_check(restored_npc != null, "恢复家族部队")
+	if restored_npc != null:
 		_check(
-			restored_merchant.ai_route_settlement_ids == saved_merchant_route,
-			"恢复商队路线"
+			restored_npc.ai_route_settlement_ids == saved_npc_route,
+			"恢复家族部队路线"
 		)
 		_check(
-			restored_merchant.ai_route_index == saved_merchant_route_index,
-			"恢复商队路线进度"
+			restored_npc.ai_route_index == saved_npc_route_index,
+			"恢复家族部队路线进度"
 		)
-		_check(restored_merchant.banner_texture_path == saved_merchant_banner, "恢复部队旗帜")
-		_check(int(restored_merchant.party_kind) == saved_merchant_kind, "恢复部队类型")
+		_check(restored_npc.banner_texture_path == saved_npc_banner, "恢复部队旗帜")
+		_check(int(restored_npc.party_kind) == saved_npc_kind, "恢复部队类型")
 		_check(
-			restored_merchant.world_position == saved_merchant_position,
+			restored_npc.world_position == saved_npc_position,
 			"恢复 NPC 部队位置"
 		)
 		_check(
-			restored_merchant.leader_unit_id == saved_merchant_leader
-			or restored_merchant.member_unit_ids.has(restored_merchant.leader_unit_id),
+			restored_npc.leader_unit_id == saved_npc_leader
+			or restored_npc.member_unit_ids.has(restored_npc.leader_unit_id),
 			"恢复后 NPC 领袖有效"
+		)
+		_check(
+			restored_npc.current_target_id.is_empty()
+				and restored_npc.focus_party_id.is_empty(),
+			"读档清除家族部队指向被移除强盗的引用"
 		)
 
 	var restored_bandit := restored.party_manager.get_party(bandit.party_id)
 	_check(restored_bandit == null, "被消灭部队不进入存档")
+	var restored_merchant := restored.party_manager.get_party(merchant.party_id)
+	_check(restored_merchant == null, "旧存档商队在读档时被移除")
+	_check(
+		_find_party_by_kind(restored, PartyData.PartyKind.MERCHANT) == null
+			and _find_party_by_kind(restored, PartyData.PartyKind.BANDIT) == null,
+		"读档后不存在商队或强盗队伍"
+	)
 
 	for party: PartyData in restored.party_manager.get_all_parties():
 		_check(
@@ -431,7 +462,7 @@ func _run() -> void:
 			)
 
 	_check_sanitize_invalid_battle_state(loaded)
-	_check_leader_validation(loaded, merchant.party_id)
+	_check_leader_validation(loaded, npc_party.party_id)
 
 	context.queue_free()
 	restored.queue_free()

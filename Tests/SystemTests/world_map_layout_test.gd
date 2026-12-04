@@ -9,7 +9,7 @@ const EXPECTED_SETTLEMENT_COUNT: int = 61
 const EXPECTED_HOUSE_COUNT: int = 17
 const EXPECTED_KINGDOM_COUNT: int = 6
 const EXPECTED_NOBLE_COUNT: int = 51
-const EXPECTED_PARTY_COUNT: int = 91
+const EXPECTED_PARTY_COUNT: int = 87
 ## 家族贵族部队数量；村民队伍等其他部队不参与驻地散布校验。
 const EXPECTED_FAMILY_PARTY_COUNT: int = 50
 const MIN_SETTLEMENT_SPACING: float = 250.0

@@ -4,7 +4,7 @@
 **核心脚本：** `Scripts/Systems/WorldMap/world_map_manager.gd`、`Scripts/UI/WorldMap/world_map.gd`
 **大地图 UI 组件：** `map_overlay_registry.gd`（覆盖层登记与暂停计数）、`world_map_encyclopedia.gd`（百科）、`world_map_save_panel.gd`（存档）、`map_ui_kit.gd`（控件辅助）；由 `world_map.gd` 装配，控件名称与根公开方法保持兼容。
 **场景：** `Scenes/WorldMap/world_map.tscn`
-**状态：** 基础移动、NPC 自主商队/巡逻/强盗/治安队、统一 Party 数据、恢复原尺寸的圆形部队标记、放大的村庄圆形标记与位于上方的固定屏幕名称、部队跟随、视野查询、地点交互与村庄入口、底部 NPC 遭遇对话（领袖头像/对白/动态选项）、遭遇原因与敌对追击禁离开、玩家追击接触、追逐焦点保护、人数图标与悬浮信息、日期/时间段 UI、顶栏昼夜滚动窗口、按战斗 ID 独立的多战斗标记与多方战斗汇总、世界日志面板、封地信息与采邑征召入口、部队浮动提示、`WorldMapDefinition` 驱动的 7780×6615 重建地图（不规则边界/湖泊/山脉/道路、绿陆/蓝海/深蓝湖地表配色）与城镇图标、百科入口、地点区域化布局与部队内部旗帜放大、阶段 13 地点家族旗帜与停留部队旗帜条、统一最终移动速度显示、玩家移动目标标记与动态虚线、右侧纵向事件框与可操作事件详情弹窗、家族入口与家族面板、冒险者招募浮动提示、顶栏信息图标 2 倍放大、左上角横向信息栏（生命值/荣誉/金币/移速/食物/草料及食物/草料 ALT 提示）、目标进入建筑后自动结束跟随并暂停、部队黑色基础描边与部队/建筑悬浮白色描边、玩家阵营部队绿/红外环与建筑名称绿/红半透明底板、玩家圆形观测范围与淡入淡出、右侧可折叠 DEBUG 面板（全图视野 / Ctrl+左键瞬移）、村民队伍所属村庄家族旗帜与悬浮、村民队伍地点停留/每日行程与交易 TIPS、地点面板存粮/户数/繁荣度日变化与明细悬浮、玩家进入战斗即宣战已实现
+**状态：** 基础移动、NPC 自主商队/巡逻/强盗/治安队（商队与强盗/劫匪暂不生成，规则保留）、统一 Party 数据、恢复原尺寸的圆形部队标记、放大的村庄圆形标记与位于上方的固定屏幕名称、部队跟随、视野查询、地点交互与村庄入口、底部 NPC 遭遇对话（领袖头像/对白/动态选项）、遭遇原因与敌对追击禁离开、玩家追击接触、追逐焦点保护、人数图标与悬浮信息、日期/时间段 UI、顶栏昼夜滚动窗口、按战斗 ID 独立的多战斗标记与多方战斗汇总、世界日志面板、封地信息与采邑征召入口、部队浮动提示、`WorldMapDefinition` 驱动的 7780×6615 重建地图（不规则边界/湖泊/山脉/道路、绿陆/蓝海/深蓝湖地表配色）与城镇图标、百科入口、地点区域化布局与部队内部旗帜放大、阶段 13 地点家族旗帜与停留部队旗帜条、统一最终移动速度显示、玩家移动目标标记与动态虚线、右侧纵向事件框与可操作事件详情弹窗、家族入口与家族面板、冒险者招募浮动提示、顶栏信息图标 2 倍放大、左上角横向信息栏（生命值/荣誉/金币/移速/食物/草料及食物/草料 ALT 提示）、目标进入建筑后自动结束跟随并暂停、部队黑色基础描边与部队/建筑悬浮白色描边、玩家阵营部队绿/红外环与建筑名称绿/红半透明底板、玩家圆形观测范围与淡入淡出、右侧可折叠 DEBUG 面板（全图视野 / Ctrl+左键瞬移）、村民队伍所属村庄家族旗帜与悬浮、村民队伍地点停留/每日行程与交易 TIPS、地点面板存粮/户数/繁荣度日变化与明细悬浮、玩家进入战斗即宣战、信息面板统一 ESC 退出与事件提示抑制、大地图 UI 鼠标穿透拦截、缩放条贴右与事件框避让、行为 TIPS 与部队图标略微放大已实现
 
 ---
 
@@ -36,7 +36,7 @@
 
 新世界尺寸为 7780×6615（`WorldContext.DEFAULT_WORLD_SIZE`），由 `Data/WorldMap/world_map_definition.tres` 的参考尺寸 1556×1323 按 `reference_scale = 5` 推导。地图几何、地点参考坐标、道路与山脉全部保存在该 Resource 中；`WorldMapDefinition` 只做参考坐标 → 世界坐标换算，不保存运行时状态。旧存档的 `world_size`（如 5000×3000）继续按存档值读取，尺寸与定义不一致时不启用新地形，回退为矩形边界与直线移动（见第 20 节）。
 
-摄像机支持跟随、方向键/WASD 平移和滚轮缩放（0.5x–2x）；缩放只改变表现层，数据坐标不变。1920×1080 下默认缩放为 1.5x；UI 位于 CanvasLayer，不受相机缩放影响。
+摄像机支持跟随、方向键/WASD 平移和滚轮缩放（0.35x–1.75x）；缩放只改变表现层，数据坐标不变。上下限统一由 `WorldMap.CAMERA_ZOOM_MIN/MAX` 维护，滚轮与右侧缩放指示条共用同一范围。1920×1080 下默认缩放为 1.5x；UI 位于 CanvasLayer，不受相机缩放影响。
 
 ## 3. 部队移动
 
@@ -60,20 +60,23 @@ AI 部队由 `AIManager` 调用同一接口设置目标，不直接改字段：
 - 强盗：`BANDIT`，无目标时沿配置路线游荡，发现敌对目标后追击；
 - AI 每 1 世界秒决策一次；移动仍由 `WorldMapManager` 执行。
 - 村民队伍不属于 `AIManager`：由 `VillageCaravanManager` 按日循环调用 `set_party_target()`，详见 3.2。
+- **当前暂不进入大地图**：商队与强盗/劫匪（同一类无家族敌对部队）不再由新游戏、世界刷新或读档生成；旧存档读档时由 `WorldContext.remove_retired_map_parties()` 移除其队伍/成员单位，并清理其他部队指向它们的追击、跟随与焦点引用。上述 AI 规则与数据结构保留，供未来重新设计后复用；村民队伍、普通 NPC 领主与玩家部队不受影响。若旧存档中玩家正被商队/强盗/劫匪关押，押送部队移除后由 `CaptivityManager.validate_after_load()` 自动释放玩家并恢复部队控制。
 
 ### 3.2 村民队伍（2026-12-04 新增，2026-12-04 行程优化）
 
 - **范围**：每个未毁村庄恰好一支，`PartyKind.VILLAGER`、阵营 `FACTION_VILLAGER`；身份是普通村民外出运送货物，不是商业组织。UI/日志/悬浮统一称“村民队伍”，旧存档中的“村民商队”名称在读档时迁移。圆形图标与驻留旗帜均使用所属村庄当前所有者家族的旗帜（见 §16.2）。
 - **数据**：`PartyData.village_id`、`caravan_phase`、`caravan_target_settlement_id`、`caravan_last_depart_day`、`caravan_loaded`、`caravan_arrive_seconds`、`caravan_trade_seconds`、`caravan_depart_seconds`、`caravan_traded_day` 随存档持久化；仍使用 `PartyManager` / `IdGenerator` 的稳定 ID。
-- **初始生成**：新世界创建时由 `VillageCaravanManager._initial_field_position()` 在所属村庄外围的野外生成（`caravan_spawn_min_radius` / `caravan_spawn_max_radius`，默认 120–320，且距任意建筑 ≥ `caravan_spawn_settlement_clearance`、与其他部队 ≥ `caravan_spawn_min_spacing`，可通行并优先避开建筑占用区）。初始 `caravan_phase` 仍为 `AT_VILLAGE` 以沿用当日行程，但位置不在任何建筑判定半径内，因此显示普通大地图队伍图标，不生成驻留旗帜；只有清晨按日程出发后才离开该初始位置。旧存档已有队伍保持原位置与阶段，不重新散布。
+- **初始生成**：新世界创建时由 `VillageCaravanManager._initial_field_position()` 在所属村庄外围的野外生成（`caravan_spawn_min_radius` / `caravan_spawn_max_radius`，默认 120–320，且距任意建筑 ≥ `caravan_spawn_settlement_clearance`、与其他部队 ≥ `caravan_spawn_min_spacing`，可通行并优先避开建筑占用区）。初始成员人数一次性随机 5–10（`caravan_member_min` / `caravan_member_max`），写入真实队员列表并随存档保存；刷新 UI、AI 决策或读档均不重新随机。初始 `caravan_phase` 仍为 `AT_VILLAGE` 以沿用当日行程，但位置不在任何建筑判定半径内，因此显示普通大地图队伍图标，不生成驻留旗帜；只有清晨按日程出发后才离开该初始位置。旧存档已有队伍保持原位置与阶段，不重新散布。
 - **速度**：使用独立配置 `caravan_move_speed`，由 `VillageCaravanManager` 创建时写入；当前 315，有效移速 315 × 0.08 = 25.2 世界像素/游戏秒（上一版 630 / 50.4，降低 50%）。只影响村民队伍，不修改领主、强盗、商队或玩家速度。
 - **日循环**：清晨（默认 6:00）从村庄市场实际库存按 `caravan_load_ratio`（30%）补货到 `caravan_capacity`；目的地固定为村庄 `parent_settlement_id` 指向的城镇/城堡，绝不按距离改选。
 - **地点停留**：抵达后立即停止移动，先等待 `caravan_trade_delay_hours`（默认 2 游戏小时）再实际交易；交易完成后至少等待 `caravan_post_trade_stay_hours`（默认 1 游戏小时），且正常交易日不早于 `caravan_earliest_depart_hour`（15:00）离开。
 - **返程时间**：离开时刻 = `max(交易时刻 + 交易后停留, 当日 15:00, 当日 caravan_return_hour - 实际返程耗时)`；短途队伍接近 18:00 回村，长途队伍允许 15:00 后出发并晚归，绝不瞬移。`caravan_return_hour` 不再作为“未到达就放弃”的硬截止。
 - **到达交易**：粮食按 1:1 转入地点存粮（受容量限制）；城镇剩余商品通过现有 `MarketManager.execute_npc_trade()` 出售，金币进入队伍；城堡没有市场，剩余货物带回村庄后出售。
 - **TIPS**：实际发生交付/出售后由 `EventBus.villager_trade_completed` 通知大地图；文本只使用实际地点、数量与货物名，交易为 0 时不显示。进入所属城镇/城堡并处于 `TRADING`、或返村后处于 `AT_VILLAGE` 时圆形图标隐藏、建筑下方显示所属村庄家族旗帜（§16.2），TIPS 改为在建筑位置浮出，确保提示仍可见；尚未进入地点时沿用 `PartyIcon.show_floating_text()`。
-- **逃离**：每 tick 查询 `VisionManager.get_nearest_visible_hostile()`；发现敌对部队时优先中断停留并向远离方向或村庄移动；威胁解除后只有仍在地点附近才继续停留，否则放弃本次交易返村。不主动追击，不直接写坐标。
+- **敌对识别**：村民自身没有政治身份，但 `FactionManager.get_party_relation()` 会按所属村庄 `owner_house_id` 解析家族/王国战争关系；敌对 NPC 领主、逃兵等据此进入 `VisionManager` 的可见敌对列表。村民不会因数量更多而主动攻击或追击任何部队。
+- **逃离**：每 tick 查询视野内可见敌对部队，按统一加权兵力（1/2/3 级 = 1/2/4，只计存活非俘虏）比较；只有当某支敌军兵力 `> 自身 + 8` 时，选择**最强**的那支（同兵力取更近）逃跑，向远离方向或村庄移动；威胁解除后只有仍在地点附近才继续停留，否则放弃本次交易返村。不主动追击，不直接写坐标。
 - **异常与存档**：停留期间目标被毁或所属关系变化时放弃交易；被消灭后不再执行交易并记录 `PARTY_ELIMINATED` 日志，货物不返还；读档按绝对世界时间恢复剩余停留，`caravan_traded_day` 防止同日重复交易。
+- **重建**：仅在原队伍永久消失后，由 `SettlementData.villager_caravan_eliminated` / `villager_caravan_rebuild_at` 记录等待状态；随机 24–48 游戏小时后扣除所属村庄 4 户并生成新的 5–10 人队伍。每村最多一支，读档不重新随机等待时间、不重复扣户；已有队伍时只清理残留排期。
 - **表现**：圆形标记尺寸与点击区域不变，圆内绘制所属村庄当前家族的旗帜。悬浮信息与普通 NPC 部队完全一致：只显示名称、移动速度、统领贵族/家族（有则显示）、行动、兵力构成、俘虏与 ALT 明细，不显示所属村庄、目的地、阶段、预计返程、载货等村民专属字段。返村休息（`AT_VILLAGE` 且位于自家村庄）或进入所属城镇/城堡（`TRADING` 且位于目标）时按 §16.2 切换为建筑下方同源家族旗帜；此时驻留旗帜不提供悬浮面板，点击/悬浮让位于建筑。其他位置（含新世界初始野外位置）与普通 NPC 一样显示图标并正常响应悬浮/点击。
 
 ### 3.1.1 玩家速度、输入与跟随
@@ -338,10 +341,10 @@ WorldSimulation 更新 PartyData.world_position
 | `SettlementFamilyLabel` | 家族显示名 |
 | `SettlementPopulationRow` / `SettlementPopulationLabel` | 人口图标 + `X 户`；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
 | `SettlementProsperityRow` / `SettlementProsperityLabel` | 繁荣度图标 + 数值；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
-| `SettlementTaxLabel` | `tax_income_per_day`（统一由 `TaxCalculator` 按繁荣度计算） |
-| `SettlementFiefLabel` | 采邑储备/上限与补充状态 |
+| `SettlementTaxLabel` | `tax_income_per_day`（统一由 `TaxCalculator` 按繁荣度计算）；城镇面板隐藏，村庄/城堡保留 |
+| `SettlementFiefLabel` | 采邑储备/上限与补充状态；城镇/村庄隐藏，城堡沿用“不适用” |
 | `SettlementRecruitStatusLabel` | 上次征召结果或失败原因 |
-| `SettlementRecruitFiefButton` | 仅在玩家自有村庄显示；储备为 0 时禁用 |
+| `SettlementRecruitFiefButton` | 仅在玩家自有村庄显示；储备为 0 时禁用；文本为 `征召采邑（剩余X组储备）`，按当前储备动态刷新 |
 
 - 人口/繁荣度悬浮提示使用独立 `SettlementStatTooltip`，视觉结构与顶部金币/移速提示一致；鼠标离开图标即隐藏，不在地点面板内部插入说明文本，也不改变面板尺寸。
 - 点击按钮调用 `FiefRecruitmentManager.recruit_group(settlement_id, player_lord_id)`；UI 不计算编制、成本或周期。
@@ -542,7 +545,7 @@ WorldSimulation 更新 PartyData.world_position
 | 劫匪/领主通用对话 | 已实现（`EncounterDialoguePanel` + `EncounterDialogueController`，动态选项/任意键继续） |
 | 个人关系度分级 | 已实现（`RelationshipManager`，-100..100，五级互斥） |
 | 领主位置查询/投降/告别 | 已实现（按个人关系与家族/王国归属分支） |
-| 统一圆形部队标记 | 已实现（所有部队共用 PartyIcon/PartyMarkerStyle/圆形旗帜遮罩，半径 18、旗帜最大边长 48） |
+| 统一圆形部队标记 | 已实现（所有部队共用 PartyIcon/PartyMarkerStyle/圆形旗帜遮罩，半径 20、旗帜最大边长 52、人数字号 18） |
 | 村庄圆形标记与名称 | 已实现（村庄单独放大 32/76，城堡不变；名称固定在标记正上方） |
 | AI 对 AI 离屏战斗 | 已实现（每游戏小时结算伤亡，最多 48 小时） |
 | 玩家追击同向移动敌军 | 已实现（`focus_party_id` 作为追击意图，接触后立即停止） |
@@ -588,11 +591,11 @@ WorldSimulation 更新 PartyData.world_position
 
 - `PartyIcon` 是所有部队类型唯一的圆形标记组件：圆形底盘、边框、旗帜、下方人数。
 - 尺寸、边框、旗帜最大边长、人数偏移与阵营回退色集中在 `PartyMarkerStyle`（`Data/WorldMap/party_marker_style.tres`）。
-- 标准半径 18、边框 2、旗帜最大边长 48（阶段 6 为 30，阶段 9 放大到 38，后续调到 44、52、60，最终调回 48）、人数偏移 24；圆形底盘与人数偏移保持原尺寸。
+- 标准半径 20、边框 2、旗帜最大边长 52（2026-12-04 由 18/48 略微放大）、人数偏移 28、人数字号 18；所有部队类型共用同一尺寸。
 - 旗帜来自 `PartyData.banner_texture_path`，为空时回退 `FamilyConfig.banner_texture_path`；无家族色时按阵营读取回退色。
-- 旗帜遮罩半径 = `PartyMarkerStyle.get_flag_clip_radius()` = 黑色描边内缘（`get_outline_outer_radius() - outline_width`，当前 16.25）；`PartyIcon` 将其除以旗帜精灵缩放后交给 shader 的局部像素正圆模式。旗帜因此填满圆内有效区域，但任何放大都不会盖住黑色描边。
+- 旗帜遮罩半径 = `PartyMarkerStyle.get_flag_clip_radius()` = 黑色描边内缘（`get_outline_outer_radius() - outline_width`，当前 18.25）；`PartyIcon` 将其除以旗帜精灵缩放后交给 shader 的局部像素正圆模式。旗帜因此填满圆内有效区域，但任何放大都不会盖住黑色描边。
 - 玩家、家族、商队、强盗、治安队使用同一节点与同一套绘制逻辑；玩家标记额外显示外圈高亮。
-- 基础黑色描边由 `PartyMarkerStyle.outline_color/outline_width` 控制（当前黑色 / 2.5）：外缘锁定为加粗前位置 `get_outline_outer_radius() = marker_radius + 0.75 = 18.75`，加粗部分全部向圆内扩展（内缘 16.25）；不改变标记最外侧轮廓、整体视觉尺寸、地图位置、点击或悬浮判定。
+- 基础黑色描边由 `PartyMarkerStyle.outline_color/outline_width` 控制（当前黑色 / 2.5）：外缘锁定为加粗前位置 `get_outline_outer_radius() = marker_radius + 0.75 = 20.75`，加粗部分全部向圆内扩展（内缘 18.25）；不改变标记最外侧轮廓、整体视觉尺寸、地图位置、点击或悬浮判定。
 - 悬浮白色描边由 `hover_outline_*` 控制（当前白色 / 3.0，位于基础描边外侧 4.0）；悬浮时与黑色基础描边同时保留，由 `WorldMap._update_hover_outline()` 统一切换。
 - 人数徽标与悬浮面板逻辑保持不变；图标仍不显示部队名称。
 
@@ -641,7 +644,7 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 11.7 圆形几何一致性与图集 UV 陷阱（2026-11-27 修复）
 
-- 圆形主体、黑色描边、玩家外圈与悬浮白色描边全部在 `PartyIcon` 的局部坐标中用 `draw_circle` / `draw_arc` 绘制；相机缩放由 `_set_camera_zoom()` 始终设置 `Vector2(z, z)`，`WorldEntities` 与图标节点没有附加缩放，因此 0.5x / 1x / 2x 下均保持正圆且同心。
+- 圆形主体、黑色描边、玩家外圈与悬浮白色描边全部在 `PartyIcon` 的局部坐标中用 `draw_circle` / `draw_arc` 绘制；相机缩放由 `_set_camera_zoom()` 始终设置 `Vector2(z, z)`，`WorldEntities` 与图标节点没有附加缩放，因此 0.35x / 1x / 1.75x 下均保持正圆且同心。
 - 旗帜遮罩使用 `map_flag_circle.gdshader` 的 `use_local_circle` 模式：`vertex()` 通过 `varying vec2 local_position` 传入画布局部像素坐标，`fragment()` 按 `circle_center = (0, 0)` 与 `circle_radius = get_flag_clip_radius() / sprite.scale` 裁剪。遮罩与主体/描边共用同一圆心和半径基准，与旗帜宽高比、父节点缩放无关。
 - 根因：`TextureRegion.get_trimmed_texture()` 返回 `AtlasTexture`；canvas shader 的 `UV` 是**整张图集**坐标（实测旗帜图集归一化范围约 u=0.188–0.813、v=0.125–0.875），不是有效贴图的 0–1。旧实现直接按 `UV - 0.5` 计算圆形遮罩，把遮罩拉伸成椭圆并放大到约 52×43 世界像素，覆盖黑色描边并溢出圆形标记。修复后旗帜严格限制在半径 16.25 的正圆内。
 - shader 保留原 UV 模式（默认 `use_local_circle = false`）供地点家族徽章等既有调用；本次未修改建筑徽章（KI546）。
@@ -653,7 +656,7 @@ WorldSimulation 更新 PartyData.world_position
 | 元素 | 层级 | 职责 |
 |---|---|---|
 | `SettlementIcon` | 世界层（`world_entities`） | 原始村庄/城镇/城堡美术，统一按 `BUILDING_ART_SCALE = 1.5` 放大绘制；节点位置、节点缩放与点击判定不变 |
-| `SettlementNameTag` | 屏幕 UI 层（`SettlementNameLayer`） | 固定 240×36 的徽章 + 名称组合（村庄可带 18×18 特产图标） |
+| `SettlementNameTag` | 屏幕 UI 层（`SettlementNameLayer`） | 固定 280×48 的徽章 + 名称组合（村庄可带 26×26 特产图标） |
 | `SettlementNameTag.FamilyBadge` | 名称组合内部 | 左侧圆形家族徽章，颜色来自 `FamilyConfig` |
 
 - 世界层不再绘制圆形村庄标记或旗帜，也不再携带名称。
@@ -788,9 +791,9 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 15.5 部队旗帜进一步放大
 
-- `PartyMarkerStyle.flag_max_size` 38 → 44 → 52 → 60 → 48（最终）；`marker_radius` 18、`border_width` 2 不变。当前值以 `Data/WorldMap/party_marker_style.tres` 为准。
+- `PartyMarkerStyle.flag_max_size` 38 → 44 → 52 → 60 → 48 → 52（2026-12-04 略微放大）；`marker_radius` 20、`border_width` 2、人数字号 18。当前值以 `Data/WorldMap/party_marker_style.tres` 为准。
 - 仍按贴图画布等比缩放并居中，圆形遮罩裁剪四角；点击/悬浮判定、人数显示与移动动画不变。
-- 旗帜遮罩改裁到黑色描边内缘（半径 16.25），黑色描边由 1.5 加粗到 2.5 且只向圆内扩展；描边外缘保持 18.75，标记最外侧轮廓与整体视觉尺寸不变。
+- 旗帜遮罩改裁到黑色描边内缘（当前半径 18.25），黑色描边由 1.5 加粗到 2.5 且只向圆内扩展；描边外缘保持 20.75，标记最外侧轮廓、位置与点击区域不受影响。
 - 视觉可读性与边框比例需非 headless 人工验收（KI516）。
 
 ## 16. 地点家族旗帜与停留部队旗帜条（阶段 13）
@@ -906,20 +909,34 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 18.6 右侧纵向事件框与详情弹窗（阶段 13 后续）
 
-- `EventFeed` 固定在大地图右侧（宽 280、上偏移 60、最大高度 430），纵向可滚动。
+- `EventFeed` 固定在大地图右侧（宽 280、上偏移 56），是待处理事件的唯一展示入口；根控件 `mouse_filter = STOP`，面板矩形内不再把鼠标事件传给背后地图。
+- 底框高度按实际内容动态计算：只有一条事件时收缩到内容高度，事件增多时随之增长；达到 `MAX_HEIGHT = 360` 后固定高度，超出条目通过 `ScrollContainer` 滚动查看。最大高度还会按视口高度收缩（`BOTTOM_CLEARANCE = 120`），保证底框始终停在垂直居中的缩放指示条上方，二者不重叠。
+- 百科/家族/部队/王国/背包/事件/设置信息面板打开期间，事件框调用 `set_suppressed(true)` 仅隐藏显示；面板关闭后按事件当前真实状态决定是否恢复，不删除、不重置、不暂停事件计时。
+- 底框背景透明度为 0.30，地图明显透出；边框与事件文字保持清晰可读。
 - 只展示 `EventCenter.get_actionable_events()`；当前可操作事件为家族赎回/赎买请求，后续类型可复用同一入口。
 - 有事件时显示“待处理事件”、数量与条目摘要（`[赎回]` 或 `[赎买]` + 标题 / 领主 · 家族 · 赎金）；没有可操作事件时整体隐藏，不占地图空间。
 - 事件框出现在顶栏下方，避开右侧顶栏按钮与地点面板；显示与滚动不暂停世界时间。
 - 点击条目发出 `event_selected(event_id)`，由 `WorldMap` 打开 `EventDetailDialog`；事件框本身不结算规则。
-- `EventReminder` 是右侧居中的小型提醒，只显示“有新的事件待处理（N）”：
-  - 可见性与数量来自同一个 `EventCenter.get_actionable_events()`；
-  - 有事件时持续显示，玩家忽略时不会消失，也不暂停世界；
-  - 点击时唯一事件直接打开详情，多条事件打开事件中心；
-  - 不创建第二套事件数据，不重复触发提醒。
+- 不再创建独立的居中提醒面板：同一事件只在该事件框中显示一次，避免赎回/赎买事件重复提示。
 - 详情弹窗显示标题、领主、家族、赎金与正文；出售赎回提供“取消/接受赎金”，关押期赎买提供“拒绝/接受赎金”。
 - “取消”只关闭弹窗；“拒绝”调用 `LordRansomManager.reject_captive_ransom()` 结束当前事件。
-- 弹窗打开时压入暂停原因并禁用时间控制；每帧重新读取事件中心，事件失效时立即关闭，事件框与提醒同一帧刷新。
-- 弹窗、事件框与提醒都只读取当前世界状态，不缓存创建时的事件副本。
+- 弹窗打开时压入暂停原因并禁用时间控制；每帧重新读取事件中心，事件失效时立即关闭，事件框与详情同一帧刷新。
+- 弹窗与事件框都只读取当前世界状态，不缓存创建时的事件副本。
+
+### 18.7 右侧镜头缩放指示条（2026-12-04）
+
+- `CameraZoomIndicator` 紧贴屏幕右缘（安全边距 12）、垂直方向居中，轨道高度 188；事件框最大高度已收缩到其上方，二者不重叠。`mouse_filter = IGNORE`，不拦截地图点击、悬浮或滚轮。
+- 每帧读取 `Camera2D.zoom.x`，按 `WorldMap.CAMERA_ZOOM_MIN/MAX` 映射滑块：最大缩放在轨道顶部，最小缩放在底部；其他缩放入口改变相机时同步更新。
+- 鼠标滚轮实际改变缩放时淡入并重置 0.8 秒等待；停止后 0.2 秒淡出，再次滚动立即恢复显示。到达上下限后继续滚动不触发显示。
+- 淡出期间仍持续同步滑块位置，下次出现时直接显示正确状态。
+
+### 18.7.1 信息面板 ESC 与鼠标穿透（2026-12-04）
+
+- `WorldMap._unhandled_input()` 统一处理 ESC，优先级：设置二次确认 → 设置 → 事件详情 → 百科浏览历史 → 事件中心 → 家族 → 王国 → 部队 → 背包；一次按键只处理一层，不会同时关闭多个窗口。
+- 百科 `handle_escape()`：存在浏览历史时只返回上一级；已在主视图时关闭整个面板。
+- 没有面板可关闭且无其他模态覆盖层时，ESC 仍沿用原有“打开/关闭设置”行为；其他场景的 ESC 不受影响。
+- 鼠标位于 `WorldMapUI` 内的可交互控件上时，`_unhandled_input()` 不处理地图点击/滚轮；部队悬浮面板、悬浮描边与战斗悬浮通过 `_is_pointer_over_ui()` 同步跳过轮询，避免 UI 背后仍按世界坐标响应。
+- 判定使用 `Viewport.gui_get_hovered_control()` 与 `_ui_root.is_ancestor_of()`，只拦截大地图自身 UI；地图空白区域、建筑与部队点击/悬浮保持不变。
 
 ### 18.7 家族入口与家族面板
 
@@ -1084,3 +1101,11 @@ WorldSimulation 更新 PartyData.world_position
 - 鼠标悬浮视野状态项时，`VisionRadiusIndicator` 在世界坐标中以玩家部队为圆心绘制白色圆形描边；半径取 `get_observation_radius()`，圆心每帧跟随玩家位置。移出后隐藏，不影响地图点击与其他交互。
 - 描边线宽按相机缩放换算（屏幕约 1.5 像素，略细于原 2 像素），相机移动/缩放时保持清晰；DEBUG 全图视野只覆盖可见性判断，不改变圆形边界的真实半径。
 - 大地图 UI 布局（2026-12-03）：世界时间/昼夜窗口保留在顶栏；暂停/1x/2x 移至世界时间正下方并整体水平居中；「已暂停」提示位于按钮下方；右上角保存/主菜单合并为「设置」，设置弹窗提供游戏设置、保存、保存并且退出、不保存并且退出，支持 ESC 开关，游戏设置进入独立场景 `Scenes/Settings/game_settings.tscn`。
+
+### 22.4 视野外交互限制（2026-12-04）
+
+- 观测范围不仅控制图标可见性，还在**输入/命中检测层**排除视野外目标：`_find_party_within()` 与 `_find_battle_at()` 均先调用 `_is_party_in_observation()` / `is_world_position_in_observation()`。视野外部队不悬浮、不显示信息面板、不可点击/选中，也不保留悬浮描边；视野外战斗不创建 `BattleMarker`、不响应悬浮/点击。
+- 部队图标本身只有绘制节点，没有独立 `Control`/`Area2D` 点击区；鼠标命中统一由上述函数按世界坐标判定，因此不存在“图标已隐藏但旧点击区仍可命中”的残留。进入视野后自动恢复悬浮/点击；离开视野时立即关闭当前悬浮并清除描边。
+- 战斗标记按 `battle_id` 独立创建/移除：离开视野的标记立即 `queue_free()`，进入视野重新创建；参战部队图标仍按全部战斗隐藏，视野判断只作用于标记与战斗信息面板。
+- 世界模拟不受视野影响：`VillageCaravanManager`、`AIManager`、`BattleManager` 与移动逻辑继续处理视野外部队；隐藏只发生在表现层与鼠标交互层。
+- DEBUG 全图视野开启时 `is_world_position_in_observation()` 返回 true，上述限制一并解除；关闭后恢复圆形范围判断。

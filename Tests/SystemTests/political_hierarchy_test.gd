@@ -55,6 +55,8 @@ func _run() -> void:
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
 	if not _context.is_valid_world():
 		return
+	# 新游戏不再生成商队/强盗；本测试显式生成，用于验证部队级阵营敌对关系。
+	WorldInitializer.spawn_transient_map_parties(_context)
 
 	_test_houses_and_kingdoms()
 	_test_noble_parties()
@@ -260,7 +262,7 @@ func _test_noble_parties() -> void:
 	_check(_context.noble_manager.get_all_nobles().size() == 51,
 		"世界中存在 51 名贵族（50 NPC + 玩家）")
 	_check(_context.party_manager.get_all_parties().size() == 91,
-		"世界共 91 支部队（50 贵族 + 玩家 + 商队 + 3 强盗 + 36 村民队伍）")
+		"测试世界共 91 支部队（含显式生成的商队与强盗）")
 
 	# 上下级关系不能自我引用或形成循环。
 	for noble: NobleData in _context.noble_manager.get_all_nobles():

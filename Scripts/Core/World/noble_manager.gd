@@ -180,6 +180,8 @@ func kill_noble(noble_id: String) -> bool:
 	noble.is_house_leader = false
 	noble.current_state = "DEAD"
 	noble.current_goal = ""
+	# 死亡领主不再拥有可控部队，避免旧 party_id 让 UI/AI 继续找到“幽灵领主”。
+	noble.party_id = ""
 
 	# 直属下级改为继承死者上级；没有有效上级时清空，避免引用死亡贵族。
 	for vassal: NobleData in get_direct_vassals(noble_id):

@@ -60,6 +60,8 @@ var _unit_manager: UnitManager = null
 var _party_manager: PartyManager = null
 var _id_generator: IdGenerator = null
 var _faction_manager: FactionManager = null
+## 领主战死后的残部/逃兵处理；未注入时保持旧结算行为。
+var _deserter_manager = null
 
 
 func setup(
@@ -81,6 +83,10 @@ func setup(
 	offscreen_resolver.setup(offscreen_config)
 	# 固定初始种子：同一场战斗的判定可复现；测试可通过 set_wounded_rng_seed 覆盖。
 	_wounded_rng.seed = 0x5A17C0DE
+
+
+func set_deserter_manager(manager) -> void:
+	_deserter_manager = manager
 
 
 ## 注入负伤概率配置；传入 null 时关闭负伤判定。
@@ -456,13 +462,37 @@ func finish_battle(battle_id: String, result: int) -> bool:
 		_:
 			session.winning_side_index = -1
 
+	# 先判定负伤并识别战死领主，再生成结果；双方领主都战死时，
+	# 两方伤兵不进入俘虏池，而是保留给两支持逃兵队伍。
+	_decide_wounded_outcomes(session, session.result)
+	var fallen_lords: Array[Dictionary] = []
+	var both_lords_fell: bool = false
+	var prisoner_exempt: Dictionary = {}
+	if _deserter_manager != null:
+		fallen_lords = _deserter_manager.collect_fallen_lords(session)
+		both_lords_fell = _deserter_manager.has_fallen_lords_on_multiple_sides(
+			fallen_lords
+		)
+		if both_lords_fell:
+			for entry: Dictionary in fallen_lords:
+				prisoner_exempt[str(entry.get("party_id", ""))] = true
+
 	# 先基于战斗中的临时状态生成结果并应用经验/奖励，再移除阵亡单位。
-	var result_data := build_battle_result(session, session.result, true)
+	var result_data := build_battle_result(
+		session, session.result, true, prisoner_exempt
+	)
 	result_data.finalized = true
 	session.final_result = result_data
 
 	_settle_session(session)
 	_claim_battle_prisoners(session, result_data)
+	if _deserter_manager != null and not fallen_lords.is_empty():
+		_deserter_manager.resolve_fallen_lords(
+			session, fallen_lords, session.winning_side_index, both_lords_fell
+		)
+		_deserter_manager.cleanup_losing_lord_parties(
+			session, fallen_lords, session.winning_side_index, both_lords_fell
+		)
 	_unlock_session_parties(session)
 	_remove_battle_registry(session)
 	if current_battle == session:
@@ -481,7 +511,8 @@ func finish_battle(battle_id: String, result: int) -> bool:
 func build_battle_result(
 	session: BattleSession,
 	result: int,
-	apply: bool = false
+	apply: bool = false,
+	prisoner_exempt_party_ids: Dictionary = {}
 ) -> BattleResultData:
 	var data := BattleResultData.new()
 	if session == null:
@@ -552,7 +583,7 @@ func build_battle_result(
 	# 阶段 13：战败方伤兵成为可分配俘虏，按真实参战人数分给胜利部队。
 	# 预览与最终结算使用同一套稳定顺序，重复调用不会改变结果。
 	if win_bonus_applies:
-		_build_prisoner_allocation(session, data)
+		_build_prisoner_allocation(session, data, prisoner_exempt_party_ids)
 
 	# 经验：存活单位获得基础经验，获胜侧额外奖励；中止战斗不发放。
 	if battle_result != BattleSession.BattleResult.ABORTED:
@@ -1116,7 +1147,8 @@ static func compute_prisoner_shares(
 ## 统计胜利方真实参战人数，分配战败方伤兵为俘虏。
 ## 只读取 BattleSession 的实际参战记录，不使用战斗结束后的剩余人数。
 func _build_prisoner_allocation(
-	session: BattleSession, data: BattleResultData
+	session: BattleSession, data: BattleResultData,
+	prisoner_exempt_party_ids: Dictionary = {}
 ) -> void:
 	var winning_side: int = data.winning_side_index
 	if session == null or data == null or winning_side < 0:
@@ -1139,8 +1171,12 @@ func _build_prisoner_allocation(
 			continue
 		for unit_id: String in session.get_side_unit_ids(side_index):
 			var state := session.get_unit_state(unit_id)
-			if state != null and state.wounded:
-				pool.append(unit_id)
+			if state == null or not state.wounded:
+				continue
+			# 双方领主都战死时，两方残部整体转为逃兵，不进入俘虏池。
+			if prisoner_exempt_party_ids.has(state.party_id):
+				continue
+			pool.append(unit_id)
 	pool.sort()
 	data.prisoner_pool = pool
 	if pool.is_empty() or winner_ids.is_empty():

@@ -18,6 +18,7 @@ func _ready() -> void:
 		push_error("visual probe: 世界初始化失败")
 		get_tree().quit(1)
 		return
+	WorldInitializer.spawn_transient_map_parties(context)
 
 	var player := context.get_player_party()
 	var enemy := _find_party(context, WorldInitializer.TEST_ENEMY_PARTY_NAME)

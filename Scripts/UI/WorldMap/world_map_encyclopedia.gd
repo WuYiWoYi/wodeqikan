@@ -107,6 +107,16 @@ func close() -> void:
 	closed.emit()
 
 
+## ESC 导航：有浏览历史时优先返回上一级；已在主视图时关闭整个面板。
+func handle_escape() -> void:
+	if not is_open():
+		return
+	if _history.is_empty():
+		close()
+		return
+	_on_back_pressed()
+
+
 ## 打开期间每帧调用；数据未变化时签名相同，不重建列表。
 func refresh_if_needed() -> void:
 	if is_open():

@@ -36,6 +36,7 @@ func _run() -> void:
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
 	if not _context.is_valid_world():
 		return
+	WorldInitializer.spawn_transient_map_parties(_context, false)
 	GameManager.world_context = _context
 	GameManager.player_party_id = _context.player_party_id
 

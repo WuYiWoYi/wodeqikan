@@ -30,6 +30,7 @@ func _run() -> void:
 	_context.name = "InputTestContext"
 	add_child(_context)
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context)
 
 	_player = _context.get_player_party()
 	_enemy = _find_party_by_name(WorldInitializer.TEST_ENEMY_PARTY_NAME)
@@ -78,6 +79,7 @@ func _run() -> void:
 	_test_single_double_click()
 	_test_arrival_auto_pause()
 	await _test_camera_controls()
+	await _test_camera_zoom_indicator()
 	await _test_npc_runtime_movement()
 
 
@@ -740,6 +742,69 @@ func _test_camera_controls() -> void:
 	_player.target_position = _player.world_position
 	_player.movement_state = PartyData.MovementState.IDLE
 	TimeManager.set_base_world_speed(TimeManager.SPEED_PAUSED)
+
+
+## 缩放指示条：只读相机实际缩放，滚轮缩放触发淡入，停止后淡出。
+func _test_camera_zoom_indicator() -> void:
+	var indicator = _map.call("get_camera_zoom_indicator")
+	_check(indicator != null, "右侧镜头缩放指示条存在")
+	if indicator == null:
+		return
+	_check(
+		indicator.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"缩放指示条不拦截鼠标输入"
+	)
+	_check(
+		indicator.get_zoom_min() < indicator.get_zoom_max(),
+		"指示条使用摄像机统一缩放范围"
+	)
+	_check(
+		indicator.get_indicator_alpha() <= 0.01,
+		"未操作滚轮时缩放指示条保持隐藏"
+	)
+
+	_map.call("_set_camera_zoom", indicator.get_zoom_max())
+	_check(
+		is_equal_approx(indicator.get_knob_ratio(), 1.0),
+		"最大缩放时滑块位于轨道最上方"
+	)
+	_map.call("_set_camera_zoom", indicator.get_zoom_min())
+	_check(
+		is_equal_approx(indicator.get_knob_ratio(), 0.0),
+		"最小缩放时滑块位于轨道最下方"
+	)
+	_map.call(
+		"_set_camera_zoom",
+		(indicator.get_zoom_min() + indicator.get_zoom_max()) * 0.5
+	)
+	_check(
+		is_equal_approx(indicator.get_knob_ratio(), 0.5),
+		"中间缩放按实际范围映射到轨道中点"
+	)
+
+	_map.call("_zoom_camera_and_notify", indicator.get_zoom_max())
+	await get_tree().process_frame
+	_check(
+		indicator.get_indicator_alpha() > 0.0,
+		"实际改变缩放时指示条开始淡入"
+	)
+	await get_tree().create_timer(1.2).timeout
+	_check(
+		indicator.get_indicator_alpha() <= 0.05,
+		"停止滚轮后指示条自动淡出"
+	)
+
+	# 到达上限后继续滚动不再改变缩放，也不重新触发显示。
+	_map.call("_set_camera_zoom", indicator.get_zoom_max())
+	_map.call("_zoom_camera_and_notify", indicator.get_zoom_max() * 1.1)
+	_check(
+		is_equal_approx(_map.get("camera").zoom.x, indicator.get_zoom_max()),
+		"达到最大缩放后继续滚轮不会越界"
+	)
+	_check(
+		not indicator.is_showing(),
+		"到达缩放上限后继续滚轮不触发指示条"
+	)
 
 
 func _test_npc_runtime_movement() -> void:

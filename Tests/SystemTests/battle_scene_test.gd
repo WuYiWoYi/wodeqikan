@@ -33,6 +33,7 @@ func _run() -> void:
 	_context.name = "BattleSceneTestContext"
 	add_child(_context)
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context, false)
 	# 本测试聚焦战斗场景与死亡清理；阶段 13 的负伤概率由专门测试覆盖，
 	# 这里关闭负伤以保持“阵亡=永久移除”的原始断言。
 	_context.battle_manager.set_wounded_config(null)

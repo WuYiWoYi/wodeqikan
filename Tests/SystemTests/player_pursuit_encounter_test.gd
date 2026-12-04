@@ -37,6 +37,8 @@ func _run() -> void:
 	_context = GameManager.world_context
 	_map = get_tree().current_scene
 	_player = _context.get_player_party() if _context != null else null
+	if _context != null:
+		WorldInitializer.spawn_transient_map_parties(_context)
 	_bandit = _find_party_by_name(WorldInitializer.BANDIT_PARTY_NAME)
 	_check(_player != null and _bandit != null and _map != null, "玩家、强盗与大地图存在")
 	if _player == null or _bandit == null or _map == null:

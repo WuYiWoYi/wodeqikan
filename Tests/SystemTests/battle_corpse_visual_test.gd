@@ -58,6 +58,7 @@ func _test_battle_corpse_lifecycle() -> void:
 	_context.name = "CorpseTestContext"
 	add_child(_context)
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context, false)
 	_context.battle_manager.set_wounded_config(null)
 	var player := _context.get_player_party()
 	var enemy := _find_party_by_name(WorldInitializer.TEST_ENEMY_PARTY_NAME)

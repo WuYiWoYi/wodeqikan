@@ -83,8 +83,10 @@ func update_daily() -> void:
 
 ## 村民队伍粮食到达：1:1 入库（不超过容量），返回实际入库量。
 ## 已入库的数量同时记入当日明细，daily_change 不再重复加。
+## 明细优先按稳定 village_id 记录，避免重名村庄合并；旧调用仍可按名称记录。
 func record_caravan_delivery(
-	settlement_id: String, village_name: String, amount: float
+	settlement_id: String, village_name: String, amount: float,
+	village_id: String = ""
 ) -> float:
 	if _settlement_manager == null or amount <= 0.0:
 		return 0.0
@@ -101,11 +103,31 @@ func record_caravan_delivery(
 		return 0.0
 	settlement.food_stock += delivered
 	var details: Dictionary = settlement.pending_caravan_deliveries
-	var name_key: String = village_name if not village_name.is_empty() else "村民队伍"
-	details[name_key] = float(details.get(name_key, 0.0)) + delivered
+	var detail_key: String = village_id
+	if detail_key.is_empty():
+		detail_key = village_name if not village_name.is_empty() else "村民队伍"
+	details[detail_key] = float(details.get(detail_key, 0.0)) + delivered
 	settlement.pending_caravan_deliveries = details
 	_event(settlement_id)
 	return delivered
+
+
+## 立即扣除村庄户数（村民队伍重建消耗）。返回实际扣除量。
+## 只由经济管理器写入 households，保证户数单一写者。
+func consume_households(
+	settlement: SettlementData, source: String, amount: int
+) -> int:
+	if settlement == null or amount <= 0:
+		return 0
+	var applied: int = mini(amount, maxi(0, settlement.households))
+	if applied <= 0:
+		return 0
+	settlement.households = maxi(0, settlement.households - applied)
+	settlement.pending_household_changes[source] = int(
+		settlement.pending_household_changes.get(source, 0)
+	) - applied
+	_event(settlement.settlement_id)
+	return applied
 
 
 ## 采邑征召/袭击等外部变化统一从这里追加，保持单一写入者。
@@ -235,8 +257,8 @@ func _apply_food_settlement(
 		garrison_count = _garrison_manager.get_garrison_count(
 			settlement.settlement_id
 		)
-	var garrison_burn: float = maxf(
-		0.0, float(garrison_count) * _config.food_per_garrison_per_day
+	var garrison_burn: float = compute_garrison_food_consumption(
+		garrison_count, _config
 	)
 	var prosperity_burn: float = maxf(
 		0.0, settlement.prosperity * _config.food_per_prosperity_per_day
@@ -320,35 +342,90 @@ func _apply_household_dynamics(
 	report: Dictionary,
 	shortage_loss: int
 ) -> int:
-	var growth: int = 0
-	var low_loss: int = 0
-	var high_prosperity: bool = average_prosperity > 0.0 and (
-		settlement.prosperity
-			> average_prosperity * _config.household_high_prosperity_factor
-	)
-	var low_prosperity: bool = average_prosperity > 0.0 and (
-		settlement.prosperity
-			< average_prosperity * _config.household_low_prosperity_factor
-	)
-	if not settlement.is_under_siege and not high_prosperity:
-		growth = _config.household_natural_growth
-	if not settlement.is_under_siege and low_prosperity:
-		low_loss = maxi(
-			1, roundi(
-				float(settlement.households)
-					* _config.household_low_prosperity_loss_ratio
-			)
+	var dynamic_change: int = 0
+	if settlement.settlement_type == SettlementData.SettlementType.TOWN \
+			or settlement.settlement_type == SettlementData.SettlementType.CASTLE:
+		# 城镇/城堡：户数按“繁荣度相对当前户数”的偏差每日增减。
+		# 缺粮损失仍作为独立来源叠加，不改变原有缺粮规则。
+		dynamic_change = compute_prosperity_household_change(settlement)
+		if dynamic_change != 0:
+			report["prosperity_dynamic"] = int(
+				report.get("prosperity_dynamic", 0)
+			) + dynamic_change
+	else:
+		# 村庄保持原有规则：自然增长 + 低繁荣额外流失。
+		var growth: int = 0
+		var low_loss: int = 0
+		var high_prosperity: bool = average_prosperity > 0.0 and (
+			settlement.prosperity
+				> average_prosperity * _config.household_high_prosperity_factor
 		)
-		low_loss = mini(low_loss, settlement.households)
-	var delta: int = growth - low_loss + shortage_loss
-	if growth != 0:
-		report["natural_growth"] = int(report.get("natural_growth", 0)) + growth
-	if low_loss > 0:
-		report["low_prosperity"] = int(report.get("low_prosperity", 0)) - low_loss
+		var low_prosperity: bool = average_prosperity > 0.0 and (
+			settlement.prosperity
+				< average_prosperity * _config.household_low_prosperity_factor
+		)
+		if not settlement.is_under_siege and not high_prosperity:
+			growth = _config.household_natural_growth
+		if not settlement.is_under_siege and low_prosperity:
+			low_loss = maxi(
+				1, roundi(
+					float(settlement.households)
+						* _config.household_low_prosperity_loss_ratio
+				)
+			)
+			low_loss = mini(low_loss, settlement.households)
+		dynamic_change = growth - low_loss
+		if growth != 0:
+			report["natural_growth"] = int(
+				report.get("natural_growth", 0)
+			) + growth
+		if low_loss > 0:
+			report["low_prosperity"] = int(
+				report.get("low_prosperity", 0)
+			) - low_loss
+	var delta: int = dynamic_change + shortage_loss
 	if shortage_loss != 0:
 		report["shortage"] = int(report.get("shortage", 0)) + shortage_loss
 	settlement.households = maxi(0, settlement.households + delta)
 	return delta
+
+
+## 驻军每日粮食消耗：驻军人数 × 每名驻军每天消耗量（默认 1）。
+## 城堡与城镇共用；村庄没有驻军，调用方不应传入非零人数。
+static func compute_garrison_food_consumption(
+	garrison_count: int, config: SettlementEconomyConfig
+) -> float:
+	if config == null or garrison_count <= 0:
+		return 0.0
+	return float(garrison_count) * maxf(0.0, config.food_per_garrison_per_day)
+
+
+## 城镇/城堡每日户数变化：繁荣度高于户数时增长，低于户数时流失。
+## 区间为 (0,20%] ±1、(20%,50%] ±2、(50%,100%] ±3、>100% ±5。
+## 用交叉相乘比较边界，避免浮点百分比把 20/50/100% 误判到下一档。
+static func compute_prosperity_household_change(
+	settlement: SettlementData
+) -> int:
+	if settlement == null:
+		return 0
+	var households: int = settlement.households
+	var prosperity: float = settlement.prosperity
+	if households <= 0:
+		# 户数为 0 时不能做除法；有繁荣度按最高增长档处理，否则不变。
+		return 5 if prosperity > 0.0 else 0
+	var difference: float = prosperity - float(households)
+	if is_zero_approx(difference):
+		return 0
+	var magnitude: float = absf(difference) * 100.0
+	var household_limit: float = float(households)
+	var step: int = 1
+	if magnitude > household_limit * 100.0:
+		step = 5
+	elif magnitude > household_limit * 50.0:
+		step = 3
+	elif magnitude > household_limit * 20.0:
+		step = 2
+	return step if difference > 0.0 else -step
 
 
 func _apply_prosperity_surplus(

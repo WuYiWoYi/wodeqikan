@@ -32,6 +32,8 @@ enum PartyAIType {
 	PATROL,
 	BANDIT,
 	GUARD,
+	## 逃兵：沿用视野识别与追击/逃跑，但不参与领主政治、征召与补给。
+	DESERTER,
 }
 
 ## 部队控制类型：玩家输入或 NPC AI。
@@ -52,6 +54,8 @@ enum PartyKind {
 	GUARD,
 	## 村民队伍：每村一支，负责把村庄货物运往所属城镇/城堡。
 	VILLAGER,
+	## 逃兵队伍：由战死领主残部转化，独立特殊阵营，不拥有贵族身份。
+	DESERTER,
 }
 
 ## 村民队伍的日循环阶段（持久化）。夜间回到村庄后停在 AT_VILLAGE。
@@ -147,6 +151,13 @@ var caravan_traded_day: int = -1
 
 ## 运行时攻击/拦截意图，不进入存档；由 AIManager 维护，供大地图遭遇判定使用。
 var attack_intent: bool = false
+
+## 当前追击开始的世界时间（仅运行时，不进入存档）。
+## 领主/逃兵追击超过上限后据此放弃；读档清零，按当前世界状态重新判断。
+var chase_started_at: float = 0.0
+## 放弃追击后暂时不再选择同一目标（仅运行时）。
+var chase_abandoned_target_id: String = ""
+var chase_abandoned_until: float = 0.0
 
 ## 玩家主动追逐/接近的目标部队 ID，仅运行时使用，不进入存档。
 ## 非空时大地图不自动弹出村庄信息或无关部队对话，避免打断玩家追逐。
@@ -348,6 +359,8 @@ func get_kind_key() -> String:
 			return "GUARD"
 		PartyKind.VILLAGER:
 			return "VILLAGER"
+		PartyKind.DESERTER:
+			return "DESERTER"
 		_:
 			return "GENERIC"
 
@@ -365,7 +378,7 @@ func get_activity_state() -> Activity:
 		PartyAIType.PATROL, PartyAIType.GUARD:
 			if movement_state == MovementState.MOVING:
 				return Activity.PATROL
-		PartyAIType.TRADE_ROUTE, PartyAIType.BANDIT:
+		PartyAIType.TRADE_ROUTE, PartyAIType.BANDIT, PartyAIType.DESERTER:
 			if movement_state == MovementState.MOVING:
 				return Activity.TRAVEL
 		_:
@@ -387,7 +400,9 @@ func apply_runtime_defaults(player_party_id: String) -> void:
 	control_type = ControlType.AI
 	if party_kind != PartyKind.GENERIC:
 		return
-	if not family_id.is_empty():
+	if faction_id == FactionManager.DESERTER_FACTION_ID:
+		party_kind = PartyKind.DESERTER
+	elif not family_id.is_empty():
 		party_kind = PartyKind.FAMILY
 	elif faction_id == FactionManager.BANDIT_FACTION_ID:
 		party_kind = PartyKind.BANDIT
@@ -454,7 +469,7 @@ static func from_dict(data: Dictionary) -> PartyData:
 		control_value = ControlType.AI
 	party.control_type = control_value as ControlType
 	var kind_value: int = int(data.get("party_kind", PartyKind.GENERIC))
-	if kind_value < PartyKind.GENERIC or kind_value > PartyKind.VILLAGER:
+	if kind_value < PartyKind.GENERIC or kind_value > PartyKind.DESERTER:
 		kind_value = PartyKind.GENERIC
 	party.party_kind = kind_value as PartyKind
 	party.banner_texture_path = str(data.get("banner_texture_path", ""))
@@ -494,7 +509,7 @@ static func from_dict(data: Dictionary) -> PartyData:
 				party.prisoner_unit_ids.append(prisoner_id)
 
 	var ai_value: int = int(data.get("ai_type", PartyAIType.NONE))
-	if ai_value < PartyAIType.NONE or ai_value > PartyAIType.GUARD:
+	if ai_value < PartyAIType.NONE or ai_value > PartyAIType.DESERTER:
 		ai_value = PartyAIType.NONE
 	party.ai_type = ai_value as PartyAIType
 	party.ai_route_index = maxi(0, int(data.get("ai_route_index", 0)))

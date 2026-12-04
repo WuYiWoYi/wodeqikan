@@ -26,6 +26,7 @@ func _run() -> void:
 	_context.name = "BanditHostilityTestContext"
 	add_child(_context)
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context)
 	if not _context.is_valid_world():
 		return
 

@@ -10,13 +10,14 @@ extends Control
 
 const TextureRegion = preload("res://Scripts/Core/World/texture_region_utils.gd")
 
-const TAG_WIDTH: float = 240.0
-const TAG_HEIGHT: float = 36.0
-const BADGE_GAP: float = 8.0
+const TAG_WIDTH: float = 280.0
+const TAG_HEIGHT: float = 48.0
+const BADGE_GAP: float = 10.0
 ## 村庄特产图标位于名称右侧；不改变徽章与名称的相对布局。
-const SPECIALTY_ICON_SIZE: float = 18.0
+## 在整体 UI 放大基础上单独进一步放大，保持居中等比显示。
+const SPECIALTY_ICON_SIZE: float = 26.0
 ## 半透明底板在内容四周的留白。
-const BACKGROUND_PADDING := Vector2(10.0, 4.0)
+const BACKGROUND_PADDING := Vector2(12.0, 4.0)
 const BACKGROUND_COLOR: Color = Color(0.05, 0.06, 0.08, 0.55)
 ## 阵营关系覆盖色：保持与中立底板相同的透明度与形状，只替换底色。
 const ALLIED_BACKGROUND_COLOR: Color = Color(0.16, 0.40, 0.22, 0.55)
@@ -42,11 +43,11 @@ var _player_relation: int = FactionManager.PlayerRelation.NEUTRAL
 ## 圆形家族徽章。读取 FamilyConfig 的家族旗帜美术与颜色，
 ## 不参与世界坐标、点击或悬浮判定。
 class FamilyBadge extends Control:
-	const RADIUS: float = 18.0
-	const BADGE_SIZE: float = 36.0
+	const RADIUS: float = 20.0
+	const BADGE_SIZE: float = 40.0
 	const BORDER_COLOR: Color = Color(0.86, 0.82, 0.70, 0.95)
 	## 旗帜在徽章内可视区域中的最大边长；外圈尺寸保持不变。
-	const FLAG_MAX_SIZE: float = 30.0
+	const FLAG_MAX_SIZE: float = 33.0
 	const CIRCLE_FLAG_SHADER_PATH: String = "res://Shaders/map_flag_circle.gdshader"
 
 	var _family_color: Color = Color(0.45, 0.50, 0.58)
@@ -326,7 +327,7 @@ func _create_contents(
 	_name_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_name_label.theme = UiTheme.create()
-	_name_label.add_theme_font_size_override("font_size", 15)
+	_name_label.add_theme_font_size_override("font_size", 17)
 	_name_label.add_theme_color_override("font_color", Color("#f3ead6"))
 	_name_label.add_theme_color_override(
 		"font_shadow_color", Color(0.0, 0.0, 0.0, 0.85)

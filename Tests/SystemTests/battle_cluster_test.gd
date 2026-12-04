@@ -31,6 +31,7 @@ func _run() -> void:
 	_context.name = "BattleClusterContext"
 	add_child(_context)
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context)
 	var player := _context.get_player_party()
 	var bandit := _find_party_by_name(WorldInitializer.BANDIT_PARTY_NAME)
 	_check(player != null and bandit != null, "玩家与强盗部队存在")

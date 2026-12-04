@@ -30,6 +30,7 @@ func _run() -> void:
 	_context.name = "SideScrollBattleTestContext"
 	add_child(_context)
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context, false)
 	if not _context.is_valid_world():
 		return
 	_context.battle_manager.set_wounded_config(null)

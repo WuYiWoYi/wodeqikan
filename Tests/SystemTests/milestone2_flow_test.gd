@@ -43,6 +43,7 @@ func _run() -> void:
 	_check(context != null and context.is_valid_world(), "WorldContext 有效")
 	if context == null:
 		return
+	WorldInitializer.spawn_transient_map_parties(context, false)
 	var player := context.get_player_party()
 	var enemy := _find_party_by_name(context, WorldInitializer.TEST_ENEMY_PARTY_NAME)
 	_check(player != null and enemy != null, "玩家与敌方部队存在")

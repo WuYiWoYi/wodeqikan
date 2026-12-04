@@ -4,10 +4,10 @@
 
 [resource]
 script = ExtResource("1_partymarkerstyle")
-marker_radius = 18.0
+marker_radius = 20.0
 border_width = 2.0
 shadow_offset_y = 10.0
-shadow_radius = 12.0
+shadow_radius = 13.0
 marker_fill_color = Color(0.11, 0.13, 0.16, 0.92)
 marker_border_color = Color(0.86, 0.82, 0.7, 0.95)
 player_ring_color = Color(0.306, 0.631, 1, 1)
@@ -21,9 +21,10 @@ faction_colors = {
 "FACTION_GUARD": Color(0.2, 0.54902, 0.560784, 1),
 "FACTION_LOCAL": Color(0.301961, 0.54902, 0.341176, 1),
 "FACTION_MERCHANT": Color(0.780392, 0.6, 0.180392, 1),
-"FACTION_PLAYER": Color(0.184314, 0.498039, 0.866667, 1)
+"FACTION_PLAYER": Color(0.184314, 0.498039, 0.866667, 1),
+"FACTION_DESERTER": Color(0.54902, 0.415686, 0.247059, 1)
 }
-flag_max_size = 48.0
+flag_max_size = 52.0
 flag_vertical_offset = 0.0
-count_offset = Vector2(0, 24)
-count_font_size = 16
+count_offset = Vector2(0, 28)
+count_font_size = 18

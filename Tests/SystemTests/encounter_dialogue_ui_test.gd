@@ -36,6 +36,12 @@ func _run() -> void:
 	_context = GameManager.world_context
 	_map = get_tree().current_scene
 	_player = _context.get_player_party() if _context != null else null
+	# 新游戏不再生成商队/强盗；本测试显式生成后再重建大地图标记。
+	if _context != null:
+		WorldInitializer.spawn_transient_map_parties(_context)
+		if _map != null:
+			_map.call("_build_world_entities")
+			_map.call("_snap_party_visibility")
 	_bandit = _find_party(WorldInitializer.BANDIT_PARTY_NAME)
 	_merchant = _find_party(WorldInitializer.TEST_ENEMY_PARTY_NAME)
 	_check(
@@ -65,8 +71,8 @@ func _test_marker_style() -> void:
 	if style == null:
 		return
 	_check(
-		is_equal_approx(style.marker_radius, 18.0),
-		"部队圆形标记保持原始尺寸"
+		is_equal_approx(style.marker_radius, 20.0),
+		"部队圆形标记使用略微放大的统一尺寸"
 	)
 	_check(
 		style.flag_max_size > 30.0

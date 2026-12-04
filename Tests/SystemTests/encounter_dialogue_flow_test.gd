@@ -52,6 +52,7 @@ func _run() -> void:
 	)
 	if not _context.is_valid_world():
 		return
+	WorldInitializer.spawn_transient_map_parties(_context)
 	_check(_context.get_player_name() == PLAYER_NAME, "玩家姓名由世界上下文提供")
 	_config = EncounterTextConfig.create_default()
 	_controller = ControllerScript.new()

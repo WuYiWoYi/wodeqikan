@@ -54,13 +54,18 @@ func get_visible_parties(
 		return result
 
 	var sight: float = maxf(observer.sight_range, 0.0)
+	var sight_squared: float = sight * sight
 	for target: PartyData in _party_manager.get_all_parties():
 		if target == null or target.party_id == observer_id:
 			continue
+		# 先用廉价的距离判断过滤掉绝大多数远距离部队，再检查存活成员；
+		# 结果与“先判有效再判距离”完全一致，只是减少了逐成员 get_unit()。
+		if observer.world_position.distance_squared_to(target.world_position) \
+				> sight_squared:
+			continue
 		if not _is_valid_target(target, include_in_battle):
 			continue
-		if observer.world_position.distance_to(target.world_position) <= sight:
-			result.append(target)
+		result.append(target)
 	return result
 
 

@@ -31,6 +31,7 @@ func _run() -> void:
 	_context.name = "BattleRetreatContext"
 	add_child(_context)
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context)
 	_player = _context.get_player_party()
 	_enemy = _find_party_by_name(WorldInitializer.BANDIT_PARTY_NAME)
 	_check(_player != null and _enemy != null, "玩家与敌人部队存在")

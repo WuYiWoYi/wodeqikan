@@ -38,6 +38,7 @@ func _run() -> void:
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
 	if not _context.is_valid_world():
 		return
+	WorldInitializer.spawn_transient_map_parties(_context, false)
 	GameManager.world_context = _context
 	GameManager.player_party_id = _context.player_party_id
 
@@ -172,11 +173,11 @@ func _test_party_flag_inside_circle() -> void:
 	_check(style != null, "加载部队标记样式")
 	if style == null:
 		return
-	_check(is_equal_approx(style.marker_radius, 18.0), "圆形外径保持 18")
+	_check(is_equal_approx(style.marker_radius, 20.0), "圆形外径略微放大为 20")
 	_check(is_equal_approx(style.border_width, 2.0), "圆形边框保持 2")
 	_check(
-		is_equal_approx(style.flag_max_size, 48.0),
-		"圆形内部旗帜最长边按需求为 48 像素"
+		is_equal_approx(style.flag_max_size, 52.0),
+		"圆形内部旗帜最长边随标记放大为 52 像素"
 	)
 	_check(
 		style.get_flag_clip_radius() > 0.0
@@ -189,7 +190,7 @@ func _test_party_flag_inside_circle() -> void:
 	)
 	_check(
 		is_equal_approx(style.get_outline_outer_radius(), baseline_outer),
-		"黑色描边外缘保持在加粗前位置 18.75，不向外扩大"
+		"黑色描边外缘保持在加粗前位置 20.75，不向外扩大"
 	)
 	_check(
 		style.outline_width > PartyMarkerStyle.BASELINE_OUTLINE_WIDTH

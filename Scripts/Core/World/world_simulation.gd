@@ -32,6 +32,8 @@ var _garrison_manager: GarrisonManager = null
 var _settlement_economy_manager = null
 ## 每村一支村民队伍的日循环状态机。
 var _village_caravan_manager = null
+## 领主战死残部转逃兵的延迟刷新；只按世界时间推进。
+var _deserter_manager = null
 
 
 func bind(
@@ -52,7 +54,8 @@ func bind(
 	diplomacy_manager: DiplomacyManager = null,
 	garrison_manager: GarrisonManager = null,
 	settlement_economy_manager = null,
-	village_caravan_manager = null
+	village_caravan_manager = null,
+	deserter_manager = null
 ) -> void:
 	_unit_manager = unit_manager
 	_party_manager = party_manager
@@ -72,6 +75,7 @@ func bind(
 	_garrison_manager = garrison_manager
 	_settlement_economy_manager = settlement_economy_manager
 	_village_caravan_manager = village_caravan_manager
+	_deserter_manager = deserter_manager
 
 
 func on_world_tick(fixed_delta: float) -> void:
@@ -109,6 +113,10 @@ func on_world_tick(fixed_delta: float) -> void:
 	# 村民队伍：装货/出发/到达交付/返程只按世界时间推进；移动由 WorldMapManager 执行。
 	if _village_caravan_manager != null:
 		_village_caravan_manager.update(fixed_delta)
+
+	# 战死领主残部：到达预计时间后生成独立逃兵队伍。
+	if _deserter_manager != null:
+		_deserter_manager.tick()
 
 	# 存粮/户数/繁荣度日结算先于家族税收，保证税基使用当天最新繁荣度。
 	if _settlement_economy_manager != null:

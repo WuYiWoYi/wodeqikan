@@ -25,6 +25,9 @@ const GUARD_FACTION_ID: String = "FACTION_GUARD"
 const LOCAL_FACTION_ID: String = "FACTION_LOCAL"
 ## 村民队伍阵营：不与政治家族绑定，强盗会主动袭击。
 const VILLAGER_FACTION_ID: String = "FACTION_VILLAGER"
+## 逃兵阵营：脱离原家族/王国的特殊阵营，按强盗式敌我规则行动，
+## 但不与强盗、劫匪或其他逃兵相互攻击。
+const DESERTER_FACTION_ID: String = "FACTION_DESERTER"
 
 ## 玩家主动攻击 NPC 贵族时的个人关系惩罚；唯一数值来源。
 const PLAYER_ATTACK_RELATION_PENALTY: int = 10
@@ -67,17 +70,24 @@ func setup_defaults(party_manager: PartyManager = null) -> void:
 	register_faction(GUARD_FACTION_ID, "治安队")
 	register_faction(LOCAL_FACTION_ID, "本地势力")
 	register_faction(VILLAGER_FACTION_ID, "村民队伍")
+	register_faction(DESERTER_FACTION_ID, "逃兵")
 
 	set_relation(PLAYER_FACTION_ID, MERCHANT_FACTION_ID, Relation.NEUTRAL)
 	set_relation(PLAYER_FACTION_ID, BANDIT_FACTION_ID, Relation.HOSTILE)
 	set_relation(PLAYER_FACTION_ID, GUARD_FACTION_ID, Relation.NEUTRAL)
 	set_relation(PLAYER_FACTION_ID, VILLAGER_FACTION_ID, Relation.NEUTRAL)
+	set_relation(PLAYER_FACTION_ID, DESERTER_FACTION_ID, Relation.HOSTILE)
 	set_relation(MERCHANT_FACTION_ID, BANDIT_FACTION_ID, Relation.HOSTILE)
 	set_relation(MERCHANT_FACTION_ID, GUARD_FACTION_ID, Relation.FRIENDLY)
 	set_relation(MERCHANT_FACTION_ID, VILLAGER_FACTION_ID, Relation.FRIENDLY)
+	set_relation(MERCHANT_FACTION_ID, DESERTER_FACTION_ID, Relation.HOSTILE)
 	set_relation(BANDIT_FACTION_ID, GUARD_FACTION_ID, Relation.HOSTILE)
 	set_relation(BANDIT_FACTION_ID, VILLAGER_FACTION_ID, Relation.HOSTILE)
+	# 逃兵与强盗/劫匪互不攻击；同阵营逃兵之间由 get_relation 直接判为友好。
+	set_relation(BANDIT_FACTION_ID, DESERTER_FACTION_ID, Relation.NEUTRAL)
 	set_relation(GUARD_FACTION_ID, VILLAGER_FACTION_ID, Relation.FRIENDLY)
+	set_relation(GUARD_FACTION_ID, DESERTER_FACTION_ID, Relation.HOSTILE)
+	set_relation(VILLAGER_FACTION_ID, DESERTER_FACTION_ID, Relation.HOSTILE)
 
 
 ## 接入政治实体后，FactionManager 成为家族/王国关系的统一查询入口。
@@ -154,6 +164,9 @@ func get_party_house_id(party_id: String) -> String:
 		return ""
 	var party := _party_manager.get_party(party_id)
 	if party == null:
+		return ""
+	# 逃兵已脱离原家族/王国，不得再凭残留 family_id 获得政治归属。
+	if _is_deserter_party(party):
 		return ""
 	if _noble_manager != null and not party.leader_noble_id.is_empty():
 		var noble := _noble_manager.get_noble(party.leader_noble_id)
@@ -496,9 +509,19 @@ func get_party_relation(a_party_id: String, b_party_id: String) -> Relation:
 		)
 	var house_a := get_party_house_id(a_party_id)
 	var house_b := get_party_house_id(b_party_id)
+	# 村民队伍本身没有政治身份，但敌对识别应跟随所属村庄的家族与王国战争状态。
+	if house_a.is_empty():
+		house_a = _get_villager_owner_house_id(party_a)
+	if house_b.is_empty():
+		house_b = _get_villager_owner_house_id(party_b)
 	if _is_bandit_party(party_a) and _is_noble_party(party_b, house_b):
 		return Relation.HOSTILE
 	if _is_bandit_party(party_b) and _is_noble_party(party_a, house_a):
+		return Relation.HOSTILE
+	# 逃兵同样视政治家族贵族部队为敌对，但不参与家族/王国关系推导。
+	if _is_deserter_party(party_a) and _is_noble_party(party_b, house_b):
+		return Relation.HOSTILE
+	if _is_deserter_party(party_b) and _is_noble_party(party_a, house_a):
 		return Relation.HOSTILE
 	if not house_a.is_empty() and not house_b.is_empty():
 		return get_house_relation(house_a, house_b)
@@ -513,10 +536,36 @@ func _is_bandit_party(party: PartyData) -> bool:
 		or party.faction_id == BANDIT_FACTION_ID
 
 
+func _is_deserter_party(party: PartyData) -> bool:
+	if party == null:
+		return false
+	return party.party_kind == PartyData.PartyKind.DESERTER \
+		or party.faction_id == DESERTER_FACTION_ID
+
+
+## 村民队伍的政治归属只用于敌对识别：取所属村庄的 owner_house_id。
+## 不写入 PartyData，也不让村民参与宣战/家族关系维护。
+func _get_villager_owner_house_id(party: PartyData) -> String:
+	if party == null or _settlement_manager == null:
+		return ""
+	if party.party_kind != PartyData.PartyKind.VILLAGER:
+		return ""
+	if party.village_id.is_empty():
+		return ""
+	var village := _settlement_manager.get_settlement(party.village_id)
+	if village == null:
+		return ""
+	return village.owner_house_id
+
+
 ## 政治家族贵族部队：家族骑士、王国贵族与玩家家族部队都算。
 ## 有有效政治家族即可；只有部队类型 FAMILY 时也视为贵族部队。
+## 村民与逃兵即使能解析出归属家族，也不是贵族部队。
 func _is_noble_party(party: PartyData, house_id: String) -> bool:
 	if party == null:
+		return false
+	if party.party_kind == PartyData.PartyKind.VILLAGER \
+			or party.party_kind == PartyData.PartyKind.DESERTER:
 		return false
 	if not house_id.is_empty():
 		return true

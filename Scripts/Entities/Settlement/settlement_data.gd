@@ -95,6 +95,13 @@ var prosperity_report: Dictionary = {}
 ## 结算时并入 prosperity_report 后清空。
 var pending_prosperity_changes: Dictionary = {}
 
+## 村民队伍是否已被永久消灭并等待重建（仅村庄使用，持久化）。
+## 置位后 ensure_caravans() 不会立即补建，避免读档重复生成。
+var villager_caravan_eliminated: bool = false
+## 预计重建完成的世界累计秒（TimeManager.world_elapsed_seconds）。
+## > 0 表示已有重建排期；读档时原样恢复，不重新随机等待时间。
+var villager_caravan_rebuild_at: float = 0.0
+
 ## 采邑储备以“组”为单位；1 组固定生成 6 名士兵。
 var fief_recruitment_stock: int = 0
 var fief_recruitment_capacity: int = 4
@@ -216,6 +223,8 @@ func to_dict() -> Dictionary:
 		"prosperity_daily_change": prosperity_daily_change,
 		"prosperity_report": prosperity_report.duplicate(true),
 		"pending_prosperity_changes": pending_prosperity_changes.duplicate(true),
+		"villager_caravan_eliminated": villager_caravan_eliminated,
+		"villager_caravan_rebuild_at": villager_caravan_rebuild_at,
 		"fief_recruitment_stock": fief_recruitment_stock,
 		"fief_recruitment_capacity": fief_recruitment_capacity,
 		"fief_recruitment_elapsed": fief_recruitment_elapsed,
@@ -332,6 +341,13 @@ static func from_dict(data: Dictionary) -> SettlementData:
 		settlement.pending_prosperity_changes = (
 			pending_prosperity_value as Dictionary
 		).duplicate(true)
+	# 旧存档没有村民队伍重建字段：保持未排期，按现有村民队伍正常加载。
+	settlement.villager_caravan_eliminated = bool(data.get(
+		"villager_caravan_eliminated", false
+	))
+	settlement.villager_caravan_rebuild_at = maxf(
+		0.0, float(data.get("villager_caravan_rebuild_at", 0.0))
+	)
 	settlement.fief_recruitment_capacity = maxi(
 		0, int(data.get("fief_recruitment_capacity", 4))
 	)

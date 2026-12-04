@@ -54,6 +54,7 @@ func _test_player_joins_offscreen_battle() -> void:
 	_check(context != null and context.is_valid_world(), "WorldContext 有效")
 	if context == null:
 		return
+	WorldInitializer.spawn_transient_map_parties(context)
 	var player := context.get_player_party()
 	var merchant := _find_party_by_name(context, WorldInitializer.TEST_ENEMY_PARTY_NAME)
 	var bandit := _find_party_by_name(context, WorldInitializer.BANDIT_PARTY_NAME)
@@ -160,6 +161,8 @@ func _test_battle_started_signal_enters_scene() -> void:
 	await get_tree().process_frame
 
 	var context := GameManager.world_context
+	if context != null:
+		WorldInitializer.spawn_transient_map_parties(context)
 	var player := context.get_player_party() if context != null else null
 	var bandit := _find_party_by_name(
 		context, WorldInitializer.BANDIT_PARTY_NAME

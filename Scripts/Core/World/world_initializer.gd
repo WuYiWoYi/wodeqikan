@@ -275,29 +275,8 @@ static func create_new_world(
 			push_error("初始家族注册失败: %s" % str(spec["house_id"]))
 			return false
 
-	# 基础 NPC 部队：商队与三支强盗。位置围绕对应地点生成。
-	var merchant_party := context.party_manager.create_party(
-		MERCHANT_FACTION_ID,
-		definition.get_settlement_world_position("bari"),
-		TEST_ENEMY_PARTY_NAME,
-		PartyData.PartyKind.MERCHANT
-	)
-	if merchant_party != null:
-		merchant_party.movement_speed = MERCHANT_MOVE_SPEED
-		merchant_party.sight_range = NPC_SIGHT_RANGE
-
-	var bandit_party := _create_bandit(
-		context, BANDIT_PARTY_NAME,
-		definition.get_settlement_world_position("dindani") + Vector2(0.0, -110.0)
-	)
-	var east_bandits := _create_bandit(
-		context, EAST_BANDIT_PARTY_NAME,
-		definition.get_settlement_world_position("lidon") + Vector2(0.0, 110.0)
-	)
-	var waste_bandits := _create_bandit(
-		context, WASTE_BANDIT_PARTY_NAME,
-		definition.get_settlement_world_position("frani") + Vector2(0.0, -120.0)
-	)
+	# 商队与强盗/劫匪暂不进入大地图：正式新游戏不再生成这些队伍。
+	# 相关创建与路线函数保留，供未来重新设计后复用。
 
 	# 每个家族按显式配置生成全部指定贵族；每位贵族独立指挥一支家族部队。
 	# 身份可明确替代同一家族中的一名预设贵族：被替代者在创建部队与贵族记录前
@@ -475,14 +454,13 @@ static func create_new_world(
 	for value: Dictionary in definition.get_world_settlements():
 		var key: String = str(value.get("key", ""))
 		var settlement_type: int = int(value.get("type", 0))
-		var economy := _settlement_economy(key, settlement_type)
 		var settlement := _create_settlement(
 			context,
 			str(value.get("name", "")),
 			settlement_type as SettlementData.SettlementType,
 			value.get("world_position", Vector2.ZERO),
-			economy.x,
-			economy.y,
+			_settlement_population(key, settlement_type),
+			0.0,
 			key
 		)
 		if settlement == null:
@@ -496,6 +474,11 @@ static func create_new_world(
 		# 特产与户数来自静态配置，只影响村庄经济，不写入地图定义。
 		if context.village_specialty_config != null:
 			context.village_specialty_config.apply_to_settlement(settlement, key)
+		# 初始繁荣度以已确定的户数为人口基准，使新游戏各地点处于中等繁荣区间。
+		# 只用于新世界初始化，读档沿用存档中的繁荣度。
+		settlement.prosperity = _initial_prosperity(
+			settlement.households, settlement_type, key
+		)
 		settlement.family_id = str(value.get("family", ""))
 		# 每种建筑使用独立小场景模板；旧存档缺失时由 WorldMap 按类型回退。
 		match settlement.settlement_type:
@@ -567,22 +550,6 @@ static func create_new_world(
 	_assign_lieges(context, family_leader_nobles)
 
 	context.house_manager.refresh_settlement_links()
-
-	# 商队与强盗路线在全部地点建立后写入；只使用稳定 settlement_id。
-	_settlement_route(
-		merchant_party, settlements_by_key, ["bari", "moxixi"]
-	)
-	if merchant_party != null:
-		merchant_party.world_position = _settlement_position(
-			settlements_by_key, "bari"
-		)
-		merchant_party.target_position = merchant_party.world_position
-		merchant_party.movement_state = PartyData.MovementState.IDLE
-		merchant_party.ai_type = PartyData.PartyAIType.TRADE_ROUTE
-		merchant_party.ai_route_index = 0
-	_set_bandit_route(bandit_party, settlements_by_key, ["dindani", "ogavina"])
-	_set_bandit_route(east_bandits, settlements_by_key, ["berk_nania", "lidon"])
-	_set_bandit_route(waste_bandits, settlements_by_key, ["moxixi", "frani"])
 
 	var political_errors: Array[String] = []
 	political_errors.append_array(context.noble_manager.validate(context.party_manager))
@@ -1522,6 +1489,85 @@ static func _create_bandit(
 	return party
 
 
+## 显式测试/调试入口：生成历史上的一支商队与三支强盗并填充测试兵力。
+## 正式新游戏、读档与世界刷新均不调用；大地图当前不再自动生成这些队伍。
+## 保留创建函数只为测试既有战斗/遭遇流程，或未来重新设计后复用。
+## include_bandits = false 时只生成商队，供仅需中立/敌方商队的测试使用。
+static func spawn_transient_map_parties(
+	context: WorldContext, include_bandits: bool = true
+) -> bool:
+	if context == null or context.party_manager == null:
+		return false
+	var definition: WorldMapDefinition = context.world_map_definition
+	if definition == null:
+		return false
+	var settlements_by_key: Dictionary = {}
+	for settlement: SettlementData in \
+			context.settlement_manager.get_all_settlements():
+		if settlement != null and not settlement.map_key.is_empty():
+			settlements_by_key[settlement.map_key] = settlement
+
+	var merchant_party := context.party_manager.create_party(
+		MERCHANT_FACTION_ID,
+		definition.get_settlement_world_position("bari"),
+		TEST_ENEMY_PARTY_NAME,
+		PartyData.PartyKind.MERCHANT
+	)
+	if merchant_party == null:
+		return false
+	_settlement_route(merchant_party, settlements_by_key, ["bari", "moxixi"])
+	merchant_party.world_position = _settlement_position(
+		settlements_by_key, "bari"
+	)
+	merchant_party.target_position = merchant_party.world_position
+	merchant_party.movement_state = PartyData.MovementState.IDLE
+	merchant_party.ai_type = PartyData.PartyAIType.TRADE_ROUTE
+	merchant_party.ai_route_index = 0
+	merchant_party.movement_speed = MERCHANT_MOVE_SPEED
+	merchant_party.sight_range = NPC_SIGHT_RANGE
+
+	var militia: UnitConfig = load(MILITIA_CONFIG_PATH) as UnitConfig
+	var trained: UnitConfig = load(TRAINED_CONFIG_PATH) as UnitConfig
+	if militia == null or trained == null:
+		return false
+	if not _populate_test_party(context, merchant_party, militia, trained):
+		return false
+	# 与旧初始化一致：商队有补给与少量资金；强盗没有稳定经济来源。
+	merchant_party.add_item(
+		SupplyManager.BREAD_ID,
+		merchant_party.member_unit_ids.size() * NPC_STARTING_SUPPLY_DAYS
+	)
+	if merchant_party.gold <= 0:
+		merchant_party.gold = NPC_STARTING_GOLD
+	if not include_bandits:
+		return true
+
+	var bandit_party := _create_bandit(
+		context, BANDIT_PARTY_NAME,
+		definition.get_settlement_world_position("dindani") + Vector2(0.0, -110.0)
+	)
+	var east_bandits := _create_bandit(
+		context, EAST_BANDIT_PARTY_NAME,
+		definition.get_settlement_world_position("lidon") + Vector2(0.0, 110.0)
+	)
+	var waste_bandits := _create_bandit(
+		context, WASTE_BANDIT_PARTY_NAME,
+		definition.get_settlement_world_position("frani") + Vector2(0.0, -120.0)
+	)
+	if bandit_party == null or east_bandits == null or waste_bandits == null:
+		return false
+	_set_bandit_route(bandit_party, settlements_by_key, ["dindani", "ogavina"])
+	_set_bandit_route(east_bandits, settlements_by_key, ["berk_nania", "lidon"])
+	_set_bandit_route(waste_bandits, settlements_by_key, ["moxixi", "frani"])
+	var transient_parties: Array[PartyData] = [
+		bandit_party, east_bandits, waste_bandits,
+	]
+	for party: PartyData in transient_parties:
+		if not _populate_test_party(context, party, militia, trained):
+			return false
+	return true
+
+
 ## 统一写入封地的家族所有权；不修改 family_id（视觉旗帜）。
 ## 领地只归属于家族，不再写入任何个人所有者字段。
 static func _assign_owner(
@@ -1600,18 +1646,39 @@ static func _safe_position(context: WorldContext, desired: Vector2) -> Vector2:
 	)
 
 
-## 地点人口/繁荣按类型给固定区间，并用 key 的稳定权重做轻微差异；
-## 不使用随机数，保证每次新游戏同一地点数值一致。
-static func _settlement_economy(key: String, settlement_type: int) -> Vector2i:
+## 地点初始人口（SettlementData.population）按类型给固定区间，
+## 并用 key 的稳定权重做轻微差异；不使用随机数。
+## 界面“人口”以户数显示，户数在创建后按配置单独随机生成。
+static func _settlement_population(key: String, settlement_type: int) -> int:
 	var weight: int = _stable_weight(key)
 	match settlement_type:
 		SettlementData.SettlementType.TOWN:
-			return Vector2i(220 + weight % 61, 60 + weight % 21)
+			return 220 + weight % 61
 		SettlementData.SettlementType.CASTLE:
 			# 城堡人口只作为地点数据与后续经济基础，不产生采邑招募兵源。
-			return Vector2i(80 + weight % 41, 55 + weight % 26)
+			return 80 + weight % 41
 		_:
-			return Vector2i(80 + weight % 71, 30 + weight % 21)
+			return 80 + weight % 71
+
+
+## 新世界初始繁荣度。
+## 村庄/城堡：繁荣度与户数处于同一数量级（约 1 户 ≈ 1 点），
+## 例：100 户 ≈ 100 繁荣度；只用稳定 key 做 ±5% 的地点差异，不因建筑类型额外放大。
+## 城镇：维持原初始化基准（人口规模本就与繁荣度同数量级），本次不调整。
+## 仅用于新世界初始化，读档不调用，不覆盖已有存档繁荣度。
+static func _initial_prosperity(
+	households: int, settlement_type: int, key: String
+) -> float:
+	var weight: int = _stable_weight(key)
+	var household_count: int = maxi(0, households)
+	if settlement_type == SettlementData.SettlementType.TOWN:
+		# 原城镇公式保持不变，避免扩大本次修改范围。
+		return maxf(0.0, 950.0 + float(household_count) * 0.2
+			+ float(weight % 51 - 25))
+	var household_reference: float = float(household_count)
+	# -5% ~ +5% 的稳定差异，避免同类同户数地点数值完全一致。
+	var variation_ratio: float = float(weight % 11 - 5) / 100.0
+	return maxf(0.0, household_reference * (1.0 + variation_ratio))
 
 
 static func _stable_weight(value: String) -> int:

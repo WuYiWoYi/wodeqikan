@@ -30,6 +30,8 @@ func _run() -> void:
 	await get_tree().process_frame
 
 	var context := GameManager.world_context
+	if context != null:
+		WorldInitializer.spawn_transient_map_parties(context)
 	var player := context.get_player_party() if context != null else null
 	var bandit := _find_party_by_name(context, WorldInitializer.BANDIT_PARTY_NAME)
 	var merchant := _find_party_by_name(context, WorldInitializer.TEST_ENEMY_PARTY_NAME)

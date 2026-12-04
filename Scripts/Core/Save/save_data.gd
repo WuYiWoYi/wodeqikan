@@ -25,9 +25,11 @@ extends RefCounted
 ## 金库余额沿用 houses.treasury_gold。
 ## v18 增加地点存粮/户数与繁荣度日变化明细、村民队伍阶段与目的地；
 ## 旧档缺存粮时城镇/城堡按满库存迁移，商队由读档流程按村庄补建。
-## 读取时保留 v1 → v18 的浅迁移入口，缺失字段按安全默认值恢复。
+## v19 增加领主战死后待生成的逃兵队伍记录与村民队伍重建排期；
+## 旧档缺失时为空/未排期，不伪造战死或重建历史。
+## 读取时保留 v1 → v19 的浅迁移入口，缺失字段按安全默认值恢复。
 
-const CURRENT_SCHEMA_VERSION: int = 18
+const CURRENT_SCHEMA_VERSION: int = 19
 ## 战斗经验等级上限；与 CombatExperience.MAX_LEVEL 保持一致。
 const MAX_COMBAT_LEVEL: int = 5
 
@@ -81,6 +83,9 @@ var mercenaries: Dictionary = {}
 ## 玩家被俘与逃脱状态：{ is_player_captive, captor_party_id, timers, protection }。
 ## v10 之前的存档缺失时视为未被俘，计时以读档时刻为起点。
 var captivity: Dictionary = {}
+## 领主战死后待生成的逃兵记录：{ pending: [...], processed: [...] }。
+## 记录保存稳定 battle_id + 原部队 ID，重复结算/读档不会重复生成。
+var deserters: Dictionary = {}
 var factions: Dictionary = {}
 var quests: Dictionary = {}
 
@@ -121,6 +126,7 @@ func to_dict() -> Dictionary:
 		"ransoms": ransoms.duplicate(true),
 		"mercenaries": mercenaries.duplicate(true),
 		"captivity": captivity.duplicate(true),
+		"deserters": deserters.duplicate(true),
 		"factions": factions.duplicate(true),
 		"quests": quests.duplicate(true),
 	}
@@ -174,6 +180,7 @@ static func from_dict(payload: Dictionary) -> SaveData:
 	save.ransoms = _as_dict(payload.get("ransoms", {}))
 	save.mercenaries = _as_dict(payload.get("mercenaries", {}))
 	save.captivity = _as_dict(payload.get("captivity", {}))
+	save.deserters = _as_dict(payload.get("deserters", {}))
 	save.factions = _as_dict(payload.get("factions", {}))
 	save.quests = _as_dict(payload.get("quests", {}))
 
@@ -230,6 +237,10 @@ static func from_dict(payload: Dictionary) -> SaveData:
 	# 读档后由 VillageCaravanManager 为每个村庄补建一支，不伪造历史运货记录。
 	if save.schema_version < 18:
 		save.schema_version = 18
+	# v18 -> v19：旧存档没有逃兵待生成记录与村民队伍重建排期；
+	# 空记录/默认未排期即可安全加载，不补造历史战死或重建。
+	if save.schema_version < 19:
+		save.schema_version = 19
 	# v4 -> v5：旧存档只有 lords，没有独立 nobles/houses/kingdoms；
 	# 具体政治数据由 WorldContext 在加载后迁移，不在这里伪造实体。
 	return save

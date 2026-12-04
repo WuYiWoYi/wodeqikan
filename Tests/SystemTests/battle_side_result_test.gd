@@ -35,6 +35,7 @@ func _run() -> void:
 	_context.name = "BattleSideResultContext"
 	add_child(_context)
 	_check(WorldInitializer.create_new_world(_context), "初始化世界")
+	WorldInitializer.spawn_transient_map_parties(_context)
 	# 本测试验证“阵亡人数”，关闭阶段 13 的随机负伤以免伤兵影响统计。
 	_context.battle_manager.set_wounded_config(null)
 

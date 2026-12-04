@@ -10,8 +10,10 @@ const EventCenterPanelScript = preload("res://Scripts/UI/WorldMap/event_center_p
 const FamilyPanelScript = preload("res://Scripts/UI/WorldMap/family_panel.gd")
 const KingdomPanelScript = preload("res://Scripts/UI/WorldMap/kingdom_panel.gd")
 const EventFeedScript = preload("res://Scripts/UI/WorldMap/event_feed.gd")
+const CameraZoomIndicatorScript = preload(
+	"res://Scripts/UI/WorldMap/camera_zoom_indicator.gd"
+)
 const EventDetailDialogScript = preload("res://Scripts/UI/WorldMap/event_detail_dialog.gd")
-const EventReminderScript = preload("res://Scripts/UI/WorldMap/event_reminder.gd")
 const DayNightClockScript = preload("res://Scripts/UI/WorldMap/day_night_clock.gd")
 const DayNightOverlayScript = preload("res://Scripts/UI/WorldMap/day_night_overlay.gd")
 const GarrisonManagementPanelScript = preload(
@@ -91,8 +93,11 @@ const BATTLE_MARKER_HOVER_RADIUS: float = 34.0
 const BATTLE_SUMMARY_SEPARATOR: String = "────────────"
 const CAMERA_FOLLOW_SPEED: float = 8.0
 const CAMERA_PAN_SPEED: float = 650.0
-const CAMERA_ZOOM_MIN: float = 0.5
-const CAMERA_ZOOM_MAX: float = 2.0
+## 缩放上下限同时约束滚轮缩放与右侧指示条，二者不得各自维护范围。
+## 最大放大由 2.0 下调到 1.75，避免建筑/部队过度放大；
+## 最小缩放由 0.5 下调到 0.35，允许观察更大范围，同时保持标记可辨认。
+const CAMERA_ZOOM_MIN: float = 0.35
+const CAMERA_ZOOM_MAX: float = 1.75
 ## 1920×1080 下保持与旧 1152×648 接近的大地图视野/图标比例。
 const CAMERA_DEFAULT_ZOOM: float = 1.5
 ## 圆形部队标记样式集中配置。
@@ -102,6 +107,8 @@ const ENCOUNTER_TEXT_CONFIG_PATH: String = "res://Data/Encounters/encounter_text
 ## 底部 NPC 对话面板尺寸与边距（1920×1080 设计分辨率）。
 const NPC_DIALOGUE_PANEL_WIDTH: float = 960.0
 const NPC_DIALOGUE_PANEL_HEIGHT: float = 290.0
+## 普通部队/村民对话：按钮竖向排列并带内层分组边框，需要更高面板容纳内容。
+const PARTY_DIALOGUE_PANEL_HEIGHT: float = 350.0
 const NPC_DIALOGUE_BOTTOM_MARGIN: float = 48.0
 const NPC_DIALOGUE_PORTRAIT_SIZE := Vector2(180.0, 220.0)
 ## 固定屏幕地点名称与圆形标记顶部之间的屏幕间距（像素）。
@@ -232,8 +239,8 @@ var _family_panel = null
 
 ## 右侧可操作事件框与详情弹窗；只展示 EventCenter 当前有效事件。
 var _event_feed = null
-## 右侧小型待处理提醒；只反映事件中心当前可操作事件数量。
-var _event_reminder = null
+## 右侧竖向镜头缩放指示条；只读取 Camera2D.zoom，不拦截鼠标输入。
+var _camera_zoom_indicator = null
 ## 屏幕上方中央的重要外交/战争/领地提示；只订阅 EventBus 事实。
 var _important_event_banner = null
 var _event_detail_dialog = null
@@ -361,8 +368,22 @@ var _settlement_icons: Dictionary = {}
 ## 当前悬浮描边目标；同一时刻最多一个部队或一个建筑。
 var _hover_outline_party_id: String = ""
 var _hover_outline_settlement_id: String = ""
+## 每帧递增的扫描序号；悬浮面板与描边共用同一次鼠标命中结果。
+var _scan_frame_id: int = 0
+var _party_find_cache_frame: int = -1
+var _party_find_cache_position: Vector2 = Vector2.INF
+var _party_find_cache_radius: float = -1.0
+var _party_find_cache_result: PartyData = null
+var _settlement_find_cache_frame: int = -1
+var _settlement_find_cache_position: Vector2 = Vector2.INF
+var _settlement_find_cache_result: SettlementData = null
 ## 部队圆形标记样式；缺失资源时使用脚本默认值。
 var _party_marker_style: PartyMarkerStyle = null
+## 路径 → 纹理缓存；旗帜等静态资源不随运行变化。
+var _texture_cache: Dictionary = {}
+## 驻留旗帜条目缓存：{ party_id: { "signature": String, "entry": Dictionary } }。
+## 家族/旗帜/名称未变化时不每帧重建纹理与颜色。
+var _stationed_entry_cache: Dictionary = {}
 ## 固定屏幕层的地点名称标签：{ settlement_id: SettlementNameTag }。
 var _settlement_name_layer: Control = null
 var _settlement_name_tags: Dictionary = {}
@@ -539,6 +560,7 @@ func _process(delta: float) -> void:
 	if _player_party == null:
 		return
 
+	_scan_frame_id += 1
 	_update_pending_map_click(delta)
 	_update_camera(delta)
 	_update_move_target_guide()
@@ -598,17 +620,13 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# ESC：设置弹窗关闭时打开、打开时关闭；任一其他模态窗口存在时不抢占，
-	# 沿用项目现有“覆盖层优先”的输入边界，避免同一次 ESC 关闭多个窗口。
+	# ESC：先关闭当前打开的信息面板；没有可关闭层级时再沿用原有的
+	# “设置弹窗关闭时打开、打开时关闭”行为。同一次按键只处理一个层级。
 	if event is InputEventKey:
 		var esc_event := event as InputEventKey
 		if esc_event.pressed and not esc_event.echo \
 				and esc_event.keycode == KEY_ESCAPE:
-			if _settings_panel != null and _settings_panel.is_open():
-				if _settings_panel.is_confirm_open():
-					_settings_panel.cancel_confirm()
-				else:
-					_close_settings_panel()
+			if _handle_escape_ui():
 				get_viewport().set_input_as_handled()
 				return
 			if _context != null and _player_party != null \
@@ -642,6 +660,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					pass
 
 	if event is InputEventMouseButton:
+		# 鼠标位于大地图 UI 上时，地图不响应点击/滚轮；
+		# 悬浮类交互另由各轮询入口通过 _is_pointer_over_ui() 拦截。
+		if _is_pointer_over_ui():
+			return
 		var mouse_event := event as InputEventMouseButton
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT:
 			# 折叠日志只显示事件文本；点击文本区域展开完整面板，且不触发地图移动。
@@ -663,12 +685,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_set_camera_zoom(camera.zoom.x * 1.1)
+			_zoom_camera_and_notify(camera.zoom.x * 1.1)
 			get_viewport().set_input_as_handled()
 			return
 
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_set_camera_zoom(camera.zoom.x / 1.1)
+			_zoom_camera_and_notify(camera.zoom.x / 1.1)
 			get_viewport().set_input_as_handled()
 			return
 
@@ -900,6 +922,10 @@ func _find_party_at(world_position: Vector2) -> PartyData:
 func _find_settlement_at(world_position: Vector2) -> SettlementData:
 	if _context == null:
 		return null
+	# 悬浮面板与描边在同一帧使用同一个鼠标坐标，只扫描一次地点集合。
+	if _settlement_find_cache_frame == _scan_frame_id \
+			and _settlement_find_cache_position == world_position:
+		return _settlement_find_cache_result
 	var nearest: SettlementData = null
 	var nearest_distance: float = SETTLEMENT_CLICK_RADIUS
 	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
@@ -909,16 +935,28 @@ func _find_settlement_at(world_position: Vector2) -> SettlementData:
 		if distance <= nearest_distance:
 			nearest_distance = distance
 			nearest = settlement
+	_settlement_find_cache_frame = _scan_frame_id
+	_settlement_find_cache_position = world_position
+	_settlement_find_cache_result = nearest
 	return nearest
 
 
 func _find_party_within(world_position: Vector2, radius: float) -> PartyData:
 	if _context == null or radius <= 0.0:
 		return null
+	# 悬浮面板与描边共用同一帧、同一坐标与半径的命中结果。
+	if _party_find_cache_frame == _scan_frame_id \
+			and _party_find_cache_position == world_position \
+			and is_equal_approx(_party_find_cache_radius, radius):
+		return _party_find_cache_result
 	var nearest: PartyData = null
 	var nearest_distance: float = radius
 	for party: PartyData in _context.party_manager.get_all_parties():
 		if party == null:
+			continue
+		# 视野外部队在输入/命中检测层直接排除：不悬浮、不显示信息、不可点击。
+		# 玩家部队与 DEBUG 全图视野由 _is_party_in_observation 统一放行。
+		if not _is_party_in_observation(party.party_id):
 			continue
 		# 停留部队由 _stationed_party_ids 在调用方统一过滤；
 		# 村民在野地休息时也与普通 NPC 一样可以悬浮/点击。
@@ -926,6 +964,10 @@ func _find_party_within(world_position: Vector2, radius: float) -> PartyData:
 		if distance <= nearest_distance:
 			nearest_distance = distance
 			nearest = party
+	_party_find_cache_frame = _scan_frame_id
+	_party_find_cache_position = world_position
+	_party_find_cache_radius = radius
+	_party_find_cache_result = nearest
 	return nearest
 
 
@@ -1047,9 +1089,17 @@ func _get_villager_family_config(party: PartyData) -> FamilyConfig:
 
 
 func _load_texture(path: String) -> Texture2D:
-	if path.is_empty() or not ResourceLoader.exists(path):
+	if path.is_empty():
 		return null
-	return load(path) as Texture2D
+	# 旗帜纹理在运行期不变；驻留旗帜每帧构建条目时避免重复 exists/load。
+	if _texture_cache.has(path):
+		return _texture_cache[path] as Texture2D
+	if not ResourceLoader.exists(path):
+		_texture_cache[path] = null
+		return null
+	var texture := load(path) as Texture2D
+	_texture_cache[path] = texture
+	return texture
 
 
 func _get_party_marker_style() -> PartyMarkerStyle:
@@ -1097,17 +1147,23 @@ func _update_party_visibility(delta: float) -> void:
 		# 基础不可见（参战/停留/被俘）：立即清理，不能留下半透明残影。
 		if not bool(_party_base_visible.get(party_id, true)):
 			_party_vision_alpha[party_id] = 0.0
-			icon.modulate.a = 0.0
-			icon.visible = false
+			if not is_zero_approx(icon.modulate.a):
+				icon.modulate.a = 0.0
+			if icon.visible:
+				icon.visible = false
 			continue
 		var alpha: float = float(_party_vision_alpha.get(party_id, 1.0))
-		if _is_party_in_observation(party_id):
+		var in_observation: bool = _is_party_in_observation(party_id)
+		if in_observation:
 			alpha = minf(1.0, alpha + step)
-			icon.visible = true
 		else:
 			alpha = maxf(0.0, alpha - step)
-			icon.visible = alpha > 0.0
-		icon.modulate.a = alpha
+		# 稳态（全透明/全不透明）下不重复写 CanvasItem 属性。
+		if not is_equal_approx(icon.modulate.a, alpha):
+			icon.modulate.a = alpha
+		var should_be_visible: bool = in_observation or alpha > 0.0
+		if icon.visible != should_be_visible:
+			icon.visible = should_be_visible
 		_party_vision_alpha[party_id] = alpha
 
 
@@ -1444,6 +1500,9 @@ func _update_settlement_name_tags() -> void:
 		var screen_position: Vector2 = (
 			canvas_transform * settlement.world_position
 		)
+		var on_screen: bool = visible_rect.has_point(screen_position)
+		if tag.visible != on_screen:
+			tag.visible = on_screen
 		# 名称始终位于圆形标记正上方；半径按相机缩放换算，
 		# 文字本身保持固定屏幕尺寸。
 		var marker_radius: float = SettlementIcon.get_name_anchor_radius(
@@ -1453,7 +1512,6 @@ func _update_settlement_name_tags() -> void:
 			0.0,
 			marker_radius * camera.zoom.y + SETTLEMENT_NAME_GAP_ABOVE_MARKER
 		)
-		tag.visible = visible_rect.has_point(screen_position)
 		tag.set_screen_position(anchor)
 
 
@@ -1611,6 +1669,11 @@ func _stationed_settlement_id(party: PartyData) -> String:
 ## 村民队伍与 NPC 一样使用家族旗帜：村民的家族由所属村庄决定，
 ## 因此同一支队伍在移动图标与驻留旗帜上始终显示同一面旗帜。
 func _build_stationed_banner_entry(party: PartyData) -> Dictionary:
+	var signature: String = _stationed_entry_signature(party)
+	var cached: Variant = _stationed_entry_cache.get(party.party_id)
+	if cached is Dictionary and str(cached.get("signature", "")) == signature:
+		return cached.get("entry", {}) as Dictionary
+
 	var family := _resolve_party_family_config(party)
 	var texture_path: String = party.banner_texture_path
 	if texture_path.is_empty() and family != null:
@@ -1622,13 +1685,37 @@ func _build_stationed_banner_entry(party: PartyData) -> Dictionary:
 		color = _get_party_marker_style().get_faction_color(
 			party.faction_id, color
 		)
-	return {
+	var entry: Dictionary = {
 		"party_id": party.party_id,
 		"display_name": party.party_name,
 		"texture": _load_texture(texture_path),
 		"texture_path": texture_path,
 		"color": color,
 	}
+	_stationed_entry_cache[party.party_id] = {
+		"signature": signature,
+		"entry": entry,
+	}
+	return entry
+
+
+## 驻留旗帜的绘制要素只取决于名称、自身旗帜、阵营与最终家族；
+## 这些字段不变时复用上一帧条目，避免每帧 load() 与家族查询。
+func _stationed_entry_signature(party: PartyData) -> String:
+	if party == null:
+		return ""
+	var family_key: String = party.family_id
+	if party.party_kind == PartyData.PartyKind.VILLAGER \
+			and not party.village_id.is_empty() and _context != null:
+		var village := _context.settlement_manager.get_settlement(party.village_id)
+		if village != null:
+			family_key = village.family_id
+	return "%s|%s|%s|%s" % [
+		party.party_name,
+		party.banner_texture_path,
+		party.faction_id,
+		family_key,
+	]
 
 
 func get_stationed_bar(settlement_id: String) -> SettlementStationedBar:
@@ -1698,7 +1785,7 @@ func _build_ui() -> void:
 	_build_family_panel()
 	_build_kingdom_panel()
 	_build_event_feed()
-	_build_event_reminder()
+	_build_camera_zoom_indicator()
 	# 市场是覆盖层，最后加入以保证显示在地点/背包面板之上。
 	_build_market_panel()
 	_build_tavern_panel()
@@ -2292,14 +2379,17 @@ func _build_event_feed() -> void:
 	_event_feed.setup(_context)
 
 
-## 右侧小型提醒：只展示“是否存在待处理事件”，不复制事件数据。
-func _build_event_reminder() -> void:
-	_event_reminder = EventReminderScript.new()
-	_event_reminder.name = "EventReminder"
-	_event_reminder.visible = false
-	_event_reminder.open_requested.connect(_on_event_reminder_pressed)
-	_ui_root.add_child(_event_reminder)
-	_event_reminder.setup(_context)
+## 右侧镜头缩放指示条：紧贴屏幕右缘并垂直居中；右侧事件框高度已限制在
+## 指示条上方，二者不重叠。鼠标事件全部穿透，不参与地图点击与悬浮。
+func _build_camera_zoom_indicator() -> void:
+	_camera_zoom_indicator = CameraZoomIndicatorScript.new()
+	_camera_zoom_indicator.name = "CameraZoomIndicator"
+	_ui_root.add_child(_camera_zoom_indicator)
+	_camera_zoom_indicator.setup(
+		camera,
+		CAMERA_ZOOM_MIN,
+		CAMERA_ZOOM_MAX
+	)
 
 
 ## 屏幕上方中央的重要事件提示；组件自行订阅 EventBus，主脚本不堆积提示逻辑。
@@ -2327,25 +2417,12 @@ func get_event_feed():
 	return _event_feed
 
 
-func get_event_reminder():
-	return _event_reminder
+func get_camera_zoom_indicator():
+	return _camera_zoom_indicator
 
 
 func get_event_detail_dialog():
 	return _event_detail_dialog
-
-
-## 点击提醒：唯一事件直接打开详情，多条时进入事件中心，均由现有事件数据驱动。
-func _on_event_reminder_pressed() -> void:
-	if _context == null:
-		return
-	var events: Array[Dictionary] = _context.event_center.get_actionable_events()
-	if events.is_empty():
-		return
-	if events.size() == 1:
-		_on_event_feed_selected(str(events[0].get("event_id", "")))
-		return
-	open_event_center()
 
 
 func _on_event_feed_selected(event_id: String) -> void:
@@ -2370,9 +2447,9 @@ func _on_event_detail_closed() -> void:
 
 func _refresh_event_feed_if_needed() -> void:
 	if _event_feed != null:
+		# 信息面板打开期间只抑制显示，事件数据与剩余时间完全不受影响。
+		_event_feed.set_suppressed(_is_any_info_panel_open())
 		_event_feed.refresh_if_needed()
-	if _event_reminder != null:
-		_event_reminder.refresh_if_needed()
 	if _event_detail_dialog != null:
 		_event_detail_dialog.refresh_if_needed()
 
@@ -2684,7 +2761,7 @@ func _build_party_dialogue_panel() -> void:
 	_party_panel = PanelContainer.new()
 	_party_panel.name = "PartyDialoguePanel"
 	_party_panel.visible = false
-	_apply_bottom_dialogue_layout(_party_panel)
+	_apply_bottom_dialogue_layout(_party_panel, PARTY_DIALOGUE_PANEL_HEIGHT)
 	_ui_root.add_child(_party_panel)
 
 	var margin := MarginContainer.new()
@@ -2722,25 +2799,49 @@ func _build_party_dialogue_panel() -> void:
 	_party_troop_label.name = "PartyTroopLabel"
 	column.add_child(_party_troop_label)
 
+	# 对话文本与交互按钮共用一个内层边框容器，明确视觉分组；
+	# 容器只负责外观，点击/悬浮仍由内部按钮处理。
+	var group := PanelContainer.new()
+	group.name = "PartyDialogueGroup"
+	group.mouse_filter = Control.MOUSE_FILTER_PASS
+	group.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	group.add_theme_stylebox_override("panel", _make_dialogue_group_style())
+	column.add_child(group)
+
+	var group_margin := MarginContainer.new()
+	group_margin.add_theme_constant_override("margin_left", 12)
+	group_margin.add_theme_constant_override("margin_right", 12)
+	group_margin.add_theme_constant_override("margin_top", 10)
+	group_margin.add_theme_constant_override("margin_bottom", 10)
+	group.add_child(group_margin)
+
+	var group_box := VBoxContainer.new()
+	group_box.name = "PartyDialogueGroupBox"
+	group_box.add_theme_constant_override("separation", 6)
+	group_margin.add_child(group_box)
+
 	_party_dialogue_label = _make_label("", 16)
 	_party_dialogue_label.name = "PartyDialogueTextLabel"
 	_party_dialogue_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_party_dialogue_label.custom_minimum_size = Vector2(0.0, 52.0)
-	column.add_child(_party_dialogue_label)
+	group_box.add_child(_party_dialogue_label)
 
 	_party_status_label = _make_label("", 13)
 	_party_status_label.name = "PartyDialogueStatus"
 	_party_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_party_status_label.custom_minimum_size = Vector2(0.0, 30.0)
-	column.add_child(_party_status_label)
+	group_box.add_child(_party_status_label)
 
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	column.add_child(spacer)
+	group_box.add_child(spacer)
 
-	var buttons := HBoxContainer.new()
-	buttons.add_theme_constant_override("separation", 10)
-	column.add_child(buttons)
+	# 按钮竖向排列，与 EncounterDialoguePanel 的领主遭遇面板一致。
+	var buttons := VBoxContainer.new()
+	buttons.name = "PartyDialogueOptions"
+	buttons.add_theme_constant_override("separation", 6)
+	buttons.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	group_box.add_child(buttons)
 
 	_party_fight_button = _make_button("发起战斗", "PartyFightButton")
 	_party_fight_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2753,6 +2854,17 @@ func _build_party_dialogue_panel() -> void:
 	leave_button.custom_minimum_size = Vector2(0.0, 38.0)
 	leave_button.pressed.connect(_on_party_leave_pressed)
 	buttons.add_child(leave_button)
+
+
+## 对话文本与按钮的视觉分组边框；沿用现有大地图面板的暗底与浅金边框。
+func _make_dialogue_group_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.08, 0.08, 0.10, 0.38)
+	style.border_color = Color(0.68, 0.62, 0.48, 0.60)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	style.set_content_margin_all(0.0)
+	return style
 
 
 ## 主动攻击二次确认：叠加在部队对话之上，取消后直接回到原对话面板。
@@ -2960,14 +3072,16 @@ func _build_encounter_dialogue_panel() -> void:
 
 
 ## 将所有遭遇/部队对话面板统一锚定在屏幕下方。
-func _apply_bottom_dialogue_layout(panel: PanelContainer) -> void:
+func _apply_bottom_dialogue_layout(
+	panel: PanelContainer, panel_height: float = NPC_DIALOGUE_PANEL_HEIGHT
+) -> void:
 	panel.anchor_left = 0.5
 	panel.anchor_top = 1.0
 	panel.anchor_right = 0.5
 	panel.anchor_bottom = 1.0
 	panel.offset_left = -NPC_DIALOGUE_PANEL_WIDTH * 0.5
 	panel.offset_right = NPC_DIALOGUE_PANEL_WIDTH * 0.5
-	panel.offset_top = -NPC_DIALOGUE_BOTTOM_MARGIN - NPC_DIALOGUE_PANEL_HEIGHT
+	panel.offset_top = -NPC_DIALOGUE_BOTTOM_MARGIN - panel_height
 	panel.offset_bottom = -NPC_DIALOGUE_BOTTOM_MARGIN
 
 
@@ -3067,6 +3181,9 @@ func _uses_encounter_dialogue(party: PartyData) -> bool:
 		return false
 	if party.party_kind == PartyData.PartyKind.BANDIT \
 			or party.faction_id == FactionManager.BANDIT_FACTION_ID:
+		return true
+	if party.party_kind == PartyData.PartyKind.DESERTER \
+			or party.faction_id == FactionManager.DESERTER_FACTION_ID:
 		return true
 	return _lord_noble_of_party(party) != null
 
@@ -3364,10 +3481,37 @@ func _encounter_text() -> EncounterTextConfig:
 func _encounter_dialogue_text(
 	reason: EncounterManager.EncounterReason, party: PartyData
 ) -> String:
+	if party != null and party.party_kind == PartyData.PartyKind.VILLAGER:
+		return _villager_encounter_text(party)
 	var kind_key: String = party.get_kind_key() if party != null else "GENERIC"
 	return _encounter_text().get_text(
 		EncounterManager.reason_key(reason), kind_key
 	)
+
+
+## 村民对白只由所属村庄的当前所有者家族决定；
+## 村庄所有权变化后，下一次遭遇会读取新的所有者，而不是村民队伍的阵营关系。
+func _villager_encounter_text(party: PartyData) -> String:
+	var village: SettlementData = null
+	if _context != null and party != null and not party.village_id.is_empty():
+		village = _context.settlement_manager.get_settlement(party.village_id)
+	var village_name: String = village.display_name if village != null else ""
+	if village_name.strip_edges().is_empty() and party != null:
+		village_name = party.party_name.trim_suffix("村民队伍")
+	if village_name.strip_edges().is_empty():
+		village_name = "附近"
+	return _encounter_text().get_villager_greeting(
+		village_name, _villager_village_is_player_house(village)
+	)
+
+
+## 归属判定读取村庄的权威所有者家族，与队伍阵营/临时关系无关。
+func _villager_village_is_player_house(village: SettlementData) -> bool:
+	if _context == null or village == null or village.owner_house_id.is_empty():
+		return false
+	var player_house := _context.get_player_house()
+	return player_house != null and not player_house.house_id.is_empty() \
+		and player_house.house_id == village.owner_house_id
 
 
 func _party_leader(party: PartyData) -> UnitData:
@@ -3829,7 +3973,7 @@ func _update_party_hover() -> void:
 	if _hover_panel == null:
 		return
 	if _context == null or _player_party == null or _battle_transition_started \
-			or _is_input_blocked():
+			or _is_input_blocked() or _is_pointer_over_ui():
 		_hide_party_hover()
 		return
 	# 停留部队没有圆形图标；驻留旗帜与 NPC 贵族旗帜一致，只作识别，
@@ -3871,7 +4015,7 @@ func _hide_party_hover() -> void:
 ## 同一时刻只高亮一个目标，离开后立即清除。
 func _update_hover_outline() -> void:
 	if _context == null or _player_party == null or _battle_transition_started \
-			or _is_input_blocked():
+			or _is_input_blocked() or _is_pointer_over_ui():
 		_set_hover_outline("", "")
 		return
 	_apply_hover_outline_at(get_global_mouse_position())
@@ -4241,12 +4385,19 @@ func _update_battle_display() -> void:
 	if _context == null:
 		return
 	var battles: Array[BattleSession] = _context.battle_manager.get_active_battles()
+	var visible_battles: Array[BattleSession] = []
 	var active_ids: Dictionary = {}
 	for battle: BattleSession in battles:
+		# 视野外战斗不创建标记、不显示信息、不响应悬浮/点击。
+		if battle == null or not is_world_position_in_observation(
+			battle.world_position
+		):
+			continue
+		visible_battles.append(battle)
 		active_ids[battle.battle_id] = true
 		_ensure_battle_marker(battle)
 
-	# 只删除已经结束或不存在的战斗标记，不影响其他战斗。
+	# 只删除已经结束、不存在或已离开视野的战斗标记，不影响其他战斗。
 	for battle_id_value: Variant in _battle_markers.keys():
 		var battle_id: String = str(battle_id_value)
 		if active_ids.has(battle_id):
@@ -4256,13 +4407,14 @@ func _update_battle_display() -> void:
 			stale.queue_free()
 		_battle_markers.erase(battle_id)
 
+	# 参战部队图标仍需按全部战斗隐藏；视野判断只作用于战斗标记与悬浮面板。
 	_update_battle_participant_icons(battles)
 	# 战斗信息面板不再自动常驻，只由鼠标悬浮对应战斗标记触发。
 	if not _battle_mouse_hover_enabled or _is_input_blocked() \
-			or _battle_transition_started:
+			or _battle_transition_started or _is_pointer_over_ui():
 		_hide_battle_hover()
 	else:
-		_apply_battle_hover(get_global_mouse_position(), battles)
+		_apply_battle_hover(get_global_mouse_position(), visible_battles)
 
 
 ## 供输入与自动化测试共用：在给定世界坐标上检测并显示对应战斗信息。
@@ -4288,6 +4440,9 @@ func _find_battle_at(
 	var best_distance: float = BATTLE_MARKER_HOVER_RADIUS
 	for battle: BattleSession in candidates:
 		if battle == null:
+			continue
+		# 命中检测层排除视野外战斗；进入视野后自动恢复可悬浮。
+		if not is_world_position_in_observation(battle.world_position):
 			continue
 		var distance := world_position.distance_to(battle.world_position)
 		if distance <= best_distance:
@@ -4860,6 +5015,16 @@ func _set_camera_zoom(value: float) -> void:
 	camera.zoom = Vector2(zoom_value, zoom_value)
 
 
+## 只有缩放值实际变化才触发指示条淡入；到达上下限后继续滚轮不显示。
+func _zoom_camera_and_notify(value: float) -> void:
+	var previous_zoom: float = camera.zoom.x
+	_set_camera_zoom(value)
+	if is_equal_approx(previous_zoom, camera.zoom.x):
+		return
+	if _camera_zoom_indicator != null:
+		_camera_zoom_indicator.notify_zoom_changed()
+
+
 ## 只由玩家主动点击地点调用；设置当前地点并打开面板。
 func _open_settlement(settlement: SettlementData) -> void:
 	_pending_settlement_interaction_id = ""
@@ -4918,33 +5083,35 @@ func _refresh_settlement_info(settlement: SettlementData) -> void:
 	_settlement_prosperity_label.text = _format_prosperity_with_change(
 		settlement.prosperity, settlement.prosperity_daily_change
 	)
-	var is_village_for_food: bool = (
-		settlement.settlement_type == SettlementData.SettlementType.VILLAGE
-	)
-	if _settlement_food_row != null:
-		_settlement_food_row.visible = not is_village_for_food
-	if _settlement_food_label != null:
-		_settlement_food_label.text = "存粮：%.0f/%.0f（%+.0f）" % [
-			settlement.food_stock,
-			settlement.food_stock_capacity,
-			settlement.food_stock_daily_change,
-		]
-	_settlement_tax_label.text = "预计每日税收：%s" % GoldUtils.format(
-		settlement.tax_income_per_day
-	)
-	# 数据刷新时关闭可能仍指向旧数值的悬浮提示，重新悬浮会读取最新数据。
-	_hide_settlement_stat_tooltip()
 	var is_village: bool = (
 		settlement.settlement_type == SettlementData.SettlementType.VILLAGE
 	)
 	var is_town: bool = (
 		settlement.settlement_type == SettlementData.SettlementType.TOWN
 	)
+	if _settlement_food_row != null:
+		_settlement_food_row.visible = not is_village
+	if _settlement_food_label != null:
+		_settlement_food_label.text = "存粮：%.0f/%.0f（%+.0f）" % [
+			settlement.food_stock,
+			settlement.food_stock_capacity,
+			settlement.food_stock_daily_change,
+		]
+	# 城镇信息面板不再展示每日税收；村庄保留，城堡沿用原规则。
+	_settlement_tax_label.visible = not is_town
+	_settlement_tax_label.text = "预计每日税收：%s" % GoldUtils.format(
+		settlement.tax_income_per_day
+	)
+	# 数据刷新时关闭可能仍指向旧数值的悬浮提示，重新悬浮会读取最新数据。
+	_hide_settlement_stat_tooltip()
 	# 市场只通过地点类型判断：村庄只卖补给，城镇另有马匹；城堡没有市场。
 	var has_market: bool = is_village or is_town
 	_settlement_market_button.visible = has_market
 	_settlement_market_button.disabled = not has_market
 	_settlement_market_button.text = "购买补给" if is_village else "交易市场"
+	# 城镇/村庄不再单独展示采邑储备行；村庄储备数据与征召按钮保持不变，
+	# 城堡沿用原有的“不适用”展示，不在本次范围内重做。
+	_settlement_fief_label.visible = not (is_village or is_town)
 	if is_village:
 		_settlement_fief_label.text = "采邑储备：%d / %d 组" % [
 			settlement.fief_recruitment_stock,
@@ -4963,7 +5130,7 @@ func _refresh_settlement_info(settlement: SettlementData) -> void:
 	_settlement_recruit_button.visible = owns
 	_settlement_recruit_button.disabled = not owns \
 		or settlement.fief_recruitment_stock <= 0
-	_settlement_recruit_button.text = "征召 1 组采邑（6 人，剩 %d 组）" \
+	_settlement_recruit_button.text = "征召采邑（剩余%d组储备）" \
 		% settlement.fief_recruitment_stock
 
 	# 驻军管理只对“城堡 + 玩家真实所属家族”开放，不使用关系度推断。
@@ -5109,6 +5276,10 @@ func _append_household_report(lines: Array[String], settlement: SettlementData) 
 	lines.append("")
 	lines.append("上次结算以来：")
 	lines.append("自然增长：%+d" % int(report.get("natural_growth", 0)))
+	# 城镇/城堡按繁荣度相对户数的偏差增长或流失；与村庄自然增长分开显示。
+	var prosperity_change: int = int(report.get("prosperity_dynamic", 0))
+	if prosperity_change != 0:
+		lines.append("繁荣度变化：%+d" % prosperity_change)
 	var fief_change: int = int(report.get("fief_recruitment", 0))
 	if fief_change != 0:
 		lines.append("采邑征召：%+d" % fief_change)
@@ -5123,18 +5294,56 @@ func _append_household_report(lines: Array[String], settlement: SettlementData) 
 func _append_food_report(lines: Array[String], settlement: SettlementData) -> void:
 	var report: Dictionary = settlement.food_report
 	lines.append("")
-	lines.append("上次结算明细：")
-	lines.append("农户产出：%+.0f" % float(report.get("household_production", 0.0)))
-	var caravan_total: float = float(report.get("caravan", 0.0))
-	if not is_zero_approx(caravan_total):
-		lines.append("村民运送：%+.0f" % caravan_total)
-		var details: Variant = report.get("caravan_detail", {})
-		if details is Dictionary:
-			for key: Variant in (details as Dictionary).keys():
-				lines.append("  %s：%+.0f" % [
-					str(key), float((details as Dictionary)[key])
-				])
-	lines.append("市场采购：%+.0f" % float(report.get("market_purchase", 0.0)))
+	lines.append("存粮变化明细：")
+	# 地点自身产出单独列出；不再与市场采购合并成“其他来源”。
+	lines.append("地点内部产出：%+.0f" % float(
+		report.get("household_production", 0.0)
+	))
+	var details: Variant = report.get("caravan_detail", {})
+	var used_keys: Dictionary = {}
+	var detail_dict: Dictionary = details if details is Dictionary else {}
+	# 每个附属村庄单独一行：没有实际供粮时显示真实值 0，不省略、不合并。
+	var villages: Array[SettlementData] = []
+	if _context != null:
+		villages = _context.settlement_manager.get_villages_of(
+			settlement.settlement_id
+		)
+	villages.sort_custom(func(a: SettlementData, b: SettlementData) -> bool:
+		return a.display_name < b.display_name
+	)
+	for village: SettlementData in villages:
+		if village == null:
+			continue
+		var amount: float = 0.0
+		for key: String in [village.settlement_id, village.display_name]:
+			if detail_dict.has(key):
+				amount += float(detail_dict.get(key, 0.0))
+				used_keys[key] = true
+		lines.append("%s的产出：%+.0f" % [village.display_name, amount])
+
+	# 实际供粮但当前不属于该地点的来源（旧存档按名称记录、附属关系变化等）
+	# 也必须逐条展示，不能遗漏或并入其他行。
+	var extra_keys: Array[String] = []
+	for key: Variant in detail_dict.keys():
+		var key_text: String = str(key)
+		if used_keys.has(key_text):
+			continue
+		extra_keys.append(key_text)
+	extra_keys.sort()
+	for key: String in extra_keys:
+		var display_name: String = key
+		if _context != null:
+			var source := _context.settlement_manager.get_settlement(key)
+			if source != null:
+				display_name = source.display_name
+		lines.append("%s的产出：%+.0f" % [
+			display_name, float(detail_dict.get(key, 0.0))
+		])
+
+	# 市场采购是独立来源，单独列出，不伪装成村庄供粮。
+	lines.append("市场采购：%+.0f" % float(
+		report.get("market_purchase", 0.0)
+	))
 	lines.append("驻军消耗：%+.0f" % -float(
 		report.get("garrison_consumption", 0.0)
 	))
@@ -5144,12 +5353,10 @@ func _append_food_report(lines: Array[String], settlement: SettlementData) -> vo
 	var shortage_households: int = int(report.get("shortage_households", 0))
 	if shortage_households != 0:
 		lines.append("缺粮损失户数：%+d" % shortage_households)
+	# 展示实际超出容量、被转化掉的存粮数量（负数），不展示繁荣度增量。
 	var overflow: float = float(report.get("overflow", 0.0))
 	if not is_zero_approx(overflow):
-		lines.append("超出容量未保留：%+.0f" % -overflow)
-	var surplus_gain: float = float(report.get("surplus_to_prosperity", 0.0))
-	if not is_zero_approx(surplus_gain):
-		lines.append("盈余转化繁荣度：%+.1f" % surplus_gain)
+		lines.append("盈余转化繁荣度：%+.0f" % -overflow)
 	lines.append("当日净变化：%+.0f" % float(
 		report.get("net_change", settlement.food_stock_daily_change)
 	))
@@ -6101,13 +6308,13 @@ func _show_world_floating_text(world_position: Vector2, text: String) -> void:
 	var label := Label.new()
 	label.name = "WorldFloatingText"
 	label.text = text
-	label.position = world_position - Vector2(160.0, 24.0)
-	label.size = Vector2(320.0, 26.0)
+	label.position = world_position - Vector2(180.0, 26.0)
+	label.size = Vector2(360.0, 30.0)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.z_index = 40
 	label.theme = UiTheme.create()
-	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_font_size_override("font_size", 17)
 	label.add_theme_color_override("font_color", Color("#ffe6a8"))
 	label.add_theme_color_override(
 		"font_shadow_color", Color(0.0, 0.0, 0.0, 0.9)
@@ -7113,6 +7320,91 @@ func set_top_info_hover_for_test(kind: String, entered: bool) -> void:
 func _set_time_buttons_enabled(enabled: bool) -> void:
 	for button: Button in _time_buttons:
 		button.disabled = not enabled
+
+
+## ESC 关闭当前最上层的信息面板/弹窗；返回 true 表示本次按键已被处理。
+## 百科存在浏览历史时只返回上一级，到达主视图才关闭整个面板。
+func _handle_escape_ui() -> bool:
+	if _settings_panel != null and _settings_panel.is_open():
+		if _settings_panel.is_confirm_open():
+			_settings_panel.cancel_confirm()
+		else:
+			_close_settings_panel()
+		return true
+	if _event_detail_dialog != null and _event_detail_dialog.visible:
+		_event_detail_dialog.close()
+		return true
+	if _encyclopedia_panel != null and _encyclopedia_panel.is_open():
+		_encyclopedia_panel.handle_escape()
+		return true
+	if _event_center_panel != null and _event_center_panel.visible:
+		close_event_center()
+		return true
+	if _family_panel != null and _family_panel.visible:
+		close_family_panel()
+		return true
+	if _kingdom_panel != null and _kingdom_panel.visible:
+		close_kingdom_system()
+		return true
+	if _party_manage_panel != null and _party_manage_panel.visible:
+		close_party_panel()
+		return true
+	if _inventory_panel != null and _inventory_panel.visible:
+		close_inventory()
+		return true
+	return false
+
+
+## 任一信息面板打开时，右侧单个事件提示整体隐藏；
+## 面板关闭后由事件当前真实状态决定是否恢复，不修改事件数据。
+func _is_any_info_panel_open() -> bool:
+	return _is_event_center_open() or _is_family_open() \
+		or _is_kingdom_open() or _is_inventory_open() \
+		or _is_party_manage_open() or _is_encyclopedia_open() \
+		or _is_settings_open()
+
+
+func _is_event_center_open() -> bool:
+	return _event_center_panel != null and _event_center_panel.visible
+
+
+func _is_family_open() -> bool:
+	return _family_panel != null and _family_panel.visible
+
+
+func _is_kingdom_open() -> bool:
+	return _kingdom_panel != null and _kingdom_panel.visible
+
+
+func _is_inventory_open() -> bool:
+	return _inventory_panel != null and _inventory_panel.visible
+
+
+func _is_party_manage_open() -> bool:
+	return _party_manage_panel != null and _party_manage_panel.visible
+
+
+func _is_encyclopedia_open() -> bool:
+	return _encyclopedia_panel != null and _encyclopedia_panel.is_open()
+
+
+func _is_settings_open() -> bool:
+	return _settings_panel != null and _settings_panel.is_open()
+
+
+## 鼠标是否位于大地图自身的可交互 UI 控件上。
+## GUI 只消费输入事件，而地图的悬浮/描边/战斗提示通过轮询鼠标位置驱动，
+## 因此必须显式判断悬停控件，避免 UI 背后继续响应地图交互。
+func _is_pointer_over_ui() -> bool:
+	if _ui_root == null:
+		return false
+	var viewport := get_viewport()
+	if viewport == null:
+		return false
+	var hovered: Control = viewport.gui_get_hovered_control()
+	if hovered == null or not is_instance_valid(hovered):
+		return false
+	return hovered == _ui_root or _ui_root.is_ancestor_of(hovered)
 
 
 func _is_input_blocked() -> bool:

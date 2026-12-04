@@ -80,7 +80,9 @@ func _setup_world() -> void:
 	_context.captivity_manager.set_config(config)
 
 	_player = _context.get_player_party()
-	_captor = _find_party(WorldInitializer.BANDIT_PARTY_NAME)
+	# 商队与强盗/劫匪在读档时会被移除；使用保留的逃兵阵营作为押送方，
+	# 以覆盖被俘、恢复、逃脱与存档往返。
+	_captor = _make_deserter_captor()
 	_hero = _context.get_player_unit()
 	_check(
 		_player != null and _captor != null and _hero != null,
@@ -454,6 +456,33 @@ func _test_escape_protection(restored: WorldContext) -> void:
 		"保护期结束后 AI 可再次主动拦截玩家"
 	)
 	restored.encounter_manager.clear_pending_player_encounter()
+
+
+## 逃兵属于保留的特殊阵营，读档不会被商队/强盗清理逻辑移除。
+func _make_deserter_captor() -> PartyData:
+	if _context == null or _player == null:
+		return null
+	var militia := load("res://Data/Units/infantry_militia.tres") as UnitConfig
+	if militia == null:
+		return null
+	var party := _context.party_manager.create_party(
+		FactionManager.DESERTER_FACTION_ID,
+		_player.world_position + Vector2(90.0, 0.0),
+		"测试逃兵押送队",
+		PartyData.PartyKind.DESERTER
+	)
+	if party == null:
+		return null
+	for index: int in range(6):
+		var unit := _context.unit_manager.create_unit(
+			militia, FactionManager.DESERTER_FACTION_ID
+		)
+		if unit == null:
+			return null
+		if index == 0:
+			party.leader_unit_id = unit.unit_id
+		_context.party_manager.add_member(party.party_id, unit.unit_id)
+	return party
 
 
 func _find_party(party_name: String) -> PartyData:

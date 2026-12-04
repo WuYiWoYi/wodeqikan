@@ -24,7 +24,7 @@
 | `faction_id` | String | 所属阵营 |
 | `family_id` | String | 所属家族；可为空，只影响表现，不代表阵营关系 |
 | `control_type` | enum | PLAYER / AI；决定由玩家输入还是 AIManager 下达指令 |
-| `party_kind` | enum | GENERIC / PLAYER / FAMILY / MERCHANT / BANDIT / GUARD；只用于配置、表现与对话文本 |
+| `party_kind` | enum | GENERIC / PLAYER / FAMILY / MERCHANT / BANDIT / GUARD / VILLAGER / DESERTER；只用于配置、表现与对话文本 |
 | `banner_texture_path` | String | 部队旗帜贴图；为空时回退家族旗帜 |
 | `leader_unit_id` | String | 部队领袖的 `UnitData.unit_id`；玩家部队、家族部队与普通 NPC 均可拥有 |
 | `leader_noble_id` | String | 指挥该部队的贵族 `NobleData.lord_id`；用于政治关系、增援提示与百科 |
@@ -39,12 +39,16 @@
 | `current_target_id` | String | 跟随/追击目标部队 ID；战斗中也会被清空 |
 | `movement_state` | enum | IDLE / MOVING |
 | `battle_state` | enum | AVAILABLE / IN_BATTLE / RETURNING / DISABLED |
-| `ai_type` | enum | NONE / TRADE_ROUTE / PATROL / BANDIT / GUARD |
+| `ai_type` | enum | NONE / TRADE_ROUTE / PATROL / BANDIT / GUARD / DESERTER |
 | `ai_route_index` | int | 下一步要前往的路线点索引 |
 | `ai_route_settlement_ids` | Array[String] | 商队路线 / 强盗游荡点的 stable `settlement_id` 列表 |
 | `ai_patrol_points` | Array[Vector2] | 部队专属巡逻点；为空时使用 AIManager 全局路线 |
 | `attack_intent` | bool | 运行时攻击/拦截意图，不进入存档；由 AIManager 维护 |
 | `focus_party_id` | String | 玩家主动追逐/接近的目标部队；运行时，不进入存档 |
+| `village_id` | String | 村民队伍所属村庄的稳定 `settlement_id`；持久化，`VILLAGER` 专用 |
+| `caravan_phase` / `caravan_*` | enum / mixed | 村民队伍阶段、目的地、出发日、载货与停留计时；持久化，详见 `World_Map_System.md` §3.2 |
+| `chase_started_at` | float | 当前追击开始的世界秒；运行时，不进入存档 |
+| `chase_abandoned_target_id` / `chase_abandoned_until` | String / float | 刚放弃的目标与短期冷却截止；运行时，不进入存档 |
 
 ### 2.1 统一部队架构
 
@@ -435,7 +439,7 @@ NPC 原始速度按最初配置统一 ×5/2 换算，保持原相对差异；玩
 
 ### 13.3 枚举与领袖校验
 
-- `PartyData.from_dict()` 对 `current_order`、`movement_state`、`battle_state` 做范围校验，非法值回退默认。
+- `PartyData.from_dict()` 对 `current_order`、`movement_state`、`battle_state`、`party_kind`、`ai_type` 做范围校验，非法值回退默认。
 - `PartyManager.validate_membership_consistency()` 额外要求：
   - `leader_unit_id` 非空时必须出现在本部队 `member_unit_ids`；
   - 领袖单位必须存在于 `UnitManager`。
