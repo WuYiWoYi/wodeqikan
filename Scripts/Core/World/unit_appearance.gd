@@ -108,17 +108,52 @@ static func ensure_random(
 	config: AppearanceConfig,
 	is_leader: bool = false,
 	rng: RandomNumberGenerator = null,
-	is_mercenary: bool = false
+	is_mercenary: bool = false,
+	is_villager: bool = false
 ) -> void:
 	if unit == null or not unit.appearance.is_empty():
 		return
 
 	var appearance: Dictionary = build_appearance(
-		unit_config, family, config, is_leader, rng, is_mercenary
+		unit_config, family, config, is_leader, rng, is_mercenary, is_villager
 	)
-	if family != null and not is_mercenary:
+	if family != null and not is_mercenary and not is_villager:
 		unit.family_id = family.family_id
 	unit.appearance = appearance
+
+
+## 村民外观：只在缺少村民罩袍记录时补充分配一次；已有 VILLAGER 样式直接保留。
+## 旧存档中的村民单位在读档时补充分配，结果随 UnitData.appearance 持久化，
+## 之后重进场景/再次读档不会重新随机。
+static func ensure_villager_random(
+	unit: UnitData,
+	config: AppearanceConfig,
+	rng: RandomNumberGenerator = null
+) -> void:
+	if unit == null:
+		return
+	if get_tabard_variant(unit) == "VILLAGER" \
+			and not get_texture_path(unit, "tabard_texture_path").is_empty():
+		return
+	# 旧档补分配也以 unit_id 为种子：即使尚未保存，重复读档仍得到同一样式。
+	var effective_rng: RandomNumberGenerator = rng
+	if effective_rng == null:
+		effective_rng = RandomNumberGenerator.new()
+		effective_rng.seed = hash(unit.unit_id) \
+			if not unit.unit_id.is_empty() else 0
+	unit.appearance = build_appearance(
+		null, null, config, false, effective_rng, false, true
+	)
+
+
+## 场景内纯表现村民（市民/头人）的稳定外观：以角色稳定键做种子，
+## 同一切换场景/重新进入均得到同一样式，不写入存档。
+static func build_villager_appearance_for_key(
+	config: AppearanceConfig, key: String
+) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(key)
+	return build_appearance(null, null, config, false, rng, false, true)
 
 
 ## 生成一份可持久化的外观字典，不依赖 UnitData。
@@ -126,13 +161,15 @@ static func ensure_random(
 ## - 按 tier 使用专属罩袍；
 ## - 不使用家族罩袍颜色、家族制式长矛或领袖缨饰；
 ## - 只有配置中指定的兵种（无赖骑士）显示专属缨饰。
+## 村民外观只由 is_villager 与村民罩袍池决定，同样不读取家族视觉配置。
 static func build_appearance(
 	unit_config: UnitConfig,
 	family: FamilyConfig,
 	config: AppearanceConfig,
 	is_leader: bool = false,
 	rng: RandomNumberGenerator = null,
-	is_mercenary: bool = false
+	is_mercenary: bool = false,
+	is_villager: bool = false
 ) -> Dictionary:
 	var tier: int = clampi(unit_config.tier if unit_config != null else 1, 1, 3)
 	var appearance: Dictionary = {
@@ -145,6 +182,14 @@ static func build_appearance(
 		"plume_texture_path": "",
 		"spear_texture_path": "",
 	}
+
+	# 村民只换罩袍样式：不使用家族罩袍颜色、头盔、缨饰或家族长矛。
+	if is_villager:
+		appearance["tabard_variant"] = "VILLAGER"
+		if config != null:
+			appearance["tabard_texture_path"] = \
+				config.pick_villager_tabard_texture_path(rng)
+		return appearance
 
 	if config != null:
 		appearance["helmet_texture_path"] = config.pick_helmet_texture_path(tier, rng)

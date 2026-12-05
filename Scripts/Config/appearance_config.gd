@@ -26,6 +26,11 @@ extends Resource
 @export var mercenary_plume_config_ids: Array[String] = ["mercenary_rogue_knight"]
 @export var mercenary_plume_texture_path: String = ""
 
+@export_category("Villager Appearance")
+## 村民罩袍随机池：只用于村民队伍成员、城镇市民与村庄村民表现。
+## 结果一次性写入 UnitData.appearance，读档/重进场景不重新随机。
+@export var villager_tabard_texture_paths: Array[String] = []
+
 @export_category("Identity Appearance Override")
 ## 国王身份对应的头盔外观覆盖。只在原本就会显示头盔时替换贴图；
 ## 不写入 UnitData.appearance / 装备数据，身份失效后自动恢复原头盔。
@@ -86,3 +91,17 @@ func get_mercenary_plume_texture_path(config_id: String) -> String:
 	if config_id.is_empty() or not mercenary_plume_config_ids.has(config_id):
 		return ""
 	return mercenary_plume_texture_path
+
+
+## 从村民罩袍池随机挑选；池为空返回空路径（回退普通身体贴图）。
+func pick_villager_tabard_texture_path(
+	rng: RandomNumberGenerator = null
+) -> String:
+	if villager_tabard_texture_paths.is_empty():
+		return ""
+	var index: int = rng.randi_range(
+		0, villager_tabard_texture_paths.size() - 1
+	) if rng != null else randi_range(
+		0, villager_tabard_texture_paths.size() - 1
+	)
+	return villager_tabard_texture_paths[index]

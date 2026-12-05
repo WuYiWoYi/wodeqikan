@@ -102,7 +102,7 @@ func _test_houses_and_kingdoms() -> void:
 			"king_rank": NobleData.Rank.DUKE,
 		},
 		{
-			"id": KINGDOM_TAINA, "name": "泰纳伯公国",
+			"id": KINGDOM_TAINA, "name": "泰纳公国",
 			"ruler": HOUSE_TAINA, "people": "蒙卡人",
 			"vassals": [],
 			"king_rank": NobleData.Rank.DUKE,

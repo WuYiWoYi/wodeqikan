@@ -4,7 +4,7 @@ extends Node
 ## - 抵达城镇/城堡但未进入时仍显示普通图标，不提前生成旗帜；
 ## - 进入 TRADING 驻留后图标隐藏、建筑下方显示村民旗帜；
 ## - 返村休息（AT_VILLAGE）同样隐藏图标并在村庄下方显示旗帜；
-## - 移动图标与驻留旗帜都使用所属村庄当前家族的旗帜；
+## - 移动图标与驻留旗帜统一使用村民通用旗帜；
 ## - 队伍数据、货物、所属村庄与阶段不丢失；
 ## - 交易在停留时间到达后发生，TIPS 在建筑位置浮出；
 ## - 离开地点后恢复普通图标并返村；城镇与城堡流程一致；
@@ -14,6 +14,12 @@ extends Node
 ##     res://Tests/SystemTests/villager_settlement_station_test.tscn
 
 const MAP_SCENE_PATH: String = "res://Scenes/WorldMap/world_map.tscn"
+const VILLAGER_BANNER_PATH: String = \
+	"res://art/正式人物美术/村民相关美术/村民通用旗帜.png"
+const GARRISON_BADGE_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_驻军标识.png"
+const VILLAGER_BADGE_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_村民标识.png"
 
 var _failed: bool = false
 var _context: WorldContext = null
@@ -133,12 +139,10 @@ func _run() -> void:
 	var village_family := _context.family_registry.get_config(
 		village.family_id if village != null else ""
 	)
-	var expected_banner: String = (
-		village_family.banner_texture_path if village_family != null else ""
-	)
+	var expected_banner: String = VILLAGER_BANNER_PATH
 	_check(
 		_icon(caravan).get_flag_texture_path() == expected_banner,
-		"村民移动图标使用所属村庄家族旗帜"
+		"村民移动图标使用村民通用旗帜"
 	)
 	if bar != null:
 		_check(
@@ -149,7 +153,7 @@ func _run() -> void:
 		var entry: Dictionary = bar.get_entry(index)
 		_check(
 			str(entry.get("texture_path", "")) == expected_banner,
-			"驻留旗帜使用所属村庄家族旗帜"
+			"驻留旗帜使用村民通用旗帜"
 		)
 		if village_family != null:
 			_check(
@@ -233,6 +237,7 @@ func _run() -> void:
 	_check_castle_station()
 	_check_home_village_stay()
 	_check_unified_party_hover()
+	_check_villager_appearance_and_badges()
 
 
 ## 新世界初始化：村民队伍必须生成在所属村庄外围的野外，而不是村庄内部；
@@ -351,16 +356,12 @@ func _check_home_village_stay() -> void:
 			and bar.get_banner_party_ids().has(party.party_id),
 		"村庄下方显示村民驻留旗帜"
 	)
-	var village_family := _context.family_registry.get_config(
-		village.family_id
-	)
-	if bar != null and village_family != null:
+	if bar != null:
 		var index: int = bar.get_banner_party_ids().find(party.party_id)
 		var entry: Dictionary = bar.get_entry(index)
 		_check(
-			str(entry.get("texture_path", ""))
-				== village_family.banner_texture_path,
-			"村庄驻留旗帜使用村庄所有者家族旗帜"
+			str(entry.get("texture_path", "")) == VILLAGER_BANNER_PATH,
+			"村庄驻留旗帜使用村民通用旗帜"
 		)
 	for _i: int in range(30):
 		_map.call("_process", 0.016)
@@ -453,6 +454,157 @@ func _check_unified_party_hover() -> void:
 	)
 
 
+## 村民罩袍持久化 / 旧档补齐 / 驻军与村民身份标识仅按真实类型判定。
+func _check_villager_appearance_and_badges() -> void:
+	var config: AppearanceConfig = _context.appearance_config
+	_check(
+		config != null and config.villager_tabard_texture_paths.size() == 6,
+		"村民罩袍池配置六种样式"
+	)
+	var caravan := _find_villager_party()
+	if caravan == null or config == null:
+		return
+	var sample := _context.unit_manager.get_unit(caravan.member_unit_ids[0])
+	_check(sample != null, "村民队伍包含真实单位")
+	if sample == null:
+		return
+	var first_path: String = UnitAppearance.get_texture_path(
+		sample, "tabard_texture_path"
+	)
+	_check(
+		UnitAppearance.get_tabard_variant(sample) == "VILLAGER"
+			and config.villager_tabard_texture_paths.has(first_path),
+		"村民单位使用村民罩袍池中的样式"
+	)
+	# 重复确保不会重新随机。
+	UnitAppearance.ensure_villager_random(sample, config)
+	_check(
+		UnitAppearance.get_texture_path(sample, "tabard_texture_path")
+			== first_path,
+		"已有村民罩袍样式不重新随机"
+	)
+	# 模拟旧存档缺失外观：读档补齐一次后保持稳定。
+	sample.appearance = {}
+	_context.village_caravan_manager.call("ensure_caravans")
+	var assigned: String = UnitAppearance.get_texture_path(
+		sample, "tabard_texture_path"
+	)
+	_check(
+		UnitAppearance.get_tabard_variant(sample) == "VILLAGER"
+			and config.villager_tabard_texture_paths.has(assigned),
+		"旧存档村民读档时补充分配罩袍"
+	)
+	_context.village_caravan_manager.call("ensure_caravans")
+	_check(
+		UnitAppearance.get_texture_path(sample, "tabard_texture_path")
+			== assigned,
+		"补充分配后再次读档保持同一样式"
+	)
+	# 模拟再次读取仍无外观记录的旧档：同一 unit_id 必须得到同一样式。
+	sample.appearance = {}
+	_context.village_caravan_manager.call("ensure_caravans")
+	_check(
+		UnitAppearance.get_texture_path(sample, "tabard_texture_path")
+			== assigned,
+		"未保存时重复读档仍按 unit_id 得到同一样式"
+	)
+	# 场景内纯表现村民以稳定键取样式，重复构建结果一致。
+	var key_appearance: Dictionary = \
+		UnitAppearance.build_villager_appearance_for_key(
+			config, "town_citizen_0"
+		)
+	var key_appearance_again: Dictionary = \
+		UnitAppearance.build_villager_appearance_for_key(
+			config, "town_citizen_0"
+		)
+	_check(
+		key_appearance == key_appearance_again
+			and str(key_appearance.get("tabard_variant", "")) == "VILLAGER"
+			and config.villager_tabard_texture_paths.has(
+				str(key_appearance.get("tabard_texture_path", ""))
+			),
+		"场景市民按稳定键获得固定村民罩袍"
+	)
+	# 驻扎条目身份标识：驻军按 kind，村民按真实 party_kind，普通部队不显示。
+	_check(
+		str(_map.call("_stationed_badge_path", {"kind": "garrison"}))
+			== GARRISON_BADGE_PATH,
+		"驻军条目使用驻军专属标识"
+	)
+	_check(
+		str(_map.call("_stationed_badge_path", {
+			"kind": "party", "is_villager": true,
+		})) == VILLAGER_BADGE_PATH,
+		"村民队伍条目使用村民专属标识"
+	)
+	_check(
+		str(_map.call("_stationed_badge_path", {
+			"kind": "party", "is_villager": false,
+		})) == "",
+		"普通停留部队不显示特殊身份标识"
+	)
+	# 结构校验：驻军/村民条目同时具有左上角标识与右下角人数，普通条目没有标识。
+	var garrison_panel := _map.call("_make_stationed_entry", {
+		"kind": "garrison", "count": 12, "name": "城堡驻军",
+	}) as Control
+	var garrison_badge := garrison_panel.find_child(
+		"StationedBadge", true, false
+	) as TextureRect
+	_check(
+		garrison_panel.find_child("StationedCount", true, false) != null
+			and garrison_badge != null
+			and garrison_badge.position == Vector2(3.0, 3.0)
+			and garrison_badge.size == Vector2(24.0, 24.0),
+		"驻军条目左上角标识与右下角人数同时存在且尺寸固定"
+	)
+	var villager_panel := _map.call("_make_stationed_entry", {
+		"kind": "party", "party_id": "villager_badge_probe",
+		"is_villager": true, "count": 8, "name": "村民队伍",
+		"faction_id": "FACTION_VILLAGER",
+	}) as Control
+	_check(
+		villager_panel.find_child("StationedCount", true, false) != null
+			and villager_panel.find_child(
+				"StationedBadge", true, false
+			) != null,
+		"村民队伍条目左上角标识与右下角人数同时存在"
+	)
+	var normal_panel := _map.call("_make_stationed_entry", {
+		"kind": "party", "party_id": "normal_badge_probe",
+		"is_villager": false, "count": 6, "name": "普通部队",
+	}) as Control
+	_check(
+		normal_panel.find_child("StationedCount", true, false) != null
+			and normal_panel.find_child(
+				"StationedBadge", true, false
+			) == null,
+		"普通停留部队保留人数但不显示身份标识"
+	)
+	garrison_panel.free()
+	villager_panel.free()
+	normal_panel.free()
+	# 村民与驻军的敌我外圈关系使用同一套政治关系接口。
+	for party: PartyData in _context.party_manager.get_all_parties():
+		if party.party_kind != PartyData.PartyKind.VILLAGER:
+			continue
+		var village := _context.settlement_manager.get_settlement(
+			party.village_id
+		)
+		if village == null:
+			continue
+		var expected: int = _context.faction_manager \
+			.get_player_relation_for_house(village.owner_house_id) \
+			if not village.owner_house_id.is_empty() \
+			else FactionManager.PlayerRelation.NEUTRAL
+		_check(
+			_context.faction_manager.get_player_relation_for_party(
+				party.party_id
+			) == expected,
+			"村民队伍外圈关系跟随所属村庄政治归属"
+		)
+		break
+
+
 func _class_keys(party: PartyData) -> Array[String]:
 	var keys: Array[String] = []
 	var counts: Variant = _map.call("_party_class_counts", party)
@@ -475,7 +627,7 @@ func _hover_content() -> Control:
 	return _map.get("_hover_content") as Control
 
 
-## 不同村庄家族的村民队伍各自使用本村家族旗帜，不能共用同一面旗帜。
+## 不同村庄家族的村民队伍统一使用村民通用旗帜，不再跟随家族旗帜。
 func _check_distinct_villager_families() -> void:
 	var seen_families: Dictionary = {}
 	var checked: int = 0
@@ -495,9 +647,8 @@ func _check_distinct_villager_families() -> void:
 		seen_families[village.family_id] = true
 		checked += 1
 		_check(
-			_icon(party).get_flag_texture_path()
-				== family.banner_texture_path,
-			"村民队伍 %s 使用所属村庄家族旗帜" % party.party_id
+			_icon(party).get_flag_texture_path() == VILLAGER_BANNER_PATH,
+			"村民队伍 %s 使用村民通用旗帜" % party.party_id
 		)
 		if checked >= 2:
 			break
@@ -551,6 +702,19 @@ func _check_castle_station() -> void:
 			and bar.get_banner_party_ids().has(caravan.party_id),
 		"城堡下方显示村民驻留旗帜"
 	)
+	# 地点面板条目按真实部队类型标记村民；驻军条目不得被误判为村民。
+	var villager_entry_found: bool = false
+	var garrison_marked_villager: bool = false
+	for entry: Dictionary in _context.get_stationed_troop_entries(
+		destination.settlement_id
+	):
+		if str(entry.get("party_id", "")) == caravan.party_id:
+			villager_entry_found = bool(entry.get("is_villager", false))
+		if str(entry.get("kind", "")) == "garrison" \
+				and bool(entry.get("is_villager", false)):
+			garrison_marked_villager = true
+	_check(villager_entry_found, "驻扎条目标记真实村民队伍身份")
+	_check(not garrison_marked_villager, "驻军条目不会被误判为村民")
 
 	_context.village_caravan_manager.call("_leave_destination", caravan)
 	_map.call("_process", 0.5)

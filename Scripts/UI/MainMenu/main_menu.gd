@@ -2,6 +2,12 @@ extends Control
 ## 主菜单：新游戏、继续、读取、设置占位、退出。
 ##
 ## UI 只发起操作请求；世界恢复统一由 GameManager 执行。
+## 背景战场只是装饰场景：不创建战斗、不注册单位、不处理输入。
+
+const MENU_BATTLEFIELD_SCENE = preload("res://Scenes/MainMenu/menu_battlefield.tscn")
+const DisplaySettingsScript = preload("res://Scripts/Config/display_settings.gd")
+
+var _battlefield_background: Node2D = null
 
 var _continue_button: Button = null
 var _status_label: Label = null
@@ -17,17 +23,33 @@ var _settings_panel: PanelContainer = null
 
 
 func _ready() -> void:
+	# 显示设置独立于游戏存档；启动时恢复上次的窗口模式与分辨率。
+	DisplaySettingsScript.load_default().apply()
 	theme = UiTheme.create()
 	_build_ui()
 	_refresh_continue_button()
 
 
 func _build_ui() -> void:
+	# 兜底底色：装饰背景加载失败时仍保持可读的深色菜单。
 	var background := ColorRect.new()
 	background.name = "Background"
 	background.color = Color("#10151c")
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 必须低于装饰背景根节点（z = -100），否则会盖住战场；加载失败时仍作兜底。
+	background.z_index = -200
 	_set_full_rect(background)
 	add_child(background)
+
+	_build_battlefield_background()
+
+	# 暗色遮罩压低背景亮度，保证标题和按钮始终清晰；本身不拦截鼠标。
+	var dim := ColorRect.new()
+	dim.name = "BackgroundDim"
+	dim.color = Color(0.03, 0.045, 0.06, 0.38)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_set_full_rect(dim)
+	add_child(dim)
 
 	var center := CenterContainer.new()
 	center.name = "Center"
@@ -40,17 +62,17 @@ func _build_ui() -> void:
 	column.add_theme_constant_override("separation", 10)
 	center.add_child(column)
 
-	var title := _make_label("我的骑砍", 46)
+	var title := _make_label("我附庸的附庸", 52)
+	title.name = "TitleLabel"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_color", Color("#f2e6c6"))
+	title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	title.add_theme_constant_override("shadow_offset_x", 2)
+	title.add_theme_constant_override("shadow_offset_y", 3)
 	column.add_child(title)
 
-	var subtitle := _make_label("阶段 5 · 战斗与大地图原型", 16)
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_color_override("font_color", Color("#9fb0c2"))
-	column.add_child(subtitle)
-
 	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0.0, 16.0)
+	spacer.custom_minimum_size = Vector2(0.0, 30.0)
 	column.add_child(spacer)
 
 	var new_game_button := _make_button("新游戏", "NewGameButton", 44.0)
@@ -83,6 +105,17 @@ func _build_ui() -> void:
 
 	_build_load_panel()
 	_build_settings_panel()
+
+
+## 独立装饰场景：只负责背景表现，不进入正式战斗或世界模拟。
+func _build_battlefield_background() -> void:
+	if MENU_BATTLEFIELD_SCENE == null:
+		return
+	_battlefield_background = MENU_BATTLEFIELD_SCENE.instantiate() as Node2D
+	if _battlefield_background == null:
+		return
+	_battlefield_background.name = "MenuBattlefield"
+	add_child(_battlefield_background)
 
 
 func _build_load_panel() -> void:

@@ -30,6 +30,8 @@ var _vision_manager: VisionManager = null
 var _unit_manager: UnitManager = null
 var _world_log_manager: WorldLogManager = null
 var _config: SettlementEconomyConfig = null
+## 村民罩袍随机池；由 WorldContext 装配，只用于村民单位的外观初始化。
+var _appearance_config: AppearanceConfig = null
 
 ## party_id -> 威胁部队 ID；仅在发现威胁期间存在，不进入存档。
 var _flee_threat: Dictionary = {}
@@ -47,7 +49,8 @@ func setup(
 	world_map_manager: WorldMapManager,
 	vision_manager: VisionManager,
 	unit_manager: UnitManager,
-	config: SettlementEconomyConfig
+	config: SettlementEconomyConfig,
+	appearance_config: AppearanceConfig = null
 ) -> void:
 	_party_manager = party_manager
 	_settlement_manager = settlement_manager
@@ -57,10 +60,16 @@ func setup(
 	_vision_manager = vision_manager
 	_unit_manager = unit_manager
 	_config = config
+	_appearance_config = appearance_config
 
 
 func set_world_log_manager(world_log_manager: WorldLogManager) -> void:
 	_world_log_manager = world_log_manager
+
+
+## 静态配置在管理器装配之后加载；这里补齐村民罩袍池引用。
+func set_appearance_config(config: AppearanceConfig) -> void:
+	_appearance_config = config
 
 
 ## 新世界与读档后都调用：为每个缺少村民队伍的村庄补建一支。
@@ -101,6 +110,8 @@ func ensure_caravans() -> void:
 				_schedule_caravan_rebuild(settlement)
 			continue
 		_create_caravan(settlement)
+	# 旧存档中的村民单位（含已转存到其他部队的成员）缺少罩袍记录时补齐一次。
+	_ensure_all_villager_appearance()
 
 
 ## 由 WorldSimulation 每个世界 tick 调用。
@@ -594,6 +605,26 @@ func _find_caravan_for_village(village_id: String) -> PartyData:
 	return null
 
 
+## 为所有使用村民兵种配置的单位补齐村民罩袍；已有 VILLAGER 样式保持不变。
+## 覆盖旧存档中的村民队伍成员，以及已被俘/转存到其他部队的村民。
+## 只写 UnitData.appearance，不修改成员、属性、装备或所属村庄。
+func _ensure_all_villager_appearance() -> void:
+	if _unit_manager == null or _config == null:
+		return
+	for party: PartyData in _party_manager.get_all_parties():
+		if party == null:
+			continue
+		for unit_id: String in party.member_unit_ids:
+			var unit := _unit_manager.get_unit(unit_id)
+			if unit == null:
+				continue
+			var unit_config := _unit_manager.get_unit_config(unit.config_id)
+			if unit_config == null \
+					or unit_config.config_id != _config.caravan_unit_config_id:
+				continue
+			UnitAppearance.ensure_villager_random(unit, _appearance_config)
+
+
 func _create_caravan(village: SettlementData) -> void:
 	var destination := _destination_for(village)
 	# 新世界初始状态是“野外的普通队伍”：位置在村庄外围的野外，
@@ -632,6 +663,8 @@ func _create_caravan(village: SettlementData) -> void:
 				)
 				if unit == null:
 					continue
+				# 村民罩袍一次性随机并随 UnitData.appearance 持久化。
+				UnitAppearance.ensure_villager_random(unit, _appearance_config)
 				if _party_manager.add_member(party.party_id, unit.unit_id) \
 						and party.leader_unit_id.is_empty():
 					party.leader_unit_id = unit.unit_id

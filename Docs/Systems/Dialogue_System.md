@@ -110,7 +110,11 @@ DialogueData (Resource)
 
 ## 7. UI
 
-- 显示说话者、文本、选项。
+- 公共布局由 `Scripts/UI/Dialogue/dialogue_panel.gd`（`DialoguePanel`）提供：
+  左侧人物贴图；右侧上方姓名与身份（或兵力/关系）信息；下方带独立背景、
+  边框与圆角的对话文本与交互按钮区域。
+- 村庄头人/冒险者、城镇商人/铁匠/奴隶贩子、大地图劫匪/领主对话共用同一
+  视觉结构；各场景只提供人物、身份、文本、选项与业务动作。
 - 村庄 `DialogueManager` 对话仍可显示条件不满足的原因；大地图部队交互对话对不可执行选项直接隐藏，不生成禁用按钮（见第 10 节）。
 - 键盘和鼠标都可操作。
 - 对话 UI 不直接执行效果，只把选择交给 `DialogueManager` 或控制器。
@@ -121,7 +125,8 @@ DialogueData (Resource)
 |---|---|
 | `DialogueManager` 会话与节点跳转 | 已实现 |
 | `DialogueData` 数据 Resource | 已实现 |
-| 村庄对话 UI（屏幕下方） | 已实现：NPC 名称、文本、数据驱动选项 |
+| 村庄对话 UI（屏幕下方） | 已实现：人物贴图、姓名、身份、文本、数据驱动选项；离开选项固定在最后 |
+| 城镇要人对话 UI | 已实现：商人/铁匠/奴隶贩子共用公共对话面板 |
 | 村庄头人触发与距离校验 | 已实现 |
 | 条件/效果命令表 | 未实现 |
 | 复杂对话树、多选项分支 | 数据结构可扩展；村庄头人可追加采邑选项，候选人提供招募选项 |
@@ -149,7 +154,7 @@ DialogueData (Resource)
 | 模块 | 职责 |
 |---|---|
 | `EncounterDialogueController` | 对话节点、动态选项、关系分级、位置查询、战斗请求 |
-| `EncounterDialoguePanel` | 底部头像/姓名/文本/选项/任意键提示，只发意图信号 |
+| `EncounterDialoguePanel` | 继承公共 `DialoguePanel`；只把控制器快照映射为头像/姓名/关系/文本/选项/任意键提示，并发意图信号 |
 | `EncounterTextConfig` | 全部对白、选项与关系分级模板 |
 | `RelationshipManager` | 玩家与 NPC 领主关系度的唯一读写/分级入口 |
 
@@ -159,7 +164,7 @@ DialogueData (Resource)
 - 关系度 -100..100，默认 0，五级互斥：严重敌视/不友好/中立/友好/非常友好。
 - 领主对话快照包含 `personal_relation_text` / `personal_relation_value` / `personal_relation_tier`，面板显示“与玩家的关系：+30（非常友好）”；数值来自 `RelationshipManager.get_relationship(noble.lord_id)`，不使用家族关系代替。
 - 不满足当前条件的选项在生成列表时直接隐藏，不显示灰色禁用按钮；`EncounterDialogueController.choose()` 仍会复核条件，防止过期选项被执行。
-- 玩家主动接触领主的问候只看个人关系度，不看家族或王国敌对；要求投降另有同族/同国限制。
+- 玩家主动接触领主的问候只看个人关系度，不看家族或王国敌对；要求投降另有同族/同国限制：同家族或同王国时**不生成**该选项，也不显示任何限制说明。
 - 位置查询只列当前领主家族的存活成员，排除当前领主与玩家；关系 < 0 时拒绝。
 - 战斗请求一次性消费；UI 不结算规则、不直接改世界字段。
 - 劫匪放行或领主结束对话后，通过 `EncounterManager` 的 AI 快照恢复对方拦截前目标。

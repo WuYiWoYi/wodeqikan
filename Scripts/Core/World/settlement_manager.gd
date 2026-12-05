@@ -4,6 +4,8 @@ extends RefCounted
 ##
 ## 只管理 SettlementData，不负责场景标记、交互面板或地点模拟。
 
+const CultureCatalogScript = preload("res://Scripts/Config/culture_catalog.gd")
+
 var _settlements: Dictionary = {}
 var _id_generator: IdGenerator = null
 ## 地点集合变更版本号：新增/删除/读档时递增。
@@ -142,6 +144,8 @@ func ensure_village_elders(id_generator: IdGenerator) -> void:
 		if elder != null and not elder.elder_id.is_empty():
 			existing_ids[elder.elder_id] = true
 
+	# 已分配姓名按文化收集，新增/补齐姓名时优先避开重复。
+	var used_names: Dictionary = _collect_used_names()
 	var claimed_ids: Dictionary = {}
 	for settlement: SettlementData in get_all_settlements():
 		if settlement.settlement_type != SettlementData.SettlementType.VILLAGE:
@@ -152,19 +156,168 @@ func ensure_village_elders(id_generator: IdGenerator) -> void:
 			claimed_ids[elder.elder_id] = true
 			if elder.village_id.is_empty():
 				elder.village_id = settlement.settlement_id
-			if elder.display_name.strip_edges().is_empty():
-				elder.display_name = _default_elder_name(settlement)
+			# 旧存档头人没有文化：按所属村庄补齐一次，不覆盖已有文化。
+			if elder.culture_id.is_empty():
+				elder.culture_id = settlement.culture_id
+			# 旧存档只有“XX头人”占位名：首次加载时按文化姓名池补齐并持久化。
+			if _needs_elder_name(elder, settlement):
+				elder.display_name = _assign_name(
+					elder.culture_id,
+					elder.elder_id,
+					used_names,
+					_default_elder_name(settlement)
+				)
+			_claim_name(used_names, elder.culture_id, elder.display_name)
 			continue
 		var new_id: String = id_generator.next_id(IdGenerator.ELDER)
 		while existing_ids.has(new_id):
 			new_id = id_generator.next_id(IdGenerator.ELDER)
 		elder = VillageElderData.new()
 		elder.elder_id = new_id
-		elder.display_name = _default_elder_name(settlement)
 		elder.village_id = settlement.settlement_id
+		elder.culture_id = settlement.culture_id
+		elder.display_name = _assign_name(
+			elder.culture_id,
+			new_id,
+			used_names,
+			_default_elder_name(settlement)
+		)
 		settlement.village_elder = elder
 		existing_ids[new_id] = true
 		claimed_ids[new_id] = true
+		_claim_name(used_names, elder.culture_id, elder.display_name)
+
+
+## 旧存档地点文化为空时，按视觉家族静态配置补齐一次。
+## 新世界由 WorldInitializer 在创建地点时直接写入；本方法只补缺失值。
+## 无视觉家族的地点（两个未确定文化的城堡）保持空文化。
+func ensure_cultures(family_registry: FamilyRegistry) -> void:
+	if family_registry == null:
+		return
+	for settlement: SettlementData in get_all_settlements():
+		if not settlement.culture_id.is_empty():
+			continue
+		if settlement.family_id.is_empty():
+			continue
+		var family := family_registry.get_config(settlement.family_id)
+		if family != null:
+			settlement.culture_id = family.culture_id
+
+
+## 为每个城镇补齐商人与铁匠两个持久化人物身份。
+## 已有有效记录原样保留；新记录使用 IdGenerator，姓名按城镇文化姓名池分配。
+## 文化为空的城镇保留占位姓名，不借用其他文化姓名池。
+func ensure_town_notables(id_generator: IdGenerator) -> void:
+	if id_generator == null:
+		return
+	var used_names: Dictionary = _collect_used_names()
+	for settlement: SettlementData in get_all_settlements():
+		if settlement.settlement_type != SettlementData.SettlementType.TOWN:
+			continue
+		settlement.town_merchant = _ensure_notable(
+			settlement,
+			SettlementNotableData.Role.MERCHANT,
+			id_generator,
+			used_names
+		)
+		settlement.town_blacksmith = _ensure_notable(
+			settlement,
+			SettlementNotableData.Role.BLACKSMITH,
+			id_generator,
+			used_names
+		)
+
+
+func _ensure_notable(
+	settlement: SettlementData,
+	role: SettlementNotableData.Role,
+	id_generator: IdGenerator,
+	used_names: Dictionary
+) -> SettlementNotableData:
+	var notable: SettlementNotableData = settlement.town_merchant \
+		if role == SettlementNotableData.Role.MERCHANT \
+		else settlement.town_blacksmith
+	if notable == null or notable.notable_id.is_empty():
+		notable = SettlementNotableData.new()
+		notable.notable_id = id_generator.next_id(IdGenerator.NOTABLE)
+		notable.role = role
+	notable.role = role
+	if notable.settlement_id.is_empty():
+		notable.settlement_id = settlement.settlement_id
+	if notable.culture_id.is_empty():
+		notable.culture_id = settlement.culture_id
+	var fallback_name: String = notable.get_role_text()
+	if notable.display_name.strip_edges().is_empty() \
+			or notable.display_name == fallback_name:
+		notable.display_name = _assign_name(
+			notable.culture_id,
+			notable.notable_id,
+			used_names,
+			fallback_name
+		)
+	_claim_name(used_names, notable.culture_id, notable.display_name)
+	return notable
+
+
+func _needs_elder_name(
+	elder: VillageElderData, settlement: SettlementData
+) -> bool:
+	var current: String = elder.display_name.strip_edges()
+	return current.is_empty() or current == _default_elder_name(settlement)
+
+
+## { culture_id: { display_name: true } }；只读取已有人物，不产生新数据。
+func _collect_used_names() -> Dictionary:
+	var used: Dictionary = {}
+	for settlement: SettlementData in get_all_settlements():
+		if settlement.village_elder != null:
+			var elder := settlement.village_elder
+			_claim_name(used, elder.culture_id, elder.display_name)
+		_claim_name_for_notable(used, settlement.town_merchant)
+		_claim_name_for_notable(used, settlement.town_blacksmith)
+	return used
+
+
+func _claim_name_for_notable(
+	used: Dictionary, notable: SettlementNotableData
+) -> void:
+	if notable == null:
+		return
+	_claim_name(used, notable.culture_id, notable.display_name)
+
+
+func _claim_name(
+	used: Dictionary, culture_id: String, display_name: String
+) -> void:
+	var name: String = display_name.strip_edges()
+	if culture_id.is_empty() or name.is_empty():
+		return
+	var bucket: Dictionary = used.get(culture_id, {})
+	bucket[name] = true
+	used[culture_id] = bucket
+
+
+## 按文化姓名池选择一个尚未使用的姓名；池不足时允许重复。
+## 随机种子来自人物稳定 ID，未保存前重复读档也能得到同一结果。
+func _assign_name(
+	culture_id: String, seed_key: String, used_names: Dictionary, fallback: String
+) -> String:
+	if culture_id.is_empty():
+		return fallback
+	var pool: PackedStringArray = CultureCatalogScript.shared().get_name_pool(
+		culture_id
+	)
+	if pool.is_empty():
+		return fallback
+	var bucket: Dictionary = used_names.get(culture_id, {})
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%s|%s" % [culture_id, seed_key])
+	var start: int = rng.randi_range(0, pool.size() - 1)
+	for offset: int in range(pool.size()):
+		var candidate: String = pool[(start + offset) % pool.size()]
+		if not bucket.has(candidate):
+			return candidate
+	return pool[start]
 
 
 func get_village_elder(elder_id: String) -> VillageElderData:

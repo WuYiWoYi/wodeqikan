@@ -8,6 +8,9 @@ extends RefCounted
 
 var lord_id: String = ""
 var display_name: String = ""
+## 人物文化 ID（CultureDefinition.culture_id）。NPC 贵族初始化时与所属家族一致，
+## 玩家贵族使用身份文化；作为人物数据持久化，不按当前位置临时推断。
+var culture_id: String = ""
 var faction_id: String = ""
 ## 所属部队；一个领主的所属部队必须唯一。
 var party_id: String = ""
@@ -41,6 +44,7 @@ func to_dict() -> Dictionary:
 	return {
 		"lord_id": lord_id,
 		"display_name": display_name,
+		"culture_id": culture_id,
 		"faction_id": faction_id,
 		"party_id": party_id,
 		"is_player_lord": is_player_lord,
@@ -58,6 +62,8 @@ static func from_dict(data: Dictionary) -> LordData:
 	var lord := LordData.new()
 	lord.lord_id = str(data.get("lord_id", ""))
 	lord.display_name = str(data.get("display_name", ""))
+	# 旧存档没有文化字段：保持为空，由 WorldContext 按家族/玩家文化补齐一次。
+	lord.culture_id = str(data.get("culture_id", ""))
 	lord.faction_id = str(data.get("faction_id", ""))
 	lord.party_id = str(data.get("party_id", ""))
 	lord.is_player_lord = bool(data.get("is_player_lord", false))

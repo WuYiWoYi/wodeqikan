@@ -22,6 +22,8 @@ const MERCENARY: String = "MERCENARY"
 const RANSOM: String = "RANSOM"
 ## 村庄头人；每个村庄一个持久化人物身份，ID 永不复用。
 const ELDER: String = "ELDER"
+## 城镇要人（商人与铁匠）；每个城镇两个持久化人物身份，ID 永不复用。
+const NOTABLE: String = "NOTABLE"
 
 var _counters: Dictionary = {}
 

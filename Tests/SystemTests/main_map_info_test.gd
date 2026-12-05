@@ -738,10 +738,19 @@ func _test_food_and_fodder_display_and_tooltip() -> void:
 	)
 	if food_label == null or fodder_label == null:
 		return
-	_check(food_label.text == str(food_total), "食物数量来自真实消耗物品合计")
+	var daily_food: int = int(status.get("daily_bread_consumption", 0))
+	var daily_fodder: int = int(status.get(
+		"daily_fodder_consumption", 0
+	))
 	_check(
-		fodder_label.text == str(int(status.get("fodder_count", 0))),
-		"草料数量读取 SupplyManager"
+		food_label.text == _expected_supply_text("食物", food_total, daily_food),
+		"食物显示真实库存与预计可维持天数"
+	)
+	_check(
+		fodder_label.text == _expected_supply_text(
+			"草料", int(status.get("fodder_count", 0)), daily_fodder
+		),
+		"草料显示真实库存与预计可维持天数"
 	)
 	_check(
 		_map.find_child("FoodLabelIcon", true, false) != null
@@ -752,21 +761,24 @@ func _test_food_and_fodder_display_and_tooltip() -> void:
 	_context.player_profile.add_item("bread", 5)
 	await get_tree().process_frame
 	_check(
-		food_label.text == str(food_total + 5),
-		"背包食物变化后数量实时刷新"
+		food_label.text == _expected_supply_text(
+			"食物", food_total + 5, daily_food
+		),
+		"背包食物变化后库存与天数实时刷新"
 	)
 	_context.player_profile.remove_item("bread", 5)
 
 	_context.player_profile.add_item("fodder", 5)
 	await get_tree().process_frame
 	_check(
-		fodder_label.text == str(int(status.get("fodder_count", 0)) + 5),
-		"草料数量变化后实时刷新"
+		fodder_label.text == _expected_supply_text(
+			"草料", int(status.get("fodder_count", 0)) + 5, daily_fodder
+		),
+		"草料库存变化后库存与天数实时刷新"
 	)
 	_context.player_profile.remove_item("fodder", 5)
 	await get_tree().process_frame
 
-	var daily_food: int = int(status.get("daily_bread_consumption", 0))
 	_map.call("set_top_info_hover_for_test", "FoodLabel", true)
 	var food_normal := str(_map.call("get_top_info_tooltip_text"))
 	var expected_food := "没有食物"
@@ -794,13 +806,15 @@ func _test_food_and_fodder_display_and_tooltip() -> void:
 	await get_tree().process_frame
 
 	var breakdown: Dictionary = supply.get_fodder_breakdown(_party)
-	var daily_fodder: int = int(breakdown.get("total_daily_consumption", 0))
+	var fodder_daily_breakdown: int = int(
+		breakdown.get("total_daily_consumption", 0)
+	)
 	_map.call("set_top_info_hover_for_test", "FodderLabel", true)
 	var fodder_normal := str(_map.call("get_top_info_tooltip_text"))
 	var expected_fodder := "没有草料"
-	if int(status.get("fodder_count", 0)) > 0 and daily_fodder > 0:
+	if int(status.get("fodder_count", 0)) > 0 and fodder_daily_breakdown > 0:
 		var days: int = int(
-			floor(float(status.get("fodder_count", 0)) / float(daily_fodder))
+			floor(float(status.get("fodder_count", 0)) / float(fodder_daily_breakdown))
 		)
 		expected_fodder = "还剩%d天的草料" % days if days > 0 \
 			else "剩余不足1天的草料"
@@ -815,7 +829,7 @@ func _test_food_and_fodder_display_and_tooltip() -> void:
 	var fodder_alt := str(_map.call("get_top_info_tooltip_text"))
 	_check(fodder_alt.contains("草料："), "ALT 草料提示显示总量")
 	_check(
-		fodder_alt.contains("每日消耗 %d" % daily_fodder),
+		fodder_alt.contains("每日消耗 %d" % fodder_daily_breakdown),
 		"ALT 草料提示显示每日总消耗"
 	)
 	_map.call("set_alt_detail_active", false)
@@ -1122,6 +1136,15 @@ func _find_settlement(display_name: String) -> SettlementData:
 		if settlement != null and settlement.display_name == display_name:
 			return settlement
 	return null
+
+
+## 与大地图左上角显示保持一致：库存 + 预计可维持天数（零消耗不限制）。
+func _expected_supply_text(prefix: String, total: int, daily: int) -> String:
+	var days_text: String = "不受当前消耗限制"
+	if daily > 0:
+		days_text = "0天" if total <= 0 \
+			else "%d天" % int(floor(float(total) / float(daily)))
+	return "%s：%d（%s）" % [prefix, total, days_text]
 
 
 func _check(condition: bool, message: String) -> void:

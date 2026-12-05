@@ -167,13 +167,13 @@ Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录
 | `mercenaries` | 全局雇佣兵池 `{ initialized, growth_elapsed, flow_elapsed, npc_recruit_elapsed, records }`；v9 新增。`records` 每项含 `mercenary_id`、`config_id`、`tier`、`level`、`exp`、`mounted`、`state`、`settlement_id`、`destination_settlement_id`、`travel_remaining`、`spawned_at`、`appearance`；已招募雇佣兵只存在于 `units`，不回到池中 |
 | `captivity` | 玩家被俘与逃脱状态 `{ is_player_captive, captor_party_id, prisoner_healing_last_hour, escape_check_last_hour, escape_protection_until }`；v10 新增。俘虏归属本身仍以 `UnitData.prisoner_owner_party_id` 为权威，读档后由 `CaptivityManager.validate_after_load()` 校正 |
 | `lords` | 领主表 `{ lord_id: LordData }`；Schema v4 新增，v5 继续保留为兼容副本 |
-| `nobles` | 贵族表 `{ noble_id: NobleData }`；Schema v5 新增；v13 起每名贵族含独立 `prestige`，旧档缺失时按配置补齐一次 |
+| `nobles` | 贵族表 `{ noble_id: NobleData }`；Schema v5 新增；v13 起每名贵族含独立 `prestige`，旧档缺失时按配置补齐一次；2026-12-05 起含可选 `culture_id`，旧档按玩家身份或所属家族补齐 |
 | `houses` | 家族表 `{ house_id: HouseData }`；Schema v5 新增，含 `banner_id` 映射；v17 起每个家族含 `treasury_gold`、`treasury_records`、`last_tax_settled_day`，旧档缺失时分别为 0、空数组、-1 |
 | `kingdoms` | 王国表 `{ kingdom_id: KingdomData }`；Schema v5 新增；v12 起含兜底财政 `treasury_gold` |
 | `diplomacy` | 王国外交容器 `{ last_settled_day, tax_last_settled_day, relations }`；v12 新增。`relations` 以 `make_key(a,b)` 为键，每对王国一条记录，双向和平/战争指数、议和请求与贡金协议字段彼此独立；旧存档缺失时以存档时刻作为结算起点 |
 | `factions` | 玩家个人宣战记录 `{ player_hostile_house_ids, player_hostile_kingdom_ids }`；2026-11-27 起使用，旧存档缺失时为空表，不升级 Schema |
 | `deserters` | 领主战死后待生成逃兵记录 `{ pending: [...], processed: [record_id] }`；v19 新增。`pending` 每项含 `record_id`、`battle_id`、`source_party_id`、`source_noble_id`、`unit_ids`、`spawn_position`、`spawn_at`、`movement_speed`、`sight_range`、`gold`；缺失时为空，不补造战死历史 |
-| `settlements` | 地点表；v14 起城堡含 `population_initialized` / `garrison_initialized` 与 `garrison_unit_ids`，缺标记时按人口是否大于 0、驻军列表是否非空推断；v17 起全地点含 `households_initialized`，缺标记时按是否有户数推断；v18 起含 `food_stock` / `food_stock_capacity` / `food_stock_daily_change` / `food_report` / `last_food_settled_day` / `food_shortage_days` / `food_procurement_active` / `household_daily_change` / `household_report` / `prosperity_daily_change` / `prosperity_report`，旧档缺存粮时城镇/城堡按满容量迁移、村庄为 0；v19 起村庄含 `villager_caravan_eliminated` / `villager_caravan_rebuild_at`，缺失时为 false / 0 |
+| `settlements` | 地点表；v14 起城堡含 `population_initialized` / `garrison_initialized` 与 `garrison_unit_ids`，缺标记时按人口是否大于 0、驻军列表是否非空推断；v17 起全地点含 `households_initialized`，缺标记时按是否有户数推断；v18 起含 `food_stock` / `food_stock_capacity` / `food_stock_daily_change` / `food_report` / `last_food_settled_day` / `food_shortage_days` / `food_procurement_active` / `household_daily_change` / `household_report` / `prosperity_daily_change` / `prosperity_report`，旧档缺存粮时城镇/城堡按满容量迁移、村庄为 0；v19 起村庄含 `villager_caravan_eliminated` / `villager_caravan_rebuild_at`，缺失时为 false / 0；2026-12-05 起全地点含可选 `culture_id`，城镇含可选 `town_merchant` / `town_blacksmith` |
 | 各实体表 | `{ 实体 ID: 实体数据 }` |
 
 `units` 与 `parties` 以实体 ID 为键；`PartyData.member_unit_ids` 保存成员 ID 列表，`PartyData.prisoner_unit_ids` 保存本部队关押的俘虏 ID 列表（v7）。
@@ -345,6 +345,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 - v16 → v17 新增地点 `households_initialized`、家族 `treasury_records` 与 `last_tax_settled_day`（见第 31 节）；旧存档缺失时按是否有户数推断初始化标记，金库记录为空数组、结算日为 -1，不补发历史税收或历史记录。
 - v17 → v18 新增地点存粮/户数与繁荣度日变化明细、`last_food_settled_day`、`food_shortage_days` / `food_procurement_active`，以及村民队伍 `village_id` / `caravan_phase` / `caravan_last_depart_day` / `caravan_target_settlement_id` / `caravan_loaded` / `caravan_arrive_seconds` / `caravan_trade_seconds` / `caravan_depart_seconds` / `caravan_traded_day`。旧存档缺存粮时城镇/城堡按满容量迁移、村庄为 0；`last_food_settled_day` 缺失时以读档当天为起点；村民队伍由读档流程按村庄补建，不伪造历史运货记录；已有户数、繁荣度、市场库存与所有权保持不变。
 - 身份字段 `identity_id` / `identity_category_id` / `culture_id` / `identity_name` 与 `player_house_id` 为兼容性可选追加字段，不提升 Schema；旧存档缺失时为空，平民读档不会被补成贵族。
+- 2026-12-05：`houses` / `kingdoms` / `nobles` / `settlements` / `village_elder` 增加可选 `culture_id`，城镇增加 `town_merchant` / `town_blacksmith`（含稳定 `NOTABLE` ID 计数）。均为可选追加，不提升 Schema；旧档缺失时由 `SettlementManager.ensure_cultures()`、`ensure_village_elders()`、`ensure_town_notables()` 与 `WorldContext._backfill_political_cultures()` 一次性补齐，已有姓名、文化与关系原样保留。
 - 2026-11-27：领地所有权改为只认 `owner_house_id`，`SettlementData` 不再写出 `owner_noble_id` / `owner_lord_id`。旧存档读取时把个人所有者解析为贵族所属家族并清空原字段；若仍为空则回退视觉家族 `family_id` → `banner_id` 映射。当时结构仍兼容 v10、不提升 Schema；该字段现随 v11 一起保留。
 - 读取旧版本时执行迁移；`SaveData.from_dict()` 已保留 v1 → v2 入口，但完整字段迁移尚未完成。
 - 读取高于当前版本的存档直接拒绝。
@@ -948,3 +949,19 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 4. `VillageCaravanManager` 是 `villager_caravan_eliminated` / `villager_caravan_rebuild_at` 的唯一写入者；`SettlementData.from_dict()` 只做非负与布尔安全恢复。
 5. 旧存档缺失 `deserters` 时按空记录加载；缺失重建字段时视为未排期，由 `ensure_caravans()` 按原规则补建缺失村庄队伍，不扣除户数、不补造历史战死。
 6. 反复保存/读取保持待生成成员、原始位置、预计时间与重建排期一致；同一次战死或重建只处理一次。
+
+## 34. 显示设置：独立于游戏存档的配置文件（2026-12-05）
+
+### 34.1 位置与字段
+
+| 文件 | 字段 | 默认值 / 兼容处理 |
+|---|---|---|
+| `user://display_settings.cfg`（`ConfigFile`） | `[display] window_mode` | `"windowed"`；非法值回退窗口化 |
+| 同上 | `[display] resolution_width` / `resolution_height` | 项目原分辨率 `1920×1080`；非法或缺失值回退默认；仅接受设置界面列出的常规分辨率 |
+
+- 显示设置**不写入任何游戏存档**，不进入 `SaveData`，不随存档槽位读写。
+- `Scripts/Config/display_settings.gd` 是唯一读写入口：`load_default()` / `save()` / `apply()`。
+- 主菜单启动时读取并应用；游戏设置界面修改后立即保存并应用，关闭界面、返回主菜单或重启后保持。
+- 无头环境 `apply()` 返回 `false`，不伪造窗口设置成功。
+- 首次启动无配置文件时，桌面足够大使用 `1920×1080`，否则取能完整放入桌面的最大常规分辨率。
+- Godot 4 桌面端独占全屏使用显示器原生分辨率；若所选分辨率无法在全屏应用，设置界面显示实际窗口尺寸并提示，不假装切换成功。

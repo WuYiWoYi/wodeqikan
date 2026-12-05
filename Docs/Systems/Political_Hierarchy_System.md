@@ -15,6 +15,7 @@
 ├── 附庸家族 id 列表（vassal_house_ids）
 ├── 敌对王国 id 列表（enemy_kingdom_ids）
 ├── 结盟王国 id 列表（allied_kingdom_ids）
+├── 文化 id（culture_id）
 └── 政策启用状态（policy_states: { policy_id: bool }）
 
 家族 HouseData
@@ -24,6 +25,7 @@
 ├── 所属王国 id（kingdom_id）
 ├── 宗主家族 id（overlord_house_id）
 ├── 旗帜/视觉家族 id（banner_id）
+├── 文化 id（culture_id）
 └── 玩家家族标记（is_player_house）
 
 贵族 NobleData（extends LordData）
@@ -32,10 +34,20 @@
 ├── 家族领袖标记 is_house_leader
 ├── 国王标记 is_king
 ├── 指挥部队 party_id
+├── 文化 id（culture_id）
 └── 存活 is_alive
 ```
 
 每个贵族独立指挥一支部队；附庸家族保留自己的领袖、贵族、部队与封地。
+
+### 1.1 文化字段
+
+- `HouseData.culture_id` 来源为 `banner_id → FamilyConfig.culture_id`；附庸关系不改变家族文化。
+- `KingdomData.culture_id` 初始跟随统治家族文化（`ruling_house_id`）。
+- `NobleData.culture_id` 初始化时与所属家族一致；玩家贵族跟随所选身份文化。
+- 地点文化由 `SettlementData.culture_id` 独立保存，初始按视觉家族文化确定一次，之后不因领地易主重算。
+- 文化目前只用于展示、姓名池与资料归属；不参与阵营、外交、战争、关系或玩法加成判定。
+- 旧存档缺失文化字段时由 `WorldContext._backfill_political_cultures()` / `SettlementManager.ensure_cultures()` 按上述既定来源补齐一次，已有值不覆盖。
 
 ## 2. 爵位
 
@@ -173,7 +185,7 @@
 | 伯克纳王国 `KINGDOM_BURKNANIA` | 多拉曼人 | `HOUSE_BURKNANIA` | 奥东·德·伯克纳 | 奥德斯特、埃克托、巴夫勒、巴里 |
 | 弗拉尼王国 `KINGDOM_FRANI` | 布吉多人 | `HOUSE_FRANI` | 奥利维耶 | 丁达尼、康利亚、米奇奇 |
 | 洛里亚克王国 `KINGDOM_LORIAK` | 洛里斯人 | `HOUSE_LORIAK` | 菲利普 | 奥林、墨西西、罗斯维克 |
-| 泰纳伯公国 `KINGDOM_TAINA` | 蒙卡人 | `HOUSE_TAINA` | 贝洛夫 | 无 |
+| 泰纳公国 `KINGDOM_TAINA` | 蒙卡人 | `HOUSE_TAINA` | 贝洛夫 | 无 |
 | 瓦勒蒙联盟 `KINGDOM_VALEMON` | 蒙卡人 | `HOUSE_VALEMON` | 卢卡 | 克里卡 |
 | 瓦伊拉伯国 `KINGDOM_VAILA` | 布吉多人 | `HOUSE_VAILA` | 瓦尔登 | 无 |
 

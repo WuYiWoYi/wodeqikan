@@ -85,7 +85,7 @@ const OLIN_KINGDOM_NAME: String = "奥林王国"
 const FRANI_KINGDOM_NAME: String = "弗拉尼王国"
 const VAILA_KINGDOM_NAME: String = "瓦伊拉伯国"
 const LORIAK_KINGDOM_NAME: String = "洛里亚克王国"
-const TAINA_KINGDOM_NAME: String = "泰纳伯公国"
+const TAINA_KINGDOM_NAME: String = "泰纳公国"
 const VALEMON_KINGDOM_NAME: String = "瓦勒蒙联盟"
 
 const PEOPLE_DORAMAN: String = "多拉曼人"
@@ -274,6 +274,12 @@ static func create_new_world(
 		if house == null:
 			push_error("初始家族注册失败: %s" % str(spec["house_id"]))
 			return false
+		# 家族文化来自视觉家族静态配置，作为家族固定属性持久化。
+		var family_config := context.family_registry.get_config(
+			str(spec["family_id"])
+		)
+		house.culture_id = family_config.culture_id \
+			if family_config != null else ""
 
 	# 商队与强盗/劫匪暂不进入大地图：正式新游戏不再生成这些队伍。
 	# 相关创建与路线函数保留，供未来重新设计后复用。
@@ -372,6 +378,10 @@ static func create_new_world(
 			if noble == null:
 				push_error("贵族创建失败: %s" % noble_name)
 				return false
+			# NPC 个人文化与所属家族一致，作为人物数据持久化。
+			var noble_house := context.house_manager.get_house(house_id)
+			noble.culture_id = noble_house.culture_id \
+				if noble_house != null else ""
 			# 每名 AI 贵族拥有独立个人声望；初始值统一来自声望配置资源。
 			noble.prestige = context.get_default_npc_prestige()
 			# 性格只影响战略权重；未显式配置时按爵位/顺序给出稳定的默认值。
@@ -438,6 +448,7 @@ static func create_new_world(
 		if player_noble == null:
 			push_error("玩家贵族身份创建失败")
 			return false
+		player_noble.culture_id = identity.culture_id
 		context.player_lord_id = player_noble.lord_id
 		player_party.leader_noble_id = player_noble.lord_id
 		if identity.starts_as_house_leader:
@@ -490,6 +501,10 @@ static func create_new_world(
 				settlement.scene_path = DEFAULT_CASTLE_SCENE_PATH
 		settlements_by_key[key] = settlement
 
+	# 地点文化在初始地图阶段按视觉家族配置确定一次并持久化；
+	# 无视觉家族的两个城堡保持空文化，不按位置或所属王国推断。
+	context.settlement_manager.ensure_cultures(context.family_registry)
+
 	# 村庄附属关系由剩余虚线唯一确定；异常连接保持未分配并报告，不擅自猜测。
 	context.settlement_manager.apply_village_attachments(definition)
 	for message: String in context.settlement_manager.validate_village_attachments():
@@ -497,6 +512,8 @@ static func create_new_world(
 
 	# 每个村庄拥有一个持久化头人人物；只在创建世界时补齐一次。
 	context.settlement_manager.ensure_village_elders(context.id_generator)
+	# 每个城镇补齐一名商人与一名铁匠；姓名按城镇文化姓名池首次分配。
+	context.settlement_manager.ensure_town_notables(context.id_generator)
 
 	# 封地所有权全部由家族配置显式给出；地图定义未列出的地点保持无主。
 	# family_id（旗帜）与 owner_house_id（政治归属）仍是两个字段，
@@ -534,6 +551,8 @@ static func create_new_world(
 			push_error("王国注册失败: %s" % str(spec["kingdom_id"]))
 			return false
 		kingdom.people_name = str(spec["people_name"])
+		# 王国文化跟随统治者家族文化；附庸家族保留自身文化。
+		kingdom.culture_id = house.culture_id
 		for vassal_family: String in spec["vassal_families"] as Array:
 			var vassal_house_id: String = _house_id_for_family(vassal_family)
 			if not context.kingdom_manager.add_vassal_house(

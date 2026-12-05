@@ -11,6 +11,10 @@ const PORTRAIT_SIZE := Vector2(180.0, 220.0)
 const PREVIEW_VIEWPORT_SIZE := Vector2i(180, 220)
 const PREVIEW_SCALE: float = 1.45
 const PREVIEW_FEET_POSITION := Vector2(90.0, 202.0)
+## 半身像：放大角色并把脚底移到画框下方，让上半身成为主要展示内容。
+## 仅影响百科人物头像，不改变遭遇对话等既有全身预览。
+const HALF_BODY_ZOOM_MULTIPLIER: float = 1.9
+const HALF_BODY_FEET_RATIO: float = 1.35
 
 const FALLBACK_BACKGROUND: Color = Color(0.08, 0.09, 0.11, 0.85)
 const FALLBACK_BORDER: Color = Color(0.62, 0.58, 0.48, 0.8)
@@ -24,6 +28,16 @@ var _viewport: SubViewport = null
 var _visual: UnitVisual = null
 ## 当前预览画布尺寸；默认保持遭遇对话的 180×220。
 var _portrait_size: Vector2 = PORTRAIT_SIZE
+var _half_body: bool = false
+## 调用方显式指定的缩放；<= 0 时按画布尺寸自动换算。
+var _scale_override: float = 0.0
+## 纯展示缩放：只放大角色在画框内的显示尺寸，不改变控件布局占用。
+var _display_zoom: float = 1.0
+## 纯展示垂直偏移：正数向下，负数向上；只移动画框内角色。
+var _content_offset_y: float = 0.0
+## 纯展示开关：只隐藏武器/马匹表现，不修改 UnitData 的装备或骑乘数据。
+var _hide_weapon: bool = false
+var _hide_mount: bool = false
 
 
 func _init() -> void:
@@ -40,15 +54,21 @@ func setup(unit_manager: UnitManager) -> void:
 
 ## 调整预览尺寸，供家族/百科等列表与详情复用同一角色美术。
 ## scale_override <= 0 时按高度与默认 180×220 的比例自动换算。
-func configure_preview(portrait_size: Vector2, scale_override: float = 0.0) -> void:
+## half_body 为 true 时放大并下移脚底，只展示上半身；默认保持原有全身预览。
+func configure_preview(
+	portrait_size: Vector2,
+	scale_override: float = 0.0,
+	half_body: bool = false,
+	vertical_offset_y: float = 0.0
+) -> void:
 	if portrait_size.x <= 0.0 or portrait_size.y <= 0.0:
 		return
 	_portrait_size = portrait_size
+	_half_body = half_body
+	_scale_override = scale_override
+	_content_offset_y = vertical_offset_y
 	custom_minimum_size = portrait_size
 	clip_contents = true
-	var factor: float = scale_override
-	if factor <= 0.0:
-		factor = PREVIEW_SCALE * portrait_size.y / PORTRAIT_SIZE.y
 	if _viewport_container != null:
 		# 预览尺寸与 SubViewport 一致；关闭 stretch 后允许调整画布尺寸。
 		_viewport_container.stretch = false
@@ -56,12 +76,50 @@ func configure_preview(portrait_size: Vector2, scale_override: float = 0.0) -> v
 		_viewport.size = Vector2i(
 			maxi(1, int(portrait_size.x)), maxi(1, int(portrait_size.y))
 		)
-	if _visual != null:
-		_visual.scale = Vector2(factor, factor)
-		_visual.position = Vector2(
-			portrait_size.x * 0.5, portrait_size.y * 0.918
-		)
+	_apply_preview_transform()
 	queue_redraw()
+
+
+## 纯展示缩放：只放大/缩小画框内角色，保持控件尺寸与布局占用不变。
+## 用于大地图遭遇对话领队头像等需要更显眼、但不改变对话框布局的场景。
+func set_display_zoom(zoom: float) -> void:
+	_display_zoom = maxf(zoom, 0.01)
+	_apply_preview_transform()
+	queue_redraw()
+
+
+## 纯展示垂直偏移：只移动画框内角色，用于百科半身像整体上移。
+func set_content_offset_y(offset_y: float) -> void:
+	_content_offset_y = offset_y
+	_apply_preview_transform()
+	queue_redraw()
+
+
+## 当前画框内角色的纯展示垂直偏移；正数向下，负数向上。
+func get_content_offset_y() -> float:
+	return _content_offset_y
+
+
+## 当前预览是否使用半身像放大（只读，供 UI 测试断言展示状态）。
+func is_half_body_preview() -> bool:
+	return _half_body
+
+
+func _apply_preview_transform() -> void:
+	if _visual == null:
+		return
+	var factor: float = _scale_override
+	if factor <= 0.0:
+		factor = PREVIEW_SCALE * _portrait_size.y / PORTRAIT_SIZE.y
+		if _half_body:
+			factor *= HALF_BODY_ZOOM_MULTIPLIER
+	factor *= _display_zoom
+	_visual.scale = Vector2(factor, factor)
+	var feet_ratio: float = HALF_BODY_FEET_RATIO if _half_body else 0.918
+	_visual.position = Vector2(
+		_portrait_size.x * 0.5,
+		_portrait_size.y * feet_ratio + _content_offset_y
+	)
 
 
 ## 显示领袖角色；无效单位（null / 已阵亡）自动回退到默认剪影。
@@ -73,7 +131,35 @@ func show_leader(unit: UnitData) -> void:
 		_visual.setup(_unit, _visual_equipment_configs(_unit))
 		_visual.set_facing(-1.0)
 		_visual.reset_locomotion()
+		# 百科贵族头像隐藏手持武器与马匹；只改变本次展示，不写回数据。
+		_visual.set_weapon_visible(not _hide_weapon)
+		_visual.set_mounted(_unit.is_mounted and not _hide_mount)
 	queue_redraw()
+
+
+## 纯展示开关：隐藏/显示武器。必须在 show_leader 之前或之后均可，
+## 之后设置会立即作用于当前预览。
+func set_hide_weapon(hide_weapon: bool) -> void:
+	_hide_weapon = hide_weapon
+	if _visual != null and _unit != null:
+		_visual.set_weapon_visible(not _hide_weapon)
+
+
+## 当前预览是否隐藏武器（只读，供 UI 测试断言展示状态）。
+func is_weapon_hidden() -> bool:
+	return _hide_weapon
+
+
+## 纯展示开关：隐藏/显示马匹与骑乘姿态，不修改 UnitData.is_mounted。
+func set_hide_mount(hide_mount: bool) -> void:
+	_hide_mount = hide_mount
+	if _visual != null and _unit != null:
+		_visual.set_mounted(_unit.is_mounted and not _hide_mount)
+
+
+## 当前预览是否隐藏马匹（只读，供 UI 测试断言展示状态）。
+func is_mount_hidden() -> bool:
+	return _hide_mount
 
 
 func clear() -> void:

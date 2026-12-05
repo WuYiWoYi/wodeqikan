@@ -47,7 +47,6 @@ extends Resource
 	"lord_surrender_battle_reply": "那就来吧。",
 	"lord_surrender_hostile_reply": "我们会死战到底！",
 	"lord_pursuit_last_stand": "我们会死战到底。",
-	"same_kingdom_surrender_blocked": "你与对方同属一个王国，无法要求投降。",
 }
 
 ## 村民队伍遭遇对白；{village} 为村民所属村庄名称。

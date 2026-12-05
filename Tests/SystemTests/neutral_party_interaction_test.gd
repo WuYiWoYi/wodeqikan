@@ -106,6 +106,25 @@ func _run() -> void:
 		party_portrait != null and party_portrait.has_leader_visual(),
 		"普通部队对话显示对方领袖头像/剪影"
 	)
+	_check(
+		party_portrait != null and party_portrait.is_half_body_preview(),
+		"大地图部队对话领队头像使用半身像放大"
+	)
+	_check(
+		party_portrait != null
+			and is_equal_approx(
+				party_portrait.get_content_offset_y(), -100.0
+			),
+		"大地图部队对话领队头像与小地图 NPC 贴图采用相同上移"
+	)
+	_check(
+		party_portrait != null and party_portrait.is_weapon_hidden(),
+		"大地图部队对话领队头像隐藏武器"
+	)
+	_check(
+		party_portrait != null and party_portrait.is_mount_hidden(),
+		"大地图部队对话领队头像隐藏马匹"
+	)
 	_check(_player.focus_party_id.is_empty(), "对话打开后清理追逐焦点")
 	if party_panel.visible:
 		_map.call("_on_party_leave_pressed")

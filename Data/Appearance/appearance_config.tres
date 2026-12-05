@@ -14,6 +14,7 @@ mercenary_tier2_tabard_texture_path = "res://art/我的骑砍临时美术/正式
 mercenary_tier3_tabard_texture_path = "res://art/我的骑砍临时美术/正式美术_其他/雇佣兵美术/3级雇佣兵罩袍.png"
 mercenary_plume_config_ids = Array[String](["mercenary_rogue_knight"])
 mercenary_plume_texture_path = "res://art/我的骑砍临时美术/正式美术_其他/雇佣兵美术/无赖骑士缨饰.png"
+villager_tabard_texture_paths = Array[String](["res://art/正式人物美术/村民相关美术/村民罩袍样式1.png", "res://art/正式人物美术/村民相关美术/村民罩袍样式2.png", "res://art/正式人物美术/村民相关美术/村民罩袍样式3.png", "res://art/正式人物美术/村民相关美术/村民罩袍样式4.png", "res://art/正式人物美术/村民相关美术/村民罩袍样式5.png", "res://art/正式人物美术/村民相关美术/村民罩袍样式6.png"])
 king_helmet_texture_path = "res://art/正式人物美术/头盔美术/头盔_特殊_国王盔.png"
 noble_culture_helmet_texture_paths = {
 "CULTURE_DORAMAN": "res://art/正式人物美术/头盔美术/头盔_3级_多拉曼盔.png"

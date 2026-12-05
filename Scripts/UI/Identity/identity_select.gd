@@ -25,8 +25,11 @@ const CONTENT_MIN_WIDTH: float = 720.0
 const CONTENT_MAX_WIDTH: float = 1180.0
 const SELECTION_MIN_WIDTH: float = 280.0
 const SELECTION_MAX_WIDTH: float = 380.0
-const OPTION_HEIGHT: float = 56.0
+const OPTION_HEIGHT: float = 60.0
 const OPTION_SEPARATION: int = 10
+## 身份选项左侧配图：统一方形槽位，保证有图/无图时文字起始位置一致。
+const OPTION_ICON_SIZE: int = 40
+const OPTION_ICON_GAP: int = 12
 const PLACEHOLDER_HINT: String = "待设定"
 const ROUTE_PENDING_TEXT: String = "身份：待选择"
 const VISUAL_MAX_WIDTH: float = 198.0
@@ -85,6 +88,9 @@ var _hovered_culture_id: String = ""
 var _hovered_identity_id: String = ""
 var _culture_button_group: ButtonGroup = null
 var _identity_button_group: ButtonGroup = null
+
+## 缺失身份配图时使用的透明方形槽位；复用同一资源，避免每次重建重新创建。
+static var _placeholder_option_icon: ImageTexture = null
 
 
 func _ready() -> void:
@@ -209,7 +215,9 @@ func _build_choice_page(prefix: String, parent: VBoxContainer) -> HBoxContainer:
 	page.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	parent.add_child(page)
 
-	var detail := _build_detail_view(prefix, page)
+	# 身份配图迁移到右侧按钮后，身份详情页不再保留右下角大图；
+	# 文化详情页仍保留原有文化配图。
+	var detail := _build_detail_view(prefix, page, prefix == "Culture")
 	var selection := _build_selection_view(prefix, page)
 	if prefix == "Culture":
 		_culture_detail = detail
@@ -220,7 +228,9 @@ func _build_choice_page(prefix: String, parent: VBoxContainer) -> HBoxContainer:
 	return page
 
 
-func _build_detail_view(prefix: String, parent: HBoxContainer) -> DetailView:
+func _build_detail_view(
+		prefix: String, parent: HBoxContainer, with_visual: bool
+	) -> DetailView:
 	var view := DetailView.new()
 
 	var panel := PanelContainer.new()
@@ -246,8 +256,8 @@ func _build_detail_view(prefix: String, parent: HBoxContainer) -> DetailView:
 	view.type_label.add_theme_color_override("font_color", TEXT_MUTED)
 	column.add_child(view.type_label)
 
-	# 描述区与右下角贴图共享同一块纵向空间：贴图是固定在右下角的覆盖层，
-	# 描述滚动区预留右侧宽度，长文本始终在贴图左侧换行滚动，不会被遮挡。
+	# 文化详情：描述区与右下角贴图共享同一块纵向空间，描述滚动区预留右侧宽度。
+	# 身份详情：配图已迁移到右侧选项按钮，描述区直接占满整个宽度。
 	var body := Control.new()
 	body.name = prefix + "DetailVisualBody"
 	body.clip_contents = true
@@ -266,7 +276,7 @@ func _build_detail_view(prefix: String, parent: HBoxContainer) -> DetailView:
 	scroll.anchor_bottom = 1.0
 	scroll.offset_left = 0.0
 	scroll.offset_top = 0.0
-	scroll.offset_right = -(VISUAL_MAX_WIDTH + VISUAL_GAP)
+	scroll.offset_right = -(VISUAL_MAX_WIDTH + VISUAL_GAP) if with_visual else 0.0
 	scroll.offset_bottom = 0.0
 	body.add_child(scroll)
 
@@ -278,29 +288,30 @@ func _build_detail_view(prefix: String, parent: HBoxContainer) -> DetailView:
 	view.description.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(view.description)
 
-	# 贴图固定在描述区右下角，始终位于加成面板上方；保持比例缩放，不拉伸。
-	# 无背景与边框：贴图直接融入描述区，没有资源时整块隐藏。
-	view.visual_frame = PanelContainer.new()
-	view.visual_frame.name = prefix + "DetailVisualFrame"
-	view.visual_frame.anchor_left = 1.0
-	view.visual_frame.anchor_top = 1.0
-	view.visual_frame.anchor_right = 1.0
-	view.visual_frame.anchor_bottom = 1.0
-	view.visual_frame.offset_left = -VISUAL_MAX_WIDTH
-	view.visual_frame.offset_top = -VISUAL_MAX_HEIGHT
-	view.visual_frame.offset_right = 0.0
-	view.visual_frame.offset_bottom = 0.0
-	view.visual_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	view.visual_frame.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	body.add_child(view.visual_frame)
+	if with_visual:
+		# 贴图固定在描述区右下角，始终位于加成面板上方；保持比例缩放，不拉伸。
+		# 无背景与边框：贴图直接融入描述区，没有资源时整块隐藏。
+		view.visual_frame = PanelContainer.new()
+		view.visual_frame.name = prefix + "DetailVisualFrame"
+		view.visual_frame.anchor_left = 1.0
+		view.visual_frame.anchor_top = 1.0
+		view.visual_frame.anchor_right = 1.0
+		view.visual_frame.anchor_bottom = 1.0
+		view.visual_frame.offset_left = -VISUAL_MAX_WIDTH
+		view.visual_frame.offset_top = -VISUAL_MAX_HEIGHT
+		view.visual_frame.offset_right = 0.0
+		view.visual_frame.offset_bottom = 0.0
+		view.visual_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		view.visual_frame.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		body.add_child(view.visual_frame)
 
-	view.visual_texture = TextureRect.new()
-	view.visual_texture.name = prefix + "DetailVisualTexture"
-	view.visual_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	view.visual_texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	view.visual_texture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	view.visual_texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	view.visual_frame.add_child(view.visual_texture)
+		view.visual_texture = TextureRect.new()
+		view.visual_texture.name = prefix + "DetailVisualTexture"
+		view.visual_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		view.visual_texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		view.visual_texture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		view.visual_texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		view.visual_frame.add_child(view.visual_texture)
 
 	# 加成使用独立面板，与背景描述区分层级。
 	var bonus_panel := PanelContainer.new()
@@ -676,10 +687,12 @@ func _rebuild_identity_buttons() -> void:
 	_identity_selection.title.text = "可选身份"
 	_identity_selection.hint.text = "点击选项选定，确认后查看最终路线。"
 	for identity in identities:
+		var icon := _get_identity_icon(identity.identity_id)
 		var button := _make_option_button(
 			identity.display_name,
 			"IdentityOption_%s" % identity.identity_id,
-			_identity_button_group
+			_identity_button_group,
+			icon
 		)
 		button.pressed.connect(_on_identity_option_pressed.bind(identity.identity_id))
 		button.mouse_entered.connect(
@@ -736,10 +749,6 @@ func _refresh_identity_detail(identity_id: String) -> void:
 	_identity_detail.description.text = identity.description
 	_identity_detail.bonus_title.text = "身份加成"
 	_fill_bonus_list(_identity_detail.bonus_list, identity.bonus_lines)
-	var texture: Texture2D = null
-	if _visual_config != null:
-		texture = _visual_config.get_identity_texture(identity_id)
-	_refresh_detail_visual(_identity_detail, texture)
 
 
 ## 贴图与当前展示的文化/身份同步；无贴图时整块隐藏，不显示占位文本或空白框。
@@ -964,15 +973,46 @@ func _sync_option_pressed(list: VBoxContainer, selected_node_name: String) -> vo
 
 
 func _make_option_button(
-		text: String, node_name: String, group: ButtonGroup
+		text: String,
+		node_name: String,
+		group: ButtonGroup,
+		icon_texture: Texture2D = null
 	) -> Button:
 	var button := _make_button(text, node_name, OPTION_HEIGHT)
 	button.toggle_mode = true
 	button.button_group = group
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	if icon_texture != null:
+		# 图片位于文字左侧；统一 40×40 方形纹理保证所有按钮文字起点一致。
+		button.icon = icon_texture
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.expand_icon = false
+		button.add_theme_constant_override("icon_max_width", OPTION_ICON_SIZE)
+		button.add_theme_constant_override("h_separation", OPTION_ICON_GAP)
 	_style_option_button(button)
 	return button
+
+
+## 身份配图统一缩放为按钮方形图标；缺失时使用透明占位，保持文字对齐。
+func _get_identity_icon(identity_id: String) -> Texture2D:
+	var texture: Texture2D = null
+	if _visual_config != null:
+		texture = _visual_config.get_identity_texture(identity_id)
+	if texture != null:
+		return TextureRegionUtils.get_square_icon_texture(texture, OPTION_ICON_SIZE)
+	return _get_placeholder_icon()
+
+
+func _get_placeholder_icon() -> ImageTexture:
+	if _placeholder_option_icon != null:
+		return _placeholder_option_icon
+	var image := Image.create(
+		OPTION_ICON_SIZE, OPTION_ICON_SIZE, false, Image.FORMAT_RGBA8
+	)
+	image.fill(Color(0.0, 0.0, 0.0, 0.0))
+	_placeholder_option_icon = ImageTexture.create_from_image(image)
+	return _placeholder_option_icon
 
 
 func _clear_children(container: Node) -> void:

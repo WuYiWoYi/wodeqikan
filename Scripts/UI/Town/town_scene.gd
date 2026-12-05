@@ -25,13 +25,11 @@ const GATE_CENTER_X: float = 1300.0
 const GATE_MAX_DURABILITY: int = 400
 
 const MERCHANT_POSITION := Vector2(1590.0, 860.0)
+const BLACKSMITH_POSITION := Vector2(1780.0, 880.0)
 const SLAVE_TRADER_POSITION := Vector2(960.0, 845.0)
 
-const CITIZEN_COLORS: Array[String] = [
-	"#8c6b4f", "#6f7f5a", "#5f6d84", "#8a5a58", "#7b7263", "#5c7a70", "#907c4f",
-]
-
 var _merchant_visual: UnitVisual = null
+var _blacksmith_visual: UnitVisual = null
 var _slave_trader_visual: UnitVisual = null
 var _citizen_visuals: Array[UnitVisual] = []
 var _citizen_data: Array[Dictionary] = []
@@ -139,25 +137,48 @@ func _sync_gate_with_settlement() -> void:
 
 
 func _build_town_npcs() -> void:
+	var merchant := _settlement.town_merchant if _settlement != null else null
 	_merchant_visual = _make_town_npc(
-		"TownMerchantVisual", MERCHANT_POSITION, "#b5892f", -1.0
+		"TownMerchantVisual", MERCHANT_POSITION, "#b5892f", -1.0, merchant
 	)
-	_add_npc_label("商人", MERCHANT_POSITION)
+	_add_npc_label(_notable_name(merchant, "商人"), MERCHANT_POSITION)
+	var blacksmith := _settlement.town_blacksmith if _settlement != null else null
+	_blacksmith_visual = _make_town_npc(
+		"TownBlacksmithVisual", BLACKSMITH_POSITION, "#7b6a55", 1.0, blacksmith
+	)
+	_add_npc_label(_notable_name(blacksmith, "铁匠"), BLACKSMITH_POSITION)
 	_slave_trader_visual = _make_town_npc(
-		"TownSlaveTraderVisual", SLAVE_TRADER_POSITION, "#6a4b3a", 1.0
+		"TownSlaveTraderVisual", SLAVE_TRADER_POSITION, "#6a4b3a", 1.0, null
 	)
 	_add_npc_label("奴隶贩子", SLAVE_TRADER_POSITION)
 	_build_citizens()
 
 
 func _make_town_npc(
-	node_name: String, position: Vector2, color_text: String, facing: float
+	node_name: String,
+	position: Vector2,
+	color_text: String,
+	facing: float,
+	notable: SettlementNotableData = null
 ) -> UnitVisual:
 	var unit := UnitData.new()
-	unit.unit_id = "town_npc_%s" % node_name
-	unit.display_name = node_name
+	# 商人保留原有纯色罩袍外观；新增铁匠使用稳定 ID 的村民外观。
+	# 要人的稳定 ID 与姓名来自持久化数据，不使用节点名作为身份。
+	if notable != null:
+		unit.unit_id = notable.notable_id
+		unit.display_name = _notable_name(notable, node_name)
+		if notable.is_merchant():
+			unit.appearance = _town_appearance(color_text)
+		else:
+			unit.appearance = UnitAppearance.build_villager_appearance_for_key(
+				_context.appearance_config if _context != null else null,
+				notable.notable_id
+			)
+	else:
+		unit.unit_id = "town_npc_%s" % node_name
+		unit.display_name = node_name
+		unit.appearance = _town_appearance(color_text)
 	unit.faction_id = "FACTION_LOCAL"
-	unit.appearance = _town_appearance(color_text)
 
 	var visual := UnitVisualScript.new()
 	visual.name = node_name
@@ -168,6 +189,13 @@ func _make_town_npc(
 	visual.set_facing(facing)
 	visual.reset_locomotion()
 	return visual
+
+
+## 要人显示名：优先使用持久化姓名；数据缺失时才回退到工种文本。
+func _notable_name(notable: SettlementNotableData, fallback: String) -> String:
+	if notable != null and not notable.display_name.strip_edges().is_empty():
+		return notable.display_name
+	return fallback
 
 
 func _town_appearance(color_text: String) -> Dictionary:
@@ -197,12 +225,15 @@ func _build_citizens() -> void:
 	var points := _citizen_walk_points()
 	for index: int in range(CITIZEN_COUNT):
 		var start: Vector2 = points[index % points.size()]
-		var color_text: String = CITIZEN_COLORS[index % CITIZEN_COLORS.size()]
 		var unit := UnitData.new()
 		unit.unit_id = "town_citizen_%d" % index
 		unit.display_name = "市民"
 		unit.faction_id = "FACTION_LOCAL"
-		unit.appearance = _town_appearance(color_text)
+		# 市民统一使用村民罩袍；以稳定 unit_id 为种子，重进场景外观不变。
+		unit.appearance = UnitAppearance.build_villager_appearance_for_key(
+			_context.appearance_config if _context != null else null,
+			unit.unit_id
+		)
 
 		var visual := UnitVisualScript.new()
 		visual.name = "TownCitizenVisual_%d" % index
@@ -388,6 +419,10 @@ func _handle_click(world_position: Vector2) -> bool:
 			and world_position.distance_to(_merchant_visual.position) <= NPC_CLICK_RADIUS:
 		try_talk_merchant()
 		return true
+	if is_instance_valid(_blacksmith_visual) \
+			and world_position.distance_to(_blacksmith_visual.position) <= NPC_CLICK_RADIUS:
+		try_talk_blacksmith()
+		return true
 	if is_instance_valid(_slave_trader_visual) \
 			and world_position.distance_to(_slave_trader_visual.position) <= NPC_CLICK_RADIUS:
 		try_talk_slave_trader()
@@ -409,13 +444,43 @@ func try_talk_merchant() -> bool:
 	if _player_position.distance_to(MERCHANT_POSITION) > INTERACT_DISTANCE:
 		set_status_text("距离太远，走近商人后再交谈。")
 		return false
+	var merchant := _settlement.town_merchant if _settlement != null else null
+	var town_name: String = get_settlement_name()
+	var greeting: String = "你好，要买些什么吗"
+	if player_owns_settlement():
+		greeting = "大人，我是%s的商人，有何吩咐" % town_name
 	return show_dialogue(
-		"商人",
-		"欢迎光临，想看看今天的货吗？",
+		_notable_name(merchant, "商人"),
+		greeting,
 		[
 			{"text": "打开市场", "action": Callable(self, "_open_market")},
 			{"text": "离开", "action": Callable()},
-		]
+		],
+		"%s的商人" % town_name,
+		_merchant_visual.unit_data if _merchant_visual != null else null
+	)
+
+
+## 铁匠目前只作为城镇要人存在，不开放锻造/交易功能。
+func try_talk_blacksmith() -> bool:
+	if _returning or _dialogue_open or _is_modal_overlay_open():
+		return false
+	if _player_position.distance_to(BLACKSMITH_POSITION) > INTERACT_DISTANCE:
+		set_status_text("距离太远，走近铁匠后再交谈。")
+		return false
+	var blacksmith := _settlement.town_blacksmith if _settlement != null else null
+	var town_name: String = get_settlement_name()
+	var greeting: String = "你好，来找我做什么"
+	if player_owns_settlement():
+		greeting = "大人，我是%s的铁匠，有何吩咐" % town_name
+	return show_dialogue(
+		_notable_name(blacksmith, "铁匠"),
+		greeting,
+		[
+			{"text": "离开", "action": Callable()},
+		],
+		"%s的铁匠" % town_name,
+		_blacksmith_visual.unit_data if _blacksmith_visual != null else null
 	)
 
 
@@ -431,7 +496,9 @@ func try_talk_slave_trader() -> bool:
 		[
 			{"text": "出售俘虏", "action": Callable(self, "_open_slave_trade")},
 			{"text": "离开", "action": Callable()},
-		]
+		],
+		"奴隶贩子",
+		_slave_trader_visual.unit_data if _slave_trader_visual != null else null
 	)
 
 
@@ -440,6 +507,9 @@ func _update_hint() -> void:
 		return
 	if _player_position.distance_to(MERCHANT_POSITION) <= INTERACT_DISTANCE:
 		_hint_label.text = "左键点击商人交易"
+		return
+	if _player_position.distance_to(BLACKSMITH_POSITION) <= INTERACT_DISTANCE:
+		_hint_label.text = "左键点击铁匠交谈"
 		return
 	if _player_position.distance_to(SLAVE_TRADER_POSITION) <= INTERACT_DISTANCE:
 		_hint_label.text = "左键点击奴隶贩子出售俘虏"
@@ -451,7 +521,7 @@ func _update_hint() -> void:
 		if stair.get_passage_rect().grow(40.0).has_point(_player_position):
 			_hint_label.text = "沿楼梯走上/走下城墙"
 			return
-	_hint_label.text = "WASD 移动　左键与商人/奴隶贩子/市民交互　F 自由视角"
+	_hint_label.text = "WASD 移动　左键与商人/铁匠/奴隶贩子/市民交互　F 自由视角"
 
 
 func _near_citizen() -> bool:

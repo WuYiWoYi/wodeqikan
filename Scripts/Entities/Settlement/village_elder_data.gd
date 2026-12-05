@@ -10,6 +10,8 @@ var elder_id: String = ""
 var display_name: String = ""
 ## 所属村庄的 SettlementData.settlement_id；空字符串仅用于异常数据兜底。
 var village_id: String = ""
+## 头人文化 ID；与所属村庄文化一致，持久化，不按当前位置临时推断。
+var culture_id: String = ""
 ## 可选家族归属；当前世界配置默认为空，不从村庄所有权推断个人家族。
 var house_id: String = ""
 var alive: bool = true
@@ -31,6 +33,7 @@ func to_dict() -> Dictionary:
 		"elder_id": elder_id,
 		"display_name": display_name,
 		"village_id": village_id,
+		"culture_id": culture_id,
 		"house_id": house_id,
 		"alive": alive,
 		"relationships": relationships.duplicate(true),
@@ -42,6 +45,7 @@ static func from_dict(data: Dictionary) -> VillageElderData:
 	elder.elder_id = str(data.get("elder_id", ""))
 	elder.display_name = str(data.get("display_name", ""))
 	elder.village_id = str(data.get("village_id", ""))
+	elder.culture_id = str(data.get("culture_id", ""))
 	elder.house_id = str(data.get("house_id", ""))
 	elder.alive = bool(data.get("alive", true))
 	var relationships_value: Variant = data.get("relationships", {})

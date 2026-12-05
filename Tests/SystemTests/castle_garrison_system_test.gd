@@ -621,8 +621,8 @@ func _test_garrison_ui() -> void:
 					stationed_panel.custom_minimum_size.x,
 					stationed_panel.custom_minimum_size.y
 				)
-				and is_equal_approx(stationed_panel.custom_minimum_size.x, 88.0),
-			"驻扎部队 Panel 为 88×88 正方形且尺寸统一"
+				and is_equal_approx(stationed_panel.custom_minimum_size.x, 80.0),
+			"驻扎部队 Panel 为 80×80 正方形且尺寸统一"
 		)
 		if stationed_panel != null:
 			panel_rects.append(stationed_panel.get_global_rect())
@@ -642,7 +642,7 @@ func _test_garrison_ui() -> void:
 			)
 			if stationed_icon != null and content != null:
 				var is_soldier: bool = stationed_icon is EncounterPortrait
-				var expected_size: float = 168.0 if is_soldier else 80.0
+				var expected_size: float = 152.0 if is_soldier else 72.0
 				var expected_offset: float = -34.0 if is_soldier else 0.0
 				if is_soldier:
 					soldier_icon_count += 1
@@ -653,7 +653,7 @@ func _test_garrison_ui() -> void:
 						stationed_icon.custom_minimum_size.x, expected_size
 					),
 					"驻军贴图尺寸符合类型：%s" % (
-						"士兵 168×168" if is_soldier else "旗帜 80×80"
+						"士兵 152×152" if is_soldier else "旗帜 72×72"
 					)
 				)
 				_check(

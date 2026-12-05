@@ -93,6 +93,8 @@ static func from_dict(data: Dictionary) -> NobleData:
 	var noble := NobleData.new()
 	noble.lord_id = str(data.get("noble_id", data.get("lord_id", "")))
 	noble.display_name = str(data.get("display_name", ""))
+	# 旧存档没有文化字段：保持为空，由 WorldContext 按家族/玩家文化补齐一次。
+	noble.culture_id = str(data.get("culture_id", ""))
 	noble.faction_id = str(data.get("faction_id", ""))
 	noble.party_id = str(data.get("party_id", ""))
 	noble.is_player_lord = bool(

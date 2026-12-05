@@ -254,12 +254,20 @@ func _test_lord_greetings_and_farewells() -> void:
 			snapshot["text"] == _greeting_text(key),
 			"关系 %d 使用 %s 问候" % [value, key]
 		)
+		var can_demand_surrender: bool = _can_demand_surrender(_target)
 		_check(
 			_has_choice_text(snapshot, _dialogue("lord_ask_location"))
 			and _has_choice_text(snapshot, _dialogue("lord_goodbye")),
 			"领主对话提供查询位置与结束选项"
 		)
-		_check(_choice_count(snapshot) == 3, "领主初始对话提供三个选项")
+		_check(
+			_choice_count(snapshot) == (3 if can_demand_surrender else 2),
+			"领主初始对话按投降权限生成选项"
+		)
+		_check(
+			_has_choice(snapshot, "lord_demand_surrender") == can_demand_surrender,
+			"同家族/同王国不生成要求投降选项"
+		)
 
 		_controller.choose("lord_goodbye")
 		snapshot = _controller.get_snapshot()
@@ -367,31 +375,36 @@ func _test_location_query() -> void:
 
 
 func _test_surrender_flows() -> void:
-	# 同家族：选项不可用。
+	# 同家族：不生成选项，也不显示限制说明。
 	_set_player_lord(_member.lord_id)
 	_check(
 		_controller.begin_lord_interaction(_target_party.party_id),
 		"同家族时仍可进入领主对话"
 	)
-	var surrender := _choice_by_id(
-		_controller.get_snapshot(), "lord_demand_surrender"
+	var snapshot := _controller.get_snapshot()
+	var surrender: Dictionary = {}
+	_check(
+		not _has_choice(snapshot, "lord_demand_surrender"),
+		"同家族时不生成要求投降选项"
 	)
 	_check(
-		not surrender.is_empty() and bool(surrender.get("disabled", false)),
-		"同家族时要求投降不可用"
+		str(snapshot.get("status", "")).is_empty(),
+		"同家族时不显示投降限制说明"
 	)
 
-	# 同王国、不同家族：选项不可用。
+	# 同王国、不同家族：不生成选项，也不显示限制说明。
 	var same_kingdom := _find_noble_in_same_kingdom(_target)
 	if same_kingdom != null:
 		_set_player_lord(same_kingdom.lord_id)
 		_controller.begin_lord_interaction(_target_party.party_id)
-		surrender = _choice_by_id(
-			_controller.get_snapshot(), "lord_demand_surrender"
+		snapshot = _controller.get_snapshot()
+		_check(
+			not _has_choice(snapshot, "lord_demand_surrender"),
+			"同王国不同家族时不生成要求投降选项"
 		)
 		_check(
-			not surrender.is_empty() and bool(surrender.get("disabled", false)),
-			"同王国时要求投降不可用"
+			str(snapshot.get("status", "")).is_empty(),
+			"同王国不同家族时不显示投降限制说明"
 		)
 	else:
 		_check(false, "找到同王国其他家族贵族用于投降限制测试")
@@ -464,7 +477,7 @@ func _test_surrender_flows() -> void:
 				"敌对王国使用交战投降选项文本"
 			)
 			_controller.choose("lord_demand_surrender")
-			var snapshot := _controller.get_snapshot()
+			snapshot = _controller.get_snapshot()
 			_check(
 				snapshot["text"] == _dialogue("lord_surrender_hostile_reply"),
 				"敌对王国领主拒绝投降并死战"
@@ -611,6 +624,23 @@ func _find_noble_in_other_kingdom(reference: NobleData) -> NobleData:
 		if kingdom != null and kingdom.kingdom_id != target_kingdom.kingdom_id:
 			return noble
 	return null
+
+
+## 测试侧复述规则：同家族或同王国时不生成要求投降选项。
+func _can_demand_surrender(noble: NobleData) -> bool:
+	if noble == null:
+		return false
+	var player_house := _context.get_player_house()
+	if player_house != null and player_house.house_id == noble.house_id:
+		return false
+	var player_kingdom := _context.get_player_kingdom()
+	var target_kingdom := _context.kingdom_manager.get_kingdom_for_house(
+		noble.house_id
+	)
+	return not (
+		player_kingdom != null and target_kingdom != null
+		and player_kingdom.kingdom_id == target_kingdom.kingdom_id
+	)
 
 
 func _set_player_lord(lord_id: String) -> void:

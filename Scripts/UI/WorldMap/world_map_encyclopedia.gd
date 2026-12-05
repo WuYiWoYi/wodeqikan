@@ -14,6 +14,7 @@ const EncounterPortraitScript = preload(
 const SettlementBuildingPreviewScript = preload(
 	"res://Scripts/UI/WorldMap/settlement_building_preview.gd"
 )
+const CultureCatalogScript = preload("res://Scripts/Config/culture_catalog.gd")
 
 ## 百科整体占视口宽高的比例；保留边距并由 MapUiKit 统一限制最小/最大尺寸。
 const WINDOW_RATIO := Vector2(0.88, 0.88)
@@ -23,6 +24,12 @@ const ENTRY_LIST_WIDTH: float = 360.0
 const FILTER_COLUMN_WIDTH: float = 148.0
 const PEOPLE_PORTRAIT_SIZE := Vector2(56.0, 68.0)
 const PEOPLE_DETAIL_PORTRAIT_SIZE := Vector2(132.0, 160.0)
+## 人物列表小头像整体上移 40 px，使 56×68 画框内完整显示人物。
+const PEOPLE_LIST_PORTRAIT_OFFSET_Y: float = -40.0
+## 人物详情半身像整体上移 80 px（原 20 px 基础上再上移 60 px）。
+const PEOPLE_DETAIL_PORTRAIT_OFFSET_Y: float = -80.0
+## 城镇商人沿用城镇场景的纯色罩袍外观，避免为头像单独修改场景角色。
+const MERCHANT_TABARD_COLOR: String = "#b5892f"
 
 const COLOR_SELECTED := Color(0.95, 0.78, 0.36)
 const COLOR_MUTED := Color(1.0, 1.0, 1.0, 0.7)
@@ -56,11 +63,13 @@ var _location_filters: Dictionary = {
 	"castle": true,
 	"village": true,
 }
-## 人物类型筛选状态；默认三类全部勾选。统治者只归统治者，不重复归入贵族。
+## 人物类型筛选状态；默认全部勾选。统治者只归统治者，不重复归入贵族。
+## 城镇要人只包含城镇商人与铁匠，不包含村庄头人或 NPC 贵族。
 var _people_filters: Dictionary = {
 	"ruler": true,
 	"noble": true,
 	"headman": true,
+	"notable": true,
 }
 
 
@@ -93,7 +102,9 @@ func open() -> void:
 	_history.clear()
 	_signature = ""
 	_location_filters = {"town": true, "castle": true, "village": true}
-	_people_filters = {"ruler": true, "noble": true, "headman": true}
+	_people_filters = {
+		"ruler": true, "noble": true, "headman": true, "notable": true
+	}
 	_panel.visible = true
 	_dim.visible = true
 	_refresh(true)
@@ -380,6 +391,7 @@ func _build_signature() -> String:
 		str(_people_filters.get("ruler", true)),
 		str(_people_filters.get("noble", true)),
 		str(_people_filters.get("headman", true)),
+		str(_people_filters.get("notable", true)),
 	]
 	for kingdom: KingdomData in _context.kingdom_manager.get_all_kingdoms():
 		parts.append("kingdom:%s;%s;%s;%s;%s" % [
@@ -395,9 +407,9 @@ func _build_signature() -> String:
 		for noble: NobleData in _context.house_manager.get_house_nobles(
 			house.house_id, true
 		):
-			parts.append("noble:%s;%s;%s;%s;%s;%d" % [
+			parts.append("noble:%s;%s;%s;%s;%s;%s;%d" % [
 				noble.lord_id, noble.display_name, str(noble.alive),
-				str(noble.rank), noble.party_id,
+				str(noble.rank), noble.party_id, noble.culture_id,
 				_context.relationship_manager.get_relationship(noble.lord_id),
 			])
 		for settlement: SettlementData in _context.house_manager.get_house_settlements(
@@ -407,22 +419,31 @@ func _build_signature() -> String:
 				settlement.settlement_id, settlement.owner_house_id
 			])
 	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
-		parts.append("settlement:%s;%s;%d;%s;%s;%d;%.1f;%s;%d" % [
+		parts.append("settlement:%s;%s;%d;%s;%s;%s;%d;%.1f;%s;%d" % [
 			settlement.settlement_id, settlement.display_name,
 			int(settlement.settlement_type), settlement.owner_house_id,
-			settlement.family_id,
+			settlement.family_id, settlement.culture_id,
 			settlement.population, settlement.prosperity,
 			GoldUtils.format(settlement.tax_income_per_day),
 			settlement.fief_recruitment_stock,
 		])
 		if settlement.village_elder != null:
 			var elder := settlement.village_elder
-			parts.append("elder:%s;%s;%s;%s;%d" % [
+			parts.append("elder:%s;%s;%s;%s;%s;%d" % [
 				elder.elder_id, elder.display_name, elder.village_id,
-				str(elder.alive),
+				elder.culture_id, str(elder.alive),
 				_context.relationship_manager.get_village_elder_relationship(
 					elder.elder_id
 				),
+			])
+		for notable: SettlementNotableData in [
+			settlement.town_merchant, settlement.town_blacksmith
+		]:
+			if notable == null:
+				continue
+			parts.append("notable:%s;%s;%s;%s" % [
+				notable.notable_id, notable.display_name,
+				notable.culture_id, str(notable.alive),
 			])
 	for party: PartyData in _context.party_manager.get_all_parties():
 		if party == null:
@@ -789,7 +810,7 @@ func _add_location_row(settlement: SettlementData) -> void:
 
 func _build_people_view() -> void:
 	_title.text = "百科 · 人物"
-	_subtitle.text = "人物条目：可按统治者、贵族、头人筛选；点击列表查看详情。"
+	_subtitle.text = "人物条目：可按统治者、贵族、头人、城镇要人筛选；点击列表查看详情。"
 	_build_people_filter()
 	_active_list = _entry_list
 	_build_people_entries()
@@ -803,6 +824,7 @@ func _build_people_filter() -> void:
 	_add_people_filter_checkbox("统治者", "ruler", "EncyclopediaFilterRuler")
 	_add_people_filter_checkbox("贵族", "noble", "EncyclopediaFilterNoble")
 	_add_people_filter_checkbox("头人", "headman", "EncyclopediaFilterHeadman")
+	_add_people_filter_checkbox("城镇要人", "notable", "EncyclopediaFilterNotable")
 	var hint := MapUiKitScript.make_label(
 		"可同时勾选多个类别，取消勾选后列表实时更新。", 12
 	)
@@ -892,6 +914,27 @@ func _collect_person_entries() -> Array[Dictionary]:
 				"sort_rank": 0,
 				"name": elder.display_name,
 			})
+	if bool(_people_filters.get("notable", true)) and _context.settlement_manager != null:
+		for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
+			if settlement == null \
+					or settlement.settlement_type != SettlementData.SettlementType.TOWN:
+				continue
+			for notable: SettlementNotableData in [
+				settlement.town_merchant, settlement.town_blacksmith
+			]:
+				if notable == null or not notable.alive \
+						or notable.notable_id.is_empty():
+					continue
+				entries.append({
+					"id": notable.notable_id,
+					"kind": "notable",
+					"notable": notable,
+					"settlement": settlement,
+					"category": "notable",
+					"priority": 4,
+					"sort_rank": 0,
+					"name": notable.display_name,
+				})
 	entries.sort_custom(_person_entry_sort)
 	return entries
 
@@ -958,7 +1001,9 @@ func _add_person_row(entry: Dictionary) -> void:
 	if kind == "headman":
 		var elder: VillageElderData = entry.get("elder") as VillageElderData
 		var settlement: SettlementData = entry.get("settlement") as SettlementData
-		portrait = _make_person_silhouette(person_id, PEOPLE_PORTRAIT_SIZE)
+		portrait = _make_villager_portrait(
+			elder.elder_id, PEOPLE_PORTRAIT_SIZE, PEOPLE_LIST_PORTRAIT_OFFSET_Y
+		) if elder != null else _make_person_silhouette(person_id, PEOPLE_PORTRAIT_SIZE)
 		name_text = "%s%s（村庄头人）" % [
 			"▶ " if selected else "",
 			elder.display_name if elder != null else "村庄头人",
@@ -968,9 +1013,26 @@ func _add_person_row(entry: Dictionary) -> void:
 		detail_text = "所属村庄：%s" % (
 			settlement.display_name if settlement != null else "未知"
 		)
+	elif kind == "notable":
+		var notable: SettlementNotableData = entry.get("notable") as SettlementNotableData
+		var town: SettlementData = entry.get("settlement") as SettlementData
+		portrait = _make_notable_portrait(
+			notable, PEOPLE_PORTRAIT_SIZE, PEOPLE_LIST_PORTRAIT_OFFSET_Y
+		)
+		name_text = "%s%s（%s）" % [
+			"▶ " if selected else "",
+			notable.display_name,
+			notable.get_role_text(),
+		]
+		subtitle_text = town.display_name if town != null else "城镇要人"
+		detail_text = "所属城镇：%s" % (
+			town.display_name if town != null else "未知"
+		)
 	else:
 		var noble: NobleData = entry.get("noble") as NobleData
-		portrait = _make_noble_portrait(noble, PEOPLE_PORTRAIT_SIZE)
+		portrait = _make_noble_portrait(
+			noble, PEOPLE_PORTRAIT_SIZE, PEOPLE_LIST_PORTRAIT_OFFSET_Y
+		)
 		name_text = "%s%s（%s）" % [
 			"▶ " if selected else "",
 			noble.display_name,
@@ -1015,6 +1077,10 @@ func _build_person_detail(person_id: String) -> void:
 	if elder != null:
 		_build_elder_detail(elder)
 		return
+	var notable := _notable_for_id(person_id)
+	if notable != null:
+		_build_notable_detail(notable)
+		return
 	var noble: NobleData = _context.noble_manager.get_noble(person_id) \
 		if not person_id.is_empty() else null
 	if noble == null:
@@ -1029,7 +1095,9 @@ func _build_person_detail(person_id: String) -> void:
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 12)
 	_active_list.add_child(header)
-	header.add_child(_make_noble_portrait(noble, PEOPLE_DETAIL_PORTRAIT_SIZE))
+	header.add_child(_make_noble_portrait(
+		noble, PEOPLE_DETAIL_PORTRAIT_SIZE, PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
+	))
 
 	var title_column := VBoxContainer.new()
 	title_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1062,6 +1130,7 @@ func _build_person_detail(person_id: String) -> void:
 		kingdom.kingdom_name if kingdom != null else "独立"
 	), 14)
 	_add_label("当前政治身份：%s" % _political_identity_text(noble), 14)
+	_add_culture_row("文化：", noble.culture_id)
 
 	_add_label("个人关系", 18)
 	_add_person_relation_section(noble.lord_id)
@@ -1109,7 +1178,11 @@ func _build_elder_detail(elder: VillageElderData) -> void:
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 12)
 	_active_list.add_child(header)
-	header.add_child(_make_person_silhouette(elder.elder_id, PEOPLE_DETAIL_PORTRAIT_SIZE))
+	header.add_child(_make_villager_portrait(
+		elder.elder_id,
+		PEOPLE_DETAIL_PORTRAIT_SIZE,
+		PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
+	))
 
 	var title_column := VBoxContainer.new()
 	title_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1134,6 +1207,10 @@ func _build_elder_detail(elder: VillageElderData) -> void:
 	_add_label("所属家族：%s" % (
 		elder_house.house_name if elder_house != null else "无家族归属"
 	), 14)
+	var elder_culture: String = elder.culture_id
+	if elder_culture.is_empty() and settlement != null:
+		elder_culture = settlement.culture_id
+	_add_culture_row("文化：", elder_culture)
 
 	_add_label("个人关系", 18)
 	_add_person_relation_section(elder.elder_id)
@@ -1154,6 +1231,63 @@ func _build_elder_detail(elder: VillageElderData) -> void:
 
 	_add_label("扩展信息（预留）", 18)
 	_add_label("头人历史、任务与社交玩法将在后续版本开放。", 13)
+
+
+func _build_notable_detail(notable: SettlementNotableData) -> void:
+	var settlement := _settlement_for_notable(notable)
+	_title.text = "百科 · 人物：%s" % notable.display_name
+	_subtitle.text = "人物详情：城镇要人的身份、所属城镇与文化。"
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	_active_list.add_child(header)
+	header.add_child(_make_notable_portrait(
+		notable,
+		PEOPLE_DETAIL_PORTRAIT_SIZE,
+		PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
+	))
+
+	var title_column := VBoxContainer.new()
+	title_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_column.add_theme_constant_override("separation", 4)
+	header.add_child(title_column)
+	var name_label := MapUiKitScript.make_label(notable.display_name, 24)
+	name_label.name = "EncyclopediaPersonDetailName"
+	title_column.add_child(name_label)
+	title_column.add_child(MapUiKitScript.make_label(
+		notable.get_role_text(), 15
+	))
+	title_column.add_child(MapUiKitScript.make_label(
+		"所属城镇：%s" % (settlement.display_name if settlement != null else "未知"),
+		14
+	))
+
+	_add_label("基本信息", 18)
+	_add_label("名称：%s" % notable.display_name, 14)
+	_add_label("身份：%s" % notable.get_role_text(), 14)
+	_add_label("所属城镇：%s" % (
+		settlement.display_name if settlement != null else "未知"
+	), 14)
+	var notable_culture: String = notable.culture_id
+	if notable_culture.is_empty() and settlement != null:
+		notable_culture = settlement.culture_id
+	_add_culture_row("文化：", notable_culture)
+
+	_add_label("所属地点", 18)
+	if settlement != null:
+		var town_button := MapUiKitScript.make_button(
+			"查看城镇：%s" % settlement.display_name,
+			"EncyclopediaNotableTown_%s" % settlement.settlement_id
+		)
+		town_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		town_button.pressed.connect(
+			_on_settlement_pressed.bind(settlement.settlement_id)
+		)
+		_active_list.add_child(town_button)
+	else:
+		_add_label("所属城镇数据缺失。", 13)
+
+	_add_label("扩展信息（预留）", 18)
+	_add_label("城镇要人的交易与锻造玩法将在后续版本开放。", 13)
 
 
 func _add_person_relation_section(person_id: String) -> void:
@@ -1194,6 +1328,96 @@ func _make_person_silhouette(person_id: String, portrait_size: Vector2) -> Contr
 	portrait.configure_preview(portrait_size)
 	portrait.clear()
 	return portrait
+
+
+## 真实村民外观：与村庄/城镇场景使用同一外观键（人物稳定 ID），
+## 保证百科头像和场景内角色一致；仅展示，不写入存档。
+func _make_villager_portrait(
+	person_id: String,
+	portrait_size: Vector2,
+	vertical_offset_y: float = 0.0
+) -> Control:
+	var appearance := UnitAppearance.build_villager_appearance_for_key(
+		_context.appearance_config if _context != null else null,
+		person_id
+	)
+	return _make_appearance_portrait(
+		person_id, portrait_size, appearance, vertical_offset_y
+	)
+
+
+## 城镇要人：商人保持场景中的纯色罩袍，铁匠使用其稳定 ID 的村民外观。
+func _make_notable_portrait(
+	notable: SettlementNotableData,
+	portrait_size: Vector2,
+	vertical_offset_y: float = 0.0
+) -> Control:
+	var person_id: String = notable.notable_id if notable != null else ""
+	if notable == null or not notable.is_merchant():
+		return _make_villager_portrait(
+			person_id, portrait_size, vertical_offset_y
+		)
+	return _make_appearance_portrait(
+		person_id,
+		portrait_size,
+		_flat_town_appearance(MERCHANT_TABARD_COLOR),
+		vertical_offset_y
+	)
+
+
+func _make_appearance_portrait(
+	person_id: String,
+	portrait_size: Vector2,
+	appearance: Dictionary,
+	vertical_offset_y: float = 0.0
+) -> Control:
+	var portrait = EncounterPortraitScript.new()
+	portrait.name = "EncyclopediaPortrait_%s" % _safe_suffix(person_id)
+	portrait.configure_preview(
+		portrait_size, 0.0, true, vertical_offset_y
+	)
+	portrait.setup(_context.unit_manager if _context != null else null)
+	portrait.set_hide_weapon(true)
+	portrait.set_hide_mount(true)
+	var unit := UnitData.new()
+	unit.unit_id = person_id
+	unit.display_name = ""
+	unit.faction_id = "FACTION_LOCAL"
+	unit.appearance = appearance
+	portrait.show_leader(unit)
+	return portrait
+
+
+func _flat_town_appearance(color_text: String) -> Dictionary:
+	return {
+		"version": 1,
+		"family_id": "",
+		"tabard_variant": "",
+		"tabard_texture_path": "",
+		"tabard_color": color_text,
+		"helmet_texture_path": "",
+		"plume_texture_path": "",
+		"spear_texture_path": "",
+	}
+
+
+func _notable_for_id(notable_id: String) -> SettlementNotableData:
+	if notable_id.is_empty() or _context == null \
+			or _context.settlement_manager == null:
+		return null
+	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
+		for notable: SettlementNotableData in [
+			settlement.town_merchant, settlement.town_blacksmith
+		]:
+			if notable != null and notable.notable_id == notable_id:
+				return notable
+	return null
+
+
+func _settlement_for_notable(notable: SettlementNotableData) -> SettlementData:
+	if notable == null or _context == null or _context.settlement_manager == null:
+		return null
+	return _context.settlement_manager.get_settlement(notable.settlement_id)
 
 
 func _elder_for_id(elder_id: String) -> VillageElderData:
@@ -1332,6 +1556,7 @@ func _build_settlement(settlement_id: String) -> void:
 	_add_label("类型：%s" % MapUiKitScript.settlement_type_text(
 		settlement.settlement_type
 	), 15)
+	_add_culture_row("文化：", settlement.culture_id)
 	_add_label("所有者：%s" % _settlement_owner_text(
 		settlement
 	), 15)
@@ -1437,6 +1662,38 @@ func _add_icon_value_row(
 	_active_list.add_child(row)
 
 
+## 文化图文行：文化 ID/短名缺失时整行隐藏，不显示空白占位。
+## 只读取静态文化配置，不参与政治或玩法结算。
+func _add_culture_row(prefix: String, culture_id: String) -> Control:
+	if culture_id.strip_edges().is_empty():
+		return null
+	var catalog = CultureCatalogScript.shared()
+	var short_name: String = catalog.get_short_name(culture_id)
+	if short_name.is_empty():
+		return null
+	var row := HBoxContainer.new()
+	row.name = "EncyclopediaCultureRow"
+	row.add_theme_constant_override("separation", 4)
+	row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(MapUiKitScript.make_label(prefix, 14))
+	var texture: Texture2D = catalog.get_ui_texture(culture_id)
+	if texture != null:
+		var icon := TextureRect.new()
+		icon.name = "Icon"
+		icon.texture = texture
+		icon.custom_minimum_size = Vector2(22.0, 22.0)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(icon)
+	row.add_child(MapUiKitScript.make_label(short_name, 14))
+	_active_list.add_child(row)
+	return row
+
+
 ## 家族条目把徽章作为按钮内部图标：点击徽章、名称与空白区域都选中同一家族。
 func _add_house_row(house: HouseData, suffix: String) -> void:
 	if house == null:
@@ -1535,13 +1792,20 @@ func _make_selected_style() -> StyleBoxFlat:
 # ---------------------------------------------------------------------------
 
 
-func _make_noble_portrait(noble: NobleData, portrait_size: Vector2) -> Control:
+func _make_noble_portrait(
+	noble: NobleData,
+	portrait_size: Vector2,
+	vertical_offset_y: float = 0.0
+) -> Control:
 	var portrait = EncounterPortraitScript.new()
 	portrait.name = "EncyclopediaPortrait_%s" % _safe_suffix(
 		noble.lord_id if noble != null else "unknown"
 	)
-	portrait.configure_preview(portrait_size)
+	# 百科人物统一半身像；贵族隐藏武器与马匹，只影响展示，不修改装备/骑乘数据。
+	portrait.configure_preview(portrait_size, 0.0, true, vertical_offset_y)
 	portrait.setup(_context.unit_manager if _context != null else null)
+	portrait.set_hide_weapon(true)
+	portrait.set_hide_mount(true)
 	portrait.show_leader(_noble_unit(noble))
 	return portrait
 

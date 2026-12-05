@@ -14,6 +14,9 @@ const UnitVisualScript = preload("res://Scripts/Systems/Combat/unit_visual.gd")
 const CharacterDepthSortScript = preload(
 	"res://Scripts/Systems/Combat/character_depth_sort.gd"
 )
+const DialoguePanelScript = preload(
+	"res://Scripts/UI/Dialogue/dialogue_panel.gd"
+)
 const WORLD_MAP_SCENE: String = "res://Scenes/WorldMap/world_map.tscn"
 ## 场景内移动表现速度倍率；不修改 UnitData.move_speed。
 const MOVE_SPEED_MULTIPLIER: float = 2.0
@@ -27,6 +30,9 @@ const TAB_EXIT_HOLD_SECONDS: float = 1.0
 ## 距场景边缘多近即视为出口区域。
 const EXIT_EDGE_DISTANCE: float = 40.0
 const PLAYER_COLLISION_RADIUS: float = 14.0
+## 城镇要人（商人/铁匠/奴隶贩子）对话左侧人物贴图统一上移像素数。
+## 只移动画框内角色，画框尺寸、对话框布局与其他场景对话保持不变。
+const NOTABLE_PORTRAIT_OFFSET_Y: float = -100.0
 ## 城墙顶部可行走区域的向内收缩量，避免角色悬空。
 const WALL_TOP_INSET: float = 10.0
 const WALL_LEVEL_GROUND: int = 0
@@ -70,9 +76,8 @@ var _tab_label: Label = null
 var _world_log_panel: WorldLogPanel = null
 
 var _dialogue_panel: PanelContainer = null
-var _dialogue_speaker_label: Label = null
-var _dialogue_text_label: Label = null
-var _dialogue_choices: VBoxContainer = null
+## 当前对话的可选项；选项动作仍是原有业务 Callable，不在公共面板里执行。
+var _active_dialogue_options: Array = []
 var _dialogue_open: bool = false
 var _dialogue_pause_active: bool = false
 
@@ -1001,71 +1006,76 @@ func _build_world_log_panel() -> void:
 
 
 func _build_dialogue_panel() -> void:
-	_dialogue_panel = PanelContainer.new()
+	_dialogue_panel = DialoguePanelScript.new()
 	_dialogue_panel.name = "SettlementDialoguePanel"
-	_dialogue_panel.visible = false
-	_dialogue_panel.anchor_left = 0.5
-	_dialogue_panel.anchor_right = 0.5
-	_dialogue_panel.anchor_top = 1.0
-	_dialogue_panel.anchor_bottom = 1.0
-	_dialogue_panel.offset_left = -620.0
-	_dialogue_panel.offset_right = 620.0
-	_dialogue_panel.offset_top = -300.0
-	_dialogue_panel.offset_bottom = -24.0
+	# 与大地图遭遇/村庄头人对话共用同一套布局、头像与按钮分组。
+	_dialogue_panel.setup(_context.unit_manager, {
+		"panel_width": 1240.0,
+		"panel_height": 276.0,
+		"bottom_margin": 24.0,
+		"portrait_name": "SettlementDialoguePortrait",
+		"portrait_size": Vector2(180.0, 220.0),
+		"half_body": true,
+		"hide_weapon": true,
+		"hide_mount": true,
+		"name_prefix": "Settlement",
+		"choice_name_prefix": "SettlementDialogueChoice",
+		"text_min_height": 40.0,
+	})
+	_dialogue_panel.choice_selected.connect(_on_dialogue_choice_id)
 	_ui_root.add_child(_dialogue_panel)
-
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 16)
-	margin.add_theme_constant_override("margin_bottom", 16)
-	_dialogue_panel.add_child(margin)
-
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 10)
-	margin.add_child(column)
-
-	_dialogue_speaker_label = _make_label("", 22)
-	_dialogue_speaker_label.name = "SettlementDialogueSpeakerLabel"
-	column.add_child(_dialogue_speaker_label)
-
-	_dialogue_text_label = _make_label("", 17)
-	_dialogue_text_label.name = "SettlementDialogueTextLabel"
-	_dialogue_text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_dialogue_text_label.custom_minimum_size = Vector2(0.0, 72.0)
-	column.add_child(_dialogue_text_label)
-
-	column.add_child(HSeparator.new())
-
-	_dialogue_choices = VBoxContainer.new()
-	_dialogue_choices.name = "SettlementDialogueChoices"
-	_dialogue_choices.add_theme_constant_override("separation", 6)
-	column.add_child(_dialogue_choices)
 
 
 ## 显示一组选项对话；每个选项为 { "text": String, "action": Callable }。
-func show_dialogue(speaker: String, text: String, options: Array) -> bool:
+## identity_text / portrait_unit 为可选的身份行与左侧人物贴图；
+## 不传时保持原有纯文本行为，不影响既有调用方。
+func show_dialogue(
+	speaker: String,
+	text: String,
+	options: Array,
+	identity_text: String = "",
+	portrait_unit: UnitData = null
+) -> bool:
 	if _dialogue_open or _dialogue_panel == null:
 		return false
 	_dialogue_open = true
-	_dialogue_speaker_label.text = speaker
-	_dialogue_text_label.text = text
-	for child: Node in _dialogue_choices.get_children():
-		_dialogue_choices.remove_child(child)
-		child.queue_free()
+	_active_dialogue_options = options.duplicate()
+	var state_choices: Array = []
 	for index: int in range(options.size()):
-		var option: Dictionary = options[index]
-		var button := _make_button(
-			str(option.get("text", "确定")), "DialogueChoice_%d" % index
-		)
-		var action: Callable = option.get("action", Callable())
-		button.pressed.connect(_on_dialogue_action.bind(action))
-		_dialogue_choices.add_child(button)
-	_dialogue_panel.visible = true
+		var option: Variant = options[index]
+		if not option is Dictionary:
+			continue
+		state_choices.append({
+			"id": str(index),
+			"text": str((option as Dictionary).get("text", "确定")),
+		})
+	_dialogue_panel.apply_state({
+		"speaker_name": speaker,
+		"identity_text": identity_text,
+		"meta_lines": [],
+		"text": text,
+		"status": "",
+		"choices": state_choices,
+		"continue_hint": "",
+		"portrait_unit": portrait_unit,
+		"portrait_offset_y": NOTABLE_PORTRAIT_OFFSET_Y,
+	})
 	if not _dialogue_pause_active:
 		TimeManager.push_pause(GameManager.PAUSE_REASON_WORLD_DIALOGUE)
 		_dialogue_pause_active = true
 	return true
+
+
+func _on_dialogue_choice_id(choice_id: String) -> void:
+	var index: int = int(choice_id)
+	if index < 0 or index >= _active_dialogue_options.size():
+		_close_dialogue()
+		return
+	var option: Variant = _active_dialogue_options[index]
+	var action: Callable = Callable()
+	if option is Dictionary:
+		action = (option as Dictionary).get("action", Callable())
+	_on_dialogue_action(action)
 
 
 func _on_dialogue_action(action: Callable) -> void:
@@ -1299,6 +1309,16 @@ func get_settlement_name() -> String:
 
 func get_settlement_id() -> String:
 	return _settlement.settlement_id if _settlement != null else ""
+
+
+## 玩家家族是否就是当前地点的所有者家族。
+## 只比较家族所有权，不使用王国、战争、友好度或个人关系。
+func player_owns_settlement() -> bool:
+	if _context == null or _settlement == null:
+		return false
+	var player_house_id: String = _context.player_house_id.strip_edges()
+	return not player_house_id.is_empty() \
+		and player_house_id == _settlement.owner_house_id
 
 
 func is_dialogue_open() -> bool:

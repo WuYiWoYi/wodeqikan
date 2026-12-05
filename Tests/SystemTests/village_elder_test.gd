@@ -4,6 +4,8 @@ extends Node
 ##   Godot_v4.6.1-stable_win64.exe --headless --path . \
 ##     res://Tests/SystemTests/village_elder_test.tscn
 
+const CultureCatalogScript = preload("res://Scripts/Config/culture_catalog.gd")
+
 var _failed: bool = false
 
 
@@ -51,9 +53,18 @@ func _run() -> void:
 		var village := context.settlement_manager.get_settlement(elder.village_id)
 		_check(village != null, "头人关联真实村庄")
 		if village != null:
+			var name_ok: bool = false
+			if village.culture_id.is_empty():
+				# 空文化地点不借用其他文化姓名池，保持村庄占位名。
+				name_ok = elder.display_name == "%s头人" % village.display_name
+			else:
+				name_ok = elder.culture_id == village.culture_id \
+					and CultureCatalogScript.shared().get_name_pool(
+						village.culture_id
+					).has(elder.display_name)
 			_check(
-				elder.display_name == "%s头人" % village.display_name,
-				"头人默认名称来自所属村庄"
+				name_ok,
+				"头人姓名来自所属村庄文化姓名池（空文化保持占位名）"
 			)
 			_check(
 				context.settlement_manager.get_village_elder_for_village(

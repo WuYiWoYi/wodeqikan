@@ -131,11 +131,15 @@
 ## 6. 对话
 
 - 对话配置：`Data/Dialogues/village_elder.tres`（`DialogueData`）。
-- 界面固定在屏幕下方：
-  - NPC 名称；
-  - 对话文本；
-  - 数据驱动选项列表。
-- 基础选项“谢谢你，我要走了”始终存在，选择后关闭对话并恢复移动。
+- 界面固定在屏幕下方，使用公共 `DialoguePanel`：
+  - 左侧 NPC 人物贴图；
+  - 第一行 NPC 姓名，第二行身份“村庄名 + 的头人”；
+  - 带独立背景的对话文本与数据驱动选项列表。
+- 初始招呼只按玩家家族是否拥有该村庄切换：
+  - 统治家族：“大人，我是XXX村的头人，有何吩咐”；
+  - 非统治家族或玩家无家族：“我是XXX的头人，有什么事情吗”。
+  判断只比较 `player_house_id` 与 `SettlementData.owner_house_id`，不使用王国、战争或友好关系。
+- 基础选项“谢谢你，我要走了”始终存在，并固定排在所有交互选项最后；选择后关闭对话并恢复移动。
 - 玩家自有且有采邑储备时追加“征召一组采邑”，action 为 `recruit_fief`，调用 `FiefRecruitmentManager.recruit_group()`。
 - 文本支持 `{village_name}` 占位符，由村庄场景替换为当前地点名称。
 - 对话期间压入 `world_dialogue` 暂停原因；关闭时成对移除。村庄本身仍由 `small_scene` 暂停世界。

@@ -93,8 +93,15 @@ func _run() -> void:
 		"VillageDialogueChoice_0", true, false
 	) as Button
 	_check(choice != null, "对话选项存在")
-	if choice != null:
-		choice.pressed.emit()
+	var leave_choice: Button = null
+	for node: Node in village_scene.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button != null and button.text == "谢谢你，我要走了":
+			leave_choice = button
+			break
+	_check(leave_choice != null, "保留原有离开选项")
+	if leave_choice != null:
+		leave_choice.pressed.emit()
 		await get_tree().process_frame
 	_check(not village_scene.is_dialogue_open(), "点击选项关闭对话")
 

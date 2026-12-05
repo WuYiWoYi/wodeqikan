@@ -666,7 +666,7 @@ Idle
 
 - `version`
 - `family_id`
-- `tabard_variant`：`PRIMARY` / `SECONDARY`
+- `tabard_variant`：`PRIMARY` / `SECONDARY` / `MERCENARY` / `VILLAGER`
 - `tabard_texture_path`
 - `tabard_color`：HTML 颜色字符串，作为缺失贴图时的回退色
 - `helmet_texture_path`
@@ -676,7 +676,7 @@ Idle
 ### 10.2 配置与生成
 
 - `FamilyConfig`（`Data/Families/*.tres`）：`family_id`、名称、`culture_id`、主/副色、旗帜、主/副罩袍、领袖缨饰、可选家族长矛。`culture_id` 只服务静态外观映射，不进入存档。
-- `AppearanceConfig`（`Data/Appearance/appearance_config.tres`）：1/2/3 级头盔池、主罩袍概率与贵族文化头盔映射。
+- `AppearanceConfig`（`Data/Appearance/appearance_config.tres`）：1/2/3 级头盔池、主罩袍概率、贵族文化头盔映射、雇佣兵罩袍与村民罩袍池。
 - 2 级头盔样式 5 已从随机池移除，但美术资源保留；随机、初始化与刷新装备都不会再生成该样式。
 - `FamilyRegistry`：只读注册家族配置，不进入存档；家族不是阵营，也不承担外交。
 - `UnitAppearance.ensure_random()`：单位首次创建时生成外观；已有 `appearance` 时直接返回，不重新随机。
@@ -687,6 +687,8 @@ Idle
   - 一级兵 20% 主 / 80% 副；
   - 未配置副罩袍时使用主罩袍。
 - 领袖仅生成家族缨饰；家族长矛是全家族可选表现。
+- **村民外观（2026-12-05）**：`UnitAppearance.ensure_villager_random()` 只对村民单位使用；从 `AppearanceConfig.villager_tabard_texture_paths`（6 种）随机取一种罩袍，`tabard_variant = "VILLAGER"`，不生成家族罩袍颜色、头盔、缨饰或家族长矛。已有 `VILLAGER` 样式的单位直接保留，不重新随机。
+- 城镇市民与村庄头人等纯表现村民使用 `UnitAppearance.build_villager_appearance_for_key()`，以稳定 `unit_id` 为种子取样式，重进场景外观不变，不写入存档。
 - 随机最终结果写入 `appearance`；读档直接使用持久化路径，不依赖随机种子复现。
 
 ### 10.3 表现层优先级
@@ -704,6 +706,7 @@ Idle
 ### 10.4 旧存档兼容
 
 - 旧单位没有 `family_id` / `appearance` 时保持原有阵营外观，不自动补随机头盔或家族服装。
+- 旧存档中的村民队伍成员若缺少村民罩袍记录，由 `VillageCaravanManager.ensure_caravans()` 在首次读档时调用 `ensure_villager_random()` 补充分配；结果随 `UnitData.appearance` 持久化，之后读档不再变化。
 - 新游戏创建的士兵（包括玩家起始部队）在 `WorldInitializer` 统一生成外观。
 - 外观资源缺失时 `PartVisual` 只跳过对应部件并记录一次警告，不阻止单位生成。
 
@@ -724,7 +727,7 @@ Idle
 ### 10.6 贵族文化专属头盔
 
 - 配置：`AppearanceConfig.noble_culture_helmet_texture_paths`，键为 `CultureDefinition.culture_id`，值为头盔贴图路径；当前 `CULTURE_DORAMAN` → `头盔_3级_多拉曼盔.png`。
-- 文化来源：`WorldContext.get_noble_culture_id()` 只读查询。玩家角色优先使用身份选择保存的 `player_culture_id`；其他贵族读取所属家族的 `FamilyConfig.culture_id`（`family_id` 缺失时回退贵族 → 家族 `banner_id`）。
+- 文化来源：`WorldContext.get_noble_culture_id()` 只读查询。玩家角色优先使用身份选择保存的 `player_culture_id`；其他贵族优先读取持久化的 `NobleData.culture_id`，缺失时回退所属家族的 `FamilyConfig.culture_id`（`family_id` 缺失时回退贵族 → 家族 `banner_id`）。
 - 贵族判定：`WorldContext.is_noble_unit()` 要求单位 `noble_id` 有效，或玩家角色对应玩家贵族记录；普通士兵、雇佣兵和冒险者不会命中。
 - 装配：`WorldContext._ready()` 注册解析器与“文化 → 贴图”映射，`_exit_tree()` 清理；映射中路径不存在时自动跳过并回退普通头盔。该机制沿用国王盔的只读表现覆盖模式，不新增 Autoload。
 - 表现：`UnitVisual._apply_helmet_visual()` 只在原本会显示头盔时替换贴图，优先级为国王盔 > 贵族文化盔 > 普通外观头盔 / 装备 `HEAD` 视觉；层级、朝向、翻转、遮挡与锚点沿用普通头盔。

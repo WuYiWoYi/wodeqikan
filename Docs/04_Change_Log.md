@@ -6,6 +6,53 @@
 
 ---
 
+## 2026-12-05 · 显示设置、地点面板 4 支部队布局与身份配图迁移
+
+### 变更
+
+- **显示设置**：新增 `Scripts/Config/display_settings.gd`，读写 `user://display_settings.cfg`（与存档分离）。游戏设置界面新增窗口模式（窗口化/全屏）与分辨率（1280×720、1366×768、1600×900、1920×1080、2560×1440）控件，选择后立即应用并保存；主菜单启动时恢复。窗口化使用 `window_set_mode(WINDOW_MODE_WINDOWED)` + `window_set_size()`，全屏使用独占全屏；无头环境或全屏无法应用所选分辨率时如实提示。
+- **地点面板驻扎部队**：单格 88×88 → 80×80，士兵贴图 168×168 → 152×152、旗帜 80×80 → 72×72、身份标识 26×26 → 24×24；面板宽度 360 → 400，内容区一行可排列 4 支（间距 6），第 5 支起换行。信息内容改为纵向 `ScrollContainer`，低分辨率下限制面板高度并避开左下角世界日志。
+- **身份选择**：移除身份详情右下角放大配图，描述区占满宽度；身份配图迁移到右侧选项按钮左侧，统一 40×40 方形槽位；缺失配图保留透明空槽位。`identity_visual_config.tres` 新增「丁达尼家族骑士」的既有贴图映射；未使用文化贴图或其他身份图片补位。
+
+### 验证
+
+- 实际运行并通过：`display_settings_test`（默认值、保存/读取、缺字段与非法值回退、无头 apply 失败）、`game_settings_ui_test`（两个控件、五种分辨率、1280×720 面板不越界）、`identity_selection_ui_test`（按钮配图对应/空槽位、身份详情无大图、原三级流程）、`settlement_stationed_layout_test`（1/3/4/5/6 支第一行 4 个、换行、不重叠、不越界、不遮挡世界日志）、`castle_garrison_system_test`、`villager_settlement_station_test`、`main_map_info_test`、`stage13_tavern_test`、`fief_adventurer_ui_test`。
+- 真实窗口探针验证：1280×720 窗口化尺寸正确、全屏模式生效、可切回窗口化；Godot 4 独占全屏实际使用显示器原生分辨率（2560×1440），因此低分辨率选项在全屏下由界面如实提示。
+- 既有失败（非本次引入）：`settlement_interaction_test` 的“城堡面板仍不提供进入入口”、`town_market_ui_test` 的“城镇不显示进入村庄入口”与当前分支已存在的地点入口行为不一致，未在本次改动。
+
+---
+
+## 2026-12-05 · 部队遭遇攻击权限与己方村民保护
+
+### 变更
+
+- **同家族/同王国领主**：`EncounterDialogueController._show_lord_greeting()` 在生成选项时直接跳过 `lord_demand_surrender`，不再生成禁用按钮，也不再显示“无法要求投降”等限制说明；移除 `same_kingdom_surrender_blocked` 文本与 `_surrender_block_reason()`。其他可执行选项保持不变。
+- **己方村民保护**：`FactionManager.is_villager_party_protected_from_player()` 只读取村民所属村庄的 `owner_house_id`：村庄所有者是玩家家族，或与玩家家族同属一个王国时禁止主动攻击；不依赖旗帜、颜色、友好显示或村民阵营。
+- **UI 与二次校验**：`WorldMap._open_party_dialogue()` 对受保护村民及同阵营目标不生成攻击按钮、不显示限制说明；`begin_battle_with_party()` 与攻击确认层仍二次校验，隐藏按钮之外无法攻击。加入友军既有战斗的“加入战斗”不受影响。
+
+### 验证
+
+- 实际运行并通过：`encounter_dialogue_flow_test`、`encounter_dialogue_ui_test`、`party_attack_confirmation_test`（新增自己家族村庄/同王国其他家族村庄/其他村民对照用例）、`party_dialogue_test`、`villager_settlement_station_test`。
+- 既有失败（非本次引入）：`battle_occupancy_ui_test` 的“与墨西西骑士的对话正常打开”仍按普通部队面板断言，而当前路由会打开领主通用对话；与本次改动无关。
+
+---
+
+## 2026-12-05 · 文化字段、城镇要人、百科文化与半身像、左上角补给显示
+
+### 变更
+
+- **文化数据**：`CultureDefinition` 新增 `short_name` / `ui_texture_path` / `name_pool`；新增 `CultureCatalog` 只读目录与 `Data/Cultures/mongka.tres`（`enabled=false`，供数据与百科展示）。`HouseData` / `KingdomData` / `NobleData` / `SettlementData` / `VillageElderData` 新增持久化可选 `culture_id`；新世界按视觉家族、统治家族、玩家身份写入，旧档读档一次性补齐，地点文化不因领地易主重算，两个未定文化城堡保持空文化。
+- **城镇要人**：新增 `SettlementNotableData`（商人/铁匠）与 `IdGenerator.NOTABLE`；`SettlementManager.ensure_town_notables()` 为每个城镇补齐商人与铁匠，姓名按城镇文化姓名池首次分配并持久化。`ensure_village_elders()` 同步为旧档头人按村庄文化补齐姓名；空文化地点不借用其他姓名池。
+- **城镇场景**：商人使用持久化姓名并保留原有纯色外观，新增可交谈铁匠 NPC（使用稳定 ID 村民外观，无锻造结算）；奴隶贩子、市民与市场入口保持原逻辑。
+- **百科**：新增“城镇要人”筛选与详情；人物/地点详情增加文化图标行；头人与铁匠使用真实村民外观（商人保持纯色外观）；人物肖像统一半身像，贵族展示层隐藏武器与马匹（不改装备/骑乘数据）。
+- **大地图 UI**：左上角食物/草料改为“库存（可维持天数）”，零消耗显示“不受当前消耗限制”、零库存显示“0天”；动态数值变化时仅对应标签 0.5 秒绿/红提示后恢复；地点面板类型显示“多拉曼文化的城镇”等。身份选择的文化贴图改为 `UI_多拉曼文化.png` / `UI_布吉多文化.png` / `UI_洛里斯文化.png`；修正“泰纳伯公国”为“泰纳公国”。
+
+### 验证
+
+- 本次环境未找到可执行的 Godot 4.6.1，因此未运行 L1–L4 自动化测试；仅完成静态代码与资源引用检查。相关既有测试（`main_map_info_test`、`village_elder_test`、`village_scene_test`、`political_hierarchy_test`、`world_map_layout_test`）已同步更新断言，待有 Godot 环境时执行。
+
+---
+
 ## 2026-12-05 · 城镇驻军显示、驻军粮食、地图单位移除与户数规则
 
 ### 变更

@@ -262,6 +262,10 @@ func get_player_relation_for_party(party_id: String) -> PlayerRelation:
 	if party == null:
 		return PlayerRelation.NEUTRAL
 	var house_id := get_party_house_id(party_id)
+	# 村民队伍自身没有政治家族，外观关系跟随所属村庄的 owner_house_id。
+	# 只用于大地图敌我外圈，不写入 PartyData，也不改变村民归属数据。
+	if house_id.is_empty():
+		house_id = _get_villager_owner_house_id(party)
 	if not house_id.is_empty():
 		return get_player_relation_for_house(house_id)
 	match get_relation(PLAYER_FACTION_ID, party.faction_id):
@@ -584,6 +588,32 @@ func is_party_friendly(a_party_id: String, b_party_id: String) -> bool:
 
 func is_party_neutral(a_party_id: String, b_party_id: String) -> bool:
 	return get_party_relation(a_party_id, b_party_id) == Relation.NEUTRAL
+
+
+## 村民队伍是否受所属村庄的政治归属保护，玩家不得主动攻击。
+## 判定只读取村庄 owner_house_id 与玩家家族/王国：
+## - 村庄所有者家族就是玩家家族；
+## - 村庄所有者家族与玩家家族同属一个王国。
+## 不依赖旗帜、颜色、友好显示或村民队伍自身阵营。
+func is_villager_party_protected_from_player(party_id: String) -> bool:
+	if party_id.is_empty() or _party_manager == null:
+		return false
+	var party := _party_manager.get_party(party_id)
+	if party == null or party.party_kind != PartyData.PartyKind.VILLAGER:
+		return false
+	var owner_house_id := _get_villager_owner_house_id(party)
+	if owner_house_id.is_empty():
+		return false
+	var player_house := _get_player_house()
+	if player_house == null:
+		return false
+	if owner_house_id == player_house.house_id:
+		return true
+	if player_house.kingdom_id.is_empty() or _kingdom_manager == null:
+		return false
+	var owner_kingdom := _kingdom_manager.get_kingdom_for_house(owner_house_id)
+	return owner_kingdom != null and owner_kingdom.is_active \
+		and owner_kingdom.kingdom_id == player_house.kingdom_id
 
 
 func get_display_name(faction_id: String) -> String:

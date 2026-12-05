@@ -263,7 +263,7 @@ func _test_political_layout() -> void:
 		},
 		{
 			"id": WorldInitializer.KINGDOM_TAINA_ID,
-			"name": "泰纳伯公国",
+			"name": "泰纳公国",
 			"people": "蒙卡人",
 			"ruler": WorldInitializer.HOUSE_TAINA_ID,
 			"vassals": [],

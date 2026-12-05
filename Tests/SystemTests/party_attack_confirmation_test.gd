@@ -60,6 +60,7 @@ func _run() -> void:
 	_test_confirm_and_cancel_without_side_effects()
 	_test_confirmation_revalidates()
 	_test_repeated_entry_creates_one_battle()
+	_test_villager_attack_protection()
 	_test_joining_ally_battle_needs_no_confirmation()
 
 
@@ -162,6 +163,93 @@ func _test_repeated_entry_creates_one_battle() -> void:
 		)
 	_map.set("_battle_transition_started", false)
 	_close_dialogue()
+
+
+## 村民队伍保护：玩家家族村庄与同王国其他家族村庄不可主动攻击；
+## 其他村民队伍仍按既有规则生成攻击按钮。
+func _test_villager_attack_protection() -> void:
+	var villagers := _find_villagers_for_attack_test()
+	var own_house: PartyData = villagers.get("own_house")
+	var same_kingdom: PartyData = villagers.get("same_kingdom")
+	var foreign: PartyData = villagers.get("foreign")
+	_check(own_house != null, "找到玩家家族村庄的村民队伍")
+	_check(same_kingdom != null, "找到同王国其他家族村庄的村民队伍")
+	_check(foreign != null, "找到其他村民队伍用于对照")
+
+	for party: PartyData in [own_house, same_kingdom]:
+		if party == null:
+			continue
+		_check(
+			_context.faction_manager.is_villager_party_protected_from_player(
+				party.party_id
+			),
+			"受保护村民队伍由村庄政治归属判定"
+		)
+		_open_dialogue(party)
+		_check(_party_panel_visible(), "受保护村民仍可打开对话")
+		var fight := _button("PartyFightButton")
+		_check(
+			fight != null and not fight.visible,
+			"受保护村民不生成攻击按钮"
+		)
+		var status := _map.find_child(
+			"PartyDialogueStatus", true, false
+		) as Label
+		_check(
+			status != null and status.text.is_empty(),
+			"受保护村民不显示攻击限制说明"
+		)
+		var session: BattleSession = _map.call("begin_battle_with_party")
+		_check(
+			session == null
+				and not _context.battle_manager.has_any_active_battles(),
+			"绕过隐藏按钮直接调用统一入口也不能攻击"
+		)
+		_close_dialogue()
+
+	if foreign != null:
+		_check(
+			not _context.faction_manager.is_villager_party_protected_from_player(
+				foreign.party_id
+			),
+			"其他村民队伍不套用该保护"
+		)
+		_open_dialogue(foreign)
+		var foreign_fight := _button("PartyFightButton")
+		_check(
+			foreign_fight != null and foreign_fight.visible,
+			"其他村民队伍仍按原有规则生成攻击按钮"
+		)
+		_close_dialogue()
+
+
+func _find_villagers_for_attack_test() -> Dictionary:
+	var result: Dictionary = {}
+	var player_house := _context.get_player_house()
+	var player_kingdom := _context.get_player_kingdom()
+	if player_house == null:
+		return result
+	for party: PartyData in _context.party_manager.get_all_parties():
+		if party == null or party.party_kind != PartyData.PartyKind.VILLAGER:
+			continue
+		var village := _context.settlement_manager.get_settlement(party.village_id)
+		if village == null or village.owner_house_id.is_empty():
+			continue
+		var owner_house := _context.house_manager.get_house(
+			village.owner_house_id
+		)
+		if owner_house == null:
+			continue
+		if owner_house.house_id == player_house.house_id:
+			if not result.has("own_house"):
+				result["own_house"] = party
+		elif player_kingdom != null \
+				and owner_house.kingdom_id == player_kingdom.kingdom_id:
+			if not result.has("same_kingdom"):
+				result["same_kingdom"] = party
+		elif not result.has("foreign"):
+			result["foreign"] = party
+	return result
 
 
 func _test_joining_ally_battle_needs_no_confirmation() -> void:

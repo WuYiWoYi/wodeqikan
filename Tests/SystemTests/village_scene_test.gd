@@ -171,6 +171,9 @@ func _test_interaction_range() -> void:
 
 
 func _test_dialogue_and_movement() -> void:
+	# 本段先验证“玩家家族不统治该村”的普通招呼，最后再验证统治家族招呼。
+	var saved_house_id: String = _context.player_house_id
+	_context.player_house_id = ""
 	_village.set_player_position(_village.get_elder_position() + Vector2(-80.0, 40.0))
 	_check(_village.try_interact_with_elder(), "靠近后可以打开对话")
 	_check(_village.is_dialogue_open(), "对话界面打开")
@@ -181,17 +184,55 @@ func _test_dialogue_and_movement() -> void:
 	var text_label := _village.find_child(
 		"VillageDialogueTextLabel", true, false
 	) as Label
-	var choice := _village.find_child(
-		"VillageDialogueChoice_0", true, false
-	) as Button
+	var choice_list := _village.find_child(
+		"VillageDialogueChoiceList", true, false
+	) as VBoxContainer
+	var leave_choice: Button = null
+	var last_choice: Button = null
+	if choice_list != null:
+		for child: Node in choice_list.get_children():
+			if child is Button:
+				last_choice = child as Button
+				if last_choice.text == "谢谢你，我要走了":
+					leave_choice = last_choice
+	var village := _find_village()
+	var expected_elder_name: String = "%s头人" % _village.get_village_name()
+	if village != null and village.village_elder != null \
+			and not village.village_elder.display_name.is_empty():
+		expected_elder_name = village.village_elder.display_name
 	_check(
-		speaker != null
-			and speaker.text == "%s头人" % _village.get_village_name(),
-		"对话显示 NPC 名称"
+		speaker != null and speaker.text == expected_elder_name,
+		"对话显示 NPC 的持久化姓名"
 	)
-	_check(text_label != null and text_label.text.contains(_village.get_village_name()),
-		"对话文本由数据配置并替换村庄名")
-	_check(choice != null and choice.text == "谢谢你，我要走了", "数据驱动对话选项")
+	_check(
+		text_label != null
+			and text_label.text == "我是%s的头人，有什么事情吗"
+				% _village.get_village_name(),
+		"玩家家族不统治该村时使用普通招呼"
+	)
+	var identity_label := _village.find_child(
+		"VillageDialogueIdentityLabel", true, false
+	) as Label
+	var portrait := _village.find_child(
+		"VillageDialoguePortrait", true, false
+	) as EncounterPortrait
+	_check(
+		identity_label != null
+			and identity_label.text == "%s的头人" % _village.get_village_name(),
+		"头人对话显示身份介绍"
+	)
+	_check(
+		portrait != null and portrait.has_leader_visual(),
+		"头人对话显示当前 NPC 人物贴图"
+	)
+	_check(
+		portrait != null
+			and is_equal_approx(portrait.get_content_offset_y(), -100.0),
+		"头人对话人物贴图上移 40 像素"
+	)
+	_check(leave_choice != null, "保留原有离开对话选项")
+	_check(last_choice != null and last_choice == leave_choice,
+		"离开对话选项位于所有交互选项最后")
 
 	var position_before: Vector2 = _village.get_player_position()
 	_village.set_test_input(Vector2.RIGHT, true)
@@ -202,9 +243,10 @@ func _test_dialogue_and_movement() -> void:
 		"对话期间玩家不能移动"
 	)
 
-	choice.pressed.emit()
+	if leave_choice != null:
+		leave_choice.pressed.emit()
 	await get_tree().process_frame
-	_check(not _village.is_dialogue_open(), "点击选项后关闭对话")
+	_check(not _village.is_dialogue_open(), "点击离开选项后关闭对话")
 
 	await get_tree().physics_frame
 	await get_tree().physics_frame
@@ -213,6 +255,26 @@ func _test_dialogue_and_movement() -> void:
 		"关闭对话后恢复移动"
 	)
 	_village.set_test_input(Vector2.ZERO, false)
+
+	var village_data := _find_village()
+	if village_data != null and not village_data.owner_house_id.is_empty():
+		_context.player_house_id = village_data.owner_house_id
+		_check(
+			_village.try_interact_with_elder(),
+			"玩家家族统治该村时可再次打开头人对话"
+		)
+		var ruler_greeting := _village.find_child(
+			"VillageDialogueTextLabel", true, false
+		) as Label
+		_check(
+			ruler_greeting != null
+				and ruler_greeting.text == "大人，我是%s村的头人，有何吩咐"
+					% _village.get_village_name(),
+			"玩家家族统治该村时使用专属招呼"
+		)
+		_village.call("_close_dialogue")
+		await get_tree().process_frame
+	_context.player_house_id = saved_house_id
 
 
 func _test_exit_countdown() -> void:

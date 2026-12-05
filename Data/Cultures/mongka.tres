@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="CultureDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Config/culture_definition.gd" id="1_culture"]
+
+[resource]
+script = ExtResource("1_culture")
+culture_id = "CULTURE_MONGKA"
+display_name = "蒙卡人"
+short_name = "蒙卡"
+ui_texture_path = "res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI身份选择标签贴图/UI_蒙卡文化.png"
+description = "蒙卡人生活在南方的森林与丘陵之间。\n\n当前尚未加入新游戏人种选择；本配置用于泰纳公国、瓦勒蒙联盟及其家族的初始文化归属。"
+talent_lines = PackedStringArray("待设定：文化天赋尚未确定")
+name_pool = PackedStringArray("博格丹", "德德科", "安德烈", "雅库布", "扬", "马丁", "米哈尔", "米库拉什", "帕沃尔", "彼得", "什捷凡", "托马什", "拉迪斯劳斯", "莱谢克", "亨里克", "普热梅斯乌", "瓦茨瓦夫", "路德维克", "亚历山大", "沃伊切赫", "斯坦尼斯瓦夫", "梅什科", "博莱斯瓦夫", "瓦迪斯瓦夫", "卡齐米日", "桑博尔", "罗斯季斯拉夫", "姆斯季斯拉夫", "弗谢沃洛德", "弗拉基米尔", "斯维亚托波尔克", "雅罗斯拉夫", "伊戈尔", "奥列格", "格列布", "鲍里斯", "瓦西里科", "罗曼", "丹尼洛", "斯维亚托斯拉夫", "伊贾斯拉夫", "布里亚奇斯拉夫", "弗谢斯拉夫", "罗格沃洛德", "图里", "拉扎尔", "库兹马", "德米特尔", "米哈伊尔", "弗拉季斯拉夫")
+sort_order = 3
+enabled = false

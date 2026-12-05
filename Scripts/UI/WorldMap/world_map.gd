@@ -33,6 +33,9 @@ const WorldMapEncyclopediaScript = preload(
 const EncounterDialoguePanelScript = preload(
 	"res://Scripts/UI/WorldMap/encounter_dialogue_panel.gd"
 )
+const DialoguePanelScript = preload(
+	"res://Scripts/UI/Dialogue/dialogue_panel.gd"
+)
 const EncounterDialogueControllerScript = preload(
 	"res://Scripts/Systems/Dialogue/encounter_dialogue_controller.gd"
 )
@@ -45,6 +48,7 @@ const WorldMapSettingsPanelScript = preload(
 const VisionRadiusIndicatorScript = preload(
 	"res://Scripts/Systems/WorldMap/vision_radius_indicator.gd"
 )
+const CultureCatalogScript = preload("res://Scripts/Config/culture_catalog.gd")
 ## 保存并退出且没有既有存档时使用的槽位名。
 const DEFAULT_QUICK_SAVE_SLOT: String = "quicksave"
 
@@ -66,20 +70,33 @@ const PARTY_OBSERVATION_RADIUS_FALLBACK: float = 600.0
 const PARTY_VISIBILITY_FADE_SECONDS: float = 0.28
 const HOVER_PANEL_WIDTH: float = 320.0
 const HOVER_PANEL_LINE_HEIGHT: float = 22.0
-## 建筑信息面板驻扎部队：缩小外框。
-## 士兵角色贴图按外框约 2 倍尺寸绘制并裁剪，整体上移 34px；
-## 旗帜贴图保持 80×80 居中、不位移。
-const STATIONED_PANEL_SIZE := Vector2(88.0, 88.0)
-const STATIONED_SOLDIER_ICON_SIZE := Vector2(168.0, 168.0)
+## 建筑信息面板驻扎部队：单格缩小后配合加宽面板，一行可容纳 4 支部队。
+## 士兵角色贴图仍按外框约 2 倍尺寸绘制并裁剪，整体上移 34px；
+## 旗帜贴图随外框缩小并保持居中、不位移。
+const STATIONED_PANEL_SIZE := Vector2(80.0, 80.0)
+const STATIONED_SOLDIER_ICON_SIZE := Vector2(152.0, 152.0)
 ## 在原先上移 60px、下移 30px 的基础上再上移 4px，净上移 34px。
 const STATIONED_SOLDIER_ICON_OFFSET := Vector2(0.0, -34.0)
-const STATIONED_BANNER_ICON_SIZE := Vector2(80.0, 80.0)
+const STATIONED_BANNER_ICON_SIZE := Vector2(72.0, 72.0)
+## 左上角驻军/村民身份标识：按 PNG 非透明主体缩放，避免透明留白造成偏移。
+const STATIONED_BADGE_SIZE := Vector2(24.0, 24.0)
+const STATIONED_BADGE_MARGIN := Vector2(3.0, 3.0)
+## 驻扎部队条目横向间距；与 80px 单格一起保证 4 格（338px）可放入内容区，
+## 并为滚动条预留宽度。
+const STATIONED_ENTRY_SEPARATION: int = 6
+## 建筑信息面板宽度：内容区约 360px，4 格一行后第 5 格自动换行。
+const SETTLEMENT_PANEL_SIZE := Vector2(400.0, 500.0)
+## 小分辨率下地点面板与左下角世界日志之间至少保留的间距。
+const SETTLEMENT_PANEL_TOP_MARGIN: float = 56.0
+const SETTLEMENT_PANEL_LOG_GAP: float = 12.0
 const STATIONED_TOOLTIP_WIDTH: float = 320.0
 ## 建筑信息面板人口/繁荣度图标：按 PNG 非透明区域缩放到该方形尺寸，
 ## 避免画布透明留白导致图标主体视觉偏小。
 const SETTLEMENT_STAT_ICON_SIZE: float = 28.0
 ## 人口/繁荣度独立悬浮提示宽度；风格与左上角顶部信息提示一致。
 const SETTLEMENT_STAT_TOOLTIP_WIDTH: float = 300.0
+## 户数/繁荣度/存粮悬浮统一使用同一条分割线，区分来源明细与最终净变化。
+const SETTLEMENT_STAT_DIVIDER: String = "————————————————"
 ## 所有支持 ALT 详细信息的 Tooltip 共用同一行底部操作提示。
 const ALT_HINT_TEXT: String = "按住 ALT 查看详细信息"
 const ALT_HINT_FONT_SIZE: int = 12
@@ -104,6 +121,14 @@ const CAMERA_DEFAULT_ZOOM: float = 1.5
 const PARTY_MARKER_STYLE_PATH: String = "res://Data/WorldMap/party_marker_style.tres"
 ## 遭遇对话文本配置；缺失时使用脚本默认文本，不把对白写死在 UI 中。
 const ENCOUNTER_TEXT_CONFIG_PATH: String = "res://Data/Encounters/encounter_text_config.tres"
+## 村民部队统一旗帜；移动图标与地点驻留旗帜共用，不再读取所属村庄家族旗帜。
+const VILLAGER_BANNER_PATH: String = \
+	"res://art/正式人物美术/村民相关美术/村民通用旗帜.png"
+## 地点面板驻扎条目左上角身份标识；普通停留部队两种都不显示。
+const STATIONED_GARRISON_BADGE_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_驻军标识.png"
+const STATIONED_VILLAGER_BADGE_PATH: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI_村民标识.png"
 ## 底部 NPC 对话面板尺寸与边距（1920×1080 设计分辨率）。
 const NPC_DIALOGUE_PANEL_WIDTH: float = 960.0
 const NPC_DIALOGUE_PANEL_HEIGHT: float = 290.0
@@ -111,6 +136,9 @@ const NPC_DIALOGUE_PANEL_HEIGHT: float = 290.0
 const PARTY_DIALOGUE_PANEL_HEIGHT: float = 350.0
 const NPC_DIALOGUE_BOTTOM_MARGIN: float = 48.0
 const NPC_DIALOGUE_PORTRAIT_SIZE := Vector2(180.0, 220.0)
+## 大地图部队对话领队头像与小地图 NPC 对话一致的半身像上移量。
+## 只移动画框内角色，不改变头像控件尺寸或对话框布局。
+const PARTY_PORTRAIT_CONTENT_OFFSET_Y: float = -100.0
 ## 固定屏幕地点名称与圆形标记顶部之间的屏幕间距（像素）。
 const SETTLEMENT_NAME_GAP_ABOVE_MARKER: float = 10.0
 ## 停留部队旗帜条与建筑美术之间的屏幕间距。
@@ -150,6 +178,11 @@ const TOP_INFO_ROW_SEPARATION: int = 4
 const TOP_INFO_ROW_SEPARATION_COMPACT: int = 2
 ## 低于该宽度改用 30×30 紧凑图标与更小字号。
 const TOP_INFO_WIDE_MIN_WIDTH: float = 1700.0
+## 左上角动态数值变化提示：增加绿色、减少红色，0.5 秒后恢复默认颜色。
+## 只改变发生变化的单个数值文本颜色，不触发整行或面板动画。
+const VALUE_FLASH_DURATION_MS: int = 500
+const VALUE_FLASH_INCREASE_COLOR := Color(0.45, 0.92, 0.5)
+const VALUE_FLASH_DECREASE_COLOR := Color(0.96, 0.38, 0.38)
 ## 左上角两行状态面板紧贴屏幕顶部，只保留必要安全边距；
 ## 面板与顶栏左侧重叠，但中央世界时间与右侧入口不受影响。
 const TOP_INFO_PANEL_OFFSET := Vector2(12.0, 6.0)
@@ -249,6 +282,8 @@ var _prisoner_sale_panel = null
 
 var _settlement_panel: PanelContainer = null
 ## 地点面板内部的两种内容视图：城镇信息与酒馆内容在同一窗口内切换。
+## 信息视图放在滚动容器内，窗口较矮时保持按钮可滚动到达。
+var _settlement_info_scroll: ScrollContainer = null
 var _settlement_info_view: VBoxContainer = null
 var _settlement_tavern_host: Control = null
 ## 地点名称上方的驻扎部队图标行；内容来自 WorldContext 只读查询。
@@ -314,6 +349,11 @@ var _player_prestige_label: Label = null
 ## 左上角横向信息栏：食物与草料数量只读取 SupplyManager。
 var _food_label: Label = null
 var _fodder_label: Label = null
+## 动态数值变化提示的上一帧数值、到期时间与方向；只保存 UI 运行时状态。
+## 以文本节点名称为键，避免为每个数值单独维护计时器或动画对象。
+var _last_dynamic_values: Dictionary = {}
+var _value_flash_until_ms: Dictionary = {}
+var _value_flash_direction: Dictionary = {}
 
 var _encounter_panel: PanelContainer = null
 var _encounter_portrait: EncounterPortrait = null
@@ -987,9 +1027,10 @@ func _build_world_entities() -> void:
 		party_icon.name = "PartyIcon_%s" % party.party_id
 		world_entities.add_child(party_icon)
 		var family := _resolve_party_family_config(party)
-		# 旗帜优先使用部队自身数据，其次家族旗帜；颜色同理。
-		var banner_path: String = party.banner_texture_path
-		if banner_path.is_empty() and family != null:
+		# 村民队伍统一使用村民通用旗帜；其他部队优先自身旗帜，其次家族旗帜。
+		var banner_path: String = _resolve_party_banner_path(party)
+		if party.party_kind != PartyData.PartyKind.VILLAGER \
+				and banner_path.is_empty() and family != null:
 			banner_path = family.banner_texture_path
 		party_icon.setup(
 			party,
@@ -1077,8 +1118,18 @@ func _resolve_party_family_config(party: PartyData) -> FamilyConfig:
 	return _get_family_config(party.family_id)
 
 
+## 部队旗帜路径：村民统一使用村民通用旗帜；其他部队使用自身旗帜。
+func _resolve_party_banner_path(party: PartyData) -> String:
+	if party == null:
+		return ""
+	if party.party_kind == PartyData.PartyKind.VILLAGER:
+		return VILLAGER_BANNER_PATH
+	return party.banner_texture_path
+
+
 ## 村民队伍 → 所属村庄 → 村庄视觉家族 → 家族旗帜资源。
 ## 不使用名称匹配，也不读取目的地/当前所在建筑的家族。
+## 仅用于图标底色与政治归属表现；村民旗帜已改为通用旗帜。
 func _get_villager_family_config(party: PartyData) -> FamilyConfig:
 	if _context == null or party == null or party.village_id.is_empty():
 		return null
@@ -1383,8 +1434,8 @@ func _on_settlement_economy_settled(settlement_id: String) -> void:
 		_refresh_settlement_stat_tooltip()
 
 
-## 村庄视觉家族变化后，刷新该村所有村民队伍的大地图旗帜。
-## 驻留旗帜条每帧按当前家族重建条目签名，无需额外处理。
+## 村庄视觉家族变化后，刷新该村所有村民队伍的大地图图标底色。
+## 村民旗帜固定为通用旗帜；驻留旗帜条每帧按当前家族重建条目签名。
 func _on_settlement_ownership_changed(
 	settlement_id: String, _old_house_id: String, _new_house_id: String
 ) -> void:
@@ -1407,10 +1458,13 @@ func _refresh_villager_party_icon(party: PartyData) -> void:
 	if icon == null or not is_instance_valid(icon):
 		return
 	var family := _get_villager_family_config(party)
-	var banner_path: String = family.banner_texture_path if family != null else ""
 	icon.set_family_appearance(
-		_load_texture(banner_path),
+		_load_texture(VILLAGER_BANNER_PATH),
 		family.primary_color if family != null else Color(0.0, 0.0, 0.0, 0.0)
+	)
+	# 村庄易主可能改变所属家族/王国关系，外圈颜色同步刷新。
+	icon.set_player_relation(
+		_context.faction_manager.get_player_relation_for_party(party.party_id)
 	)
 
 
@@ -1675,8 +1729,9 @@ func _build_stationed_banner_entry(party: PartyData) -> Dictionary:
 		return cached.get("entry", {}) as Dictionary
 
 	var family := _resolve_party_family_config(party)
-	var texture_path: String = party.banner_texture_path
-	if texture_path.is_empty() and family != null:
+	var texture_path: String = _resolve_party_banner_path(party)
+	if party.party_kind != PartyData.PartyKind.VILLAGER \
+			and texture_path.is_empty() and family != null:
 		texture_path = family.banner_texture_path
 	var color: Color = Color("#7a4a42")
 	if family != null:
@@ -2511,13 +2566,19 @@ func _build_settlement_panel() -> void:
 	_settlement_panel.anchor_top = 0.5
 	_settlement_panel.anchor_bottom = 0.5
 	_settlement_panel.offset_left = 20.0
-	_settlement_panel.offset_top = -250.0
-	_settlement_panel.offset_right = 380.0
-	_settlement_panel.offset_bottom = 250.0
+	_settlement_panel.offset_top = -SETTLEMENT_PANEL_SIZE.y * 0.5
+	_settlement_panel.offset_right = 20.0 + SETTLEMENT_PANEL_SIZE.x
+	_settlement_panel.offset_bottom = SETTLEMENT_PANEL_SIZE.y * 0.5
 	_settlement_panel.visibility_changed.connect(
 		_on_settlement_panel_visibility_changed
 	)
 	_ui_root.add_child(_settlement_panel)
+	var viewport := get_viewport()
+	if viewport != null and not viewport.size_changed.is_connected(
+		_layout_settlement_panel
+	):
+		viewport.size_changed.connect(_layout_settlement_panel)
+	_layout_settlement_panel()
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 20)
@@ -2526,10 +2587,21 @@ func _build_settlement_panel() -> void:
 	margin.add_theme_constant_override("margin_bottom", 18)
 	_settlement_panel.add_child(margin)
 
+	# 信息内容可滚动：低分辨率下部队换行后，按钮仍可通过滚动到达，
+	# 不把面板撑出屏幕。横向禁用滚动，保持 4 格驻扎部队整齐排列。
+	_settlement_info_scroll = ScrollContainer.new()
+	_settlement_info_scroll.name = "SettlementInfoScroll"
+	_settlement_info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_settlement_info_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_settlement_info_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_settlement_info_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_child(_settlement_info_scroll)
+
 	var column := VBoxContainer.new()
 	column.name = "SettlementInfoView"
 	column.add_theme_constant_override("separation", 10)
-	margin.add_child(column)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_settlement_info_scroll.add_child(column)
 	_settlement_info_view = column
 
 	# 酒馆内容与城镇信息共用同一个 PanelContainer；切换时只改可见性，
@@ -2544,7 +2616,9 @@ func _build_settlement_panel() -> void:
 	_settlement_stationed_box = HFlowContainer.new()
 	_settlement_stationed_box.name = "SettlementStationedBox"
 	_settlement_stationed_box.alignment = FlowContainer.ALIGNMENT_CENTER
-	_settlement_stationed_box.add_theme_constant_override("h_separation", 8)
+	_settlement_stationed_box.add_theme_constant_override(
+		"h_separation", STATIONED_ENTRY_SEPARATION
+	)
 	_settlement_stationed_box.add_theme_constant_override("v_separation", 6)
 	_settlement_stationed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(_settlement_stationed_box)
@@ -2682,6 +2756,39 @@ func _build_settlement_panel() -> void:
 	column.add_child(leave_button)
 
 
+## 地点面板纵向定位：窗口较矮时上移，避免遮挡左下角世界日志。
+## 面板宽度不随窗口改变；高度取内容最小高度，超出可用区域时优先保证顶部可见。
+func _layout_settlement_panel() -> void:
+	if _settlement_panel == null:
+		return
+	var viewport_size: Vector2 = get_viewport_rect().size
+	if viewport_size.y <= 1.0:
+		return
+	var content_height: float = 0.0
+	if _settlement_info_view != null and _settlement_info_view.visible:
+		# 上下 MarginContainer 各 18px；内容超出可用高度时由滚动容器承接。
+		content_height = _settlement_info_view.get_combined_minimum_size().y + 36.0
+	var log_top: float = (
+		viewport_size.y
+		- WorldLogPanel.BOTTOM_MARGIN
+		- WorldLogPanel.COLLAPSED_MIN_HEIGHT
+		- SETTLEMENT_PANEL_LOG_GAP
+	)
+	var available_height: float = maxf(
+		240.0, log_top - SETTLEMENT_PANEL_TOP_MARGIN
+	)
+	var panel_height: float = minf(
+		maxf(SETTLEMENT_PANEL_SIZE.y, content_height),
+		available_height
+	)
+	var top: float = (viewport_size.y - panel_height) * 0.5
+	top = minf(top, log_top - panel_height)
+	top = maxf(top, SETTLEMENT_PANEL_TOP_MARGIN)
+	var center_y: float = viewport_size.y * 0.5
+	_settlement_panel.offset_top = top - center_y
+	_settlement_panel.offset_bottom = top + panel_height - center_y
+
+
 ## 人口/繁荣度图标按 PNG 非透明区域缩放，避免透明留白压缩图标主体。
 func _apply_settlement_stat_icon(row: Control) -> void:
 	if row == null or row.get_child_count() == 0:
@@ -2762,6 +2869,9 @@ func _build_party_dialogue_panel() -> void:
 	_party_panel.name = "PartyDialoguePanel"
 	_party_panel.visible = false
 	_apply_bottom_dialogue_layout(_party_panel, PARTY_DIALOGUE_PANEL_HEIGHT)
+	_party_panel.add_theme_stylebox_override(
+		"panel", DialoguePanelScript.make_panel_style()
+	)
 	_ui_root.add_child(_party_panel)
 
 	var margin := MarginContainer.new()
@@ -2780,6 +2890,13 @@ func _build_party_dialogue_panel() -> void:
 	_party_portrait.custom_minimum_size = NPC_DIALOGUE_PORTRAIT_SIZE
 	_party_portrait.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_party_portrait.setup(_context.unit_manager)
+	# 与小地图 NPC 对话一致：半身像放大只作用于画框内容。
+	_party_portrait.configure_preview(
+		NPC_DIALOGUE_PORTRAIT_SIZE, 0.0, true, PARTY_PORTRAIT_CONTENT_OFFSET_Y
+	)
+	# 对话头像隐藏武器与坐骑；只改变展示，不修改部队装备/骑乘数据。
+	_party_portrait.set_hide_weapon(true)
+	_party_portrait.set_hide_mount(true)
 	row.add_child(_party_portrait)
 
 	var column := VBoxContainer.new()
@@ -2858,13 +2975,7 @@ func _build_party_dialogue_panel() -> void:
 
 ## 对话文本与按钮的视觉分组边框；沿用现有大地图面板的暗底与浅金边框。
 func _make_dialogue_group_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.08, 0.08, 0.10, 0.38)
-	style.border_color = Color(0.68, 0.62, 0.48, 0.60)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(4)
-	style.set_content_margin_all(0.0)
-	return style
+	return DialoguePanelScript.make_group_style()
 
 
 ## 主动攻击二次确认：叠加在部队对话之上，取消后直接回到原对话面板。
@@ -2988,6 +3099,9 @@ func _build_player_encounter_panel() -> void:
 	_encounter_panel.name = "PlayerEncounterPanel"
 	_encounter_panel.visible = false
 	_apply_bottom_dialogue_layout(_encounter_panel)
+	_encounter_panel.add_theme_stylebox_override(
+		"panel", DialoguePanelScript.make_panel_style()
+	)
 	_ui_root.add_child(_encounter_panel)
 
 	var margin := MarginContainer.new()
@@ -3063,8 +3177,9 @@ func _build_player_encounter_panel() -> void:
 func _build_encounter_dialogue_panel() -> void:
 	_encounter_dialogue_panel = EncounterDialoguePanelScript.new()
 	_encounter_dialogue_panel.name = "EncounterDialoguePanel"
-	_ui_root.add_child(_encounter_dialogue_panel)
+	# 先完成配置再入树，避免 _ready 使用默认布局构建。
 	_encounter_dialogue_panel.setup(_context.unit_manager)
+	_ui_root.add_child(_encounter_dialogue_panel)
 	_encounter_dialogue_panel.choice_selected.connect(_on_dialogue_choice_selected)
 	_encounter_dialogue_panel.continue_requested.connect(
 		_on_dialogue_continue_requested
@@ -3782,8 +3897,10 @@ func _on_settlement_tavern_pressed() -> void:
 		return
 	# 同一地点面板内切换内容：保留原窗口位置/尺寸与 ui_panel 暂停原因。
 	_settlement_info_view.visible = false
+	_settlement_info_scroll.visible = false
 	_settlement_tavern_host.visible = true
 	_tavern_panel.visible = true
+	_layout_settlement_panel()
 
 
 ## 离开酒馆：原面板直接切回城镇信息，世界保持暂停。
@@ -3805,8 +3922,11 @@ func _show_settlement_info_view() -> void:
 	_hide_settlement_stat_tooltip()
 	if _settlement_tavern_host != null:
 		_settlement_tavern_host.visible = false
+	if _settlement_info_scroll != null:
+		_settlement_info_scroll.visible = true
 	if _settlement_info_view != null:
 		_settlement_info_view.visible = true
+	_layout_settlement_panel()
 
 
 func _on_settlement_market_pressed() -> void:
@@ -5037,7 +5157,7 @@ func _open_settlement(settlement: SettlementData) -> void:
 		_settlement_garrison_panel.reset()
 
 	_settlement_name_label.text = settlement.display_name
-	_settlement_type_label.text = _settlement_type_text(settlement.settlement_type)
+	_settlement_type_label.text = _settlement_culture_type_text(settlement)
 	var is_village: bool = (
 		settlement.settlement_type == SettlementData.SettlementType.VILLAGE
 	)
@@ -5067,6 +5187,7 @@ func _open_settlement(settlement: SettlementData) -> void:
 	_refresh_settlement_info(settlement)
 	_settlement_recruit_status_label.text = ""
 	_settlement_panel.visible = true
+	_layout_settlement_panel()
 	_set_time_buttons_enabled(false)
 	_update_time_ui()
 
@@ -5156,6 +5277,14 @@ func _format_prosperity_with_change(value: float, delta: float) -> String:
 	return "%s（%+.1f）" % [value_text, delta]
 
 
+## 繁荣度变化带符号显示：整数不带小数位，非整数保留一位小数。
+func _format_signed_prosperity_delta(value: float) -> String:
+	var text: String = _format_prosperity_with_change(value, 0.0)
+	if value >= 0.0:
+		return "+%s" % text
+	return text
+
+
 ## 人口/繁荣度/存粮悬浮：在图标旁独立弹出提示，不修改地点面板尺寸或内部文本。
 func _on_settlement_stat_hover(
 	kind: String, entered: bool, row: Control = null
@@ -5221,27 +5350,31 @@ func _refresh_settlement_stat_tooltip() -> void:
 		return
 	var lines: Array[String] = []
 	if _settlement_stat_hover_kind == "population":
-		lines.append("人口户数")
-		lines.append("")
-		lines.append("当前：%d 户" % settlement.households)
-		lines.append("地点人口规模，以户数计。")
+		lines.append("户数：%d" % settlement.households)
+		lines.append(SETTLEMENT_STAT_DIVIDER)
 		_append_household_report(lines, settlement)
+		lines.append(SETTLEMENT_STAT_DIVIDER)
+		lines.append("变化 %+d" % settlement.household_daily_change)
 	elif _settlement_stat_hover_kind == "food":
-		lines.append("存粮")
-		lines.append("")
-		lines.append("当前：%.0f / %.0f（%+.0f）" % [
-			settlement.food_stock,
-			settlement.food_stock_capacity,
-			settlement.food_stock_daily_change,
+		lines.append("存粮：%.0f/%.0f" % [
+			settlement.food_stock, settlement.food_stock_capacity,
 		])
+		lines.append(SETTLEMENT_STAT_DIVIDER)
 		_append_food_report(lines, settlement)
+		lines.append(SETTLEMENT_STAT_DIVIDER)
+		lines.append("变化 %+.0f" % float(settlement.food_report.get(
+			"net_change", settlement.food_stock_daily_change
+		)))
 	else:
-		lines.append("繁荣度")
-		lines.append("")
-		lines.append("当前：%s" % _format_prosperity_with_change(
-			settlement.prosperity, settlement.prosperity_daily_change
+		lines.append("繁荣度：%s" % _format_prosperity_with_change(
+			settlement.prosperity, 0.0
 		))
+		lines.append(SETTLEMENT_STAT_DIVIDER)
 		_append_prosperity_report(lines, settlement)
+		lines.append(SETTLEMENT_STAT_DIVIDER)
+		lines.append("变化 %s" % _format_signed_prosperity_delta(
+			settlement.prosperity_daily_change
+		))
 
 	var signature: String = "%s|%s" % [
 		_settlement_stat_hover_kind, "\n".join(PackedStringArray(lines))
@@ -5258,6 +5391,8 @@ func _refresh_settlement_stat_tooltip() -> void:
 	for line: String in lines:
 		var label := _make_label(line, 14)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if line == SETTLEMENT_STAT_DIVIDER:
+			label.modulate = Color(1.0, 1.0, 1.0, 0.35)
 		_settlement_stat_content.add_child(label)
 
 	var height: float = maxf(64.0, float(lines.size()) * 21.0 + 20.0)
@@ -5273,32 +5408,42 @@ func _refresh_settlement_stat_tooltip() -> void:
 
 func _append_household_report(lines: Array[String], settlement: SettlementData) -> void:
 	var report: Dictionary = settlement.household_report
-	lines.append("")
-	lines.append("上次结算以来：")
-	lines.append("自然增长：%+d" % int(report.get("natural_growth", 0)))
-	# 城镇/城堡按繁荣度相对户数的偏差增长或流失；与村庄自然增长分开显示。
-	var prosperity_change: int = int(report.get("prosperity_dynamic", 0))
-	if prosperity_change != 0:
-		lines.append("繁荣度变化：%+d" % prosperity_change)
-	var fief_change: int = int(report.get("fief_recruitment", 0))
-	if fief_change != 0:
-		lines.append("采邑征召：%+d" % fief_change)
-	var shortage_change: int = int(report.get("shortage", 0))
-	if shortage_change != 0:
-		lines.append("缺粮损失：%+d" % shortage_change)
-	var low_change: int = int(report.get("low_prosperity", 0))
-	if low_change != 0:
-		lines.append("低繁荣流失：%+d" % low_change)
+	lines.append("自然增长 %+d" % int(report.get("natural_growth", 0)))
+	# 城镇/城堡的繁荣度偏差与村庄低繁荣流失合并展示：
+	# 正数表示高繁荣度带来增长，负数表示低繁荣度导致流失，零值固定显示“-0”。
+	var prosperity_change: int = int(report.get("prosperity_dynamic", 0)) \
+		+ int(report.get("low_prosperity", 0))
+	if prosperity_change > 0:
+		lines.append("高繁荣度 %+d" % prosperity_change)
+	elif prosperity_change < 0:
+		lines.append("低繁荣度 %+d" % prosperity_change)
+	else:
+		lines.append("低繁荣度 -0")
+	# 其余来源（采邑征召、村民队伍重建、缺粮损失等）使用各自名称逐项列出。
+	var external_keys: Array[String] = []
+	for key_value: Variant in report.keys():
+		var key: String = str(key_value)
+		if key == "natural_growth" or key == "prosperity_dynamic" \
+				or key == "low_prosperity":
+			continue
+		external_keys.append(key)
+	external_keys.sort()
+	for key: String in external_keys:
+		var delta: int = int(report.get(key, 0))
+		if delta == 0:
+			continue
+		lines.append("%s %+d" % [
+			_settlement_change_source_label(key), delta,
+		])
 
 
 func _append_food_report(lines: Array[String], settlement: SettlementData) -> void:
 	var report: Dictionary = settlement.food_report
-	lines.append("")
-	lines.append("存粮变化明细：")
-	# 地点自身产出单独列出；不再与市场采购合并成“其他来源”。
-	lines.append("地点内部产出：%+.0f" % float(
-		report.get("household_production", 0.0)
-	))
+	# 地点自身产出按实际定居点类型命名（城镇/城堡/村庄内部产出）。
+	lines.append("%s内部产出 %+.0f" % [
+		_settlement_type_text(settlement.settlement_type),
+		float(report.get("household_production", 0.0)),
+	])
 	var details: Variant = report.get("caravan_detail", {})
 	var used_keys: Dictionary = {}
 	var detail_dict: Dictionary = details if details is Dictionary else {}
@@ -5319,7 +5464,7 @@ func _append_food_report(lines: Array[String], settlement: SettlementData) -> vo
 			if detail_dict.has(key):
 				amount += float(detail_dict.get(key, 0.0))
 				used_keys[key] = true
-		lines.append("%s的产出：%+.0f" % [village.display_name, amount])
+		lines.append("%s的产出 %+.0f" % [village.display_name, amount])
 
 	# 实际供粮但当前不属于该地点的来源（旧存档按名称记录、附属关系变化等）
 	# 也必须逐条展示，不能遗漏或并入其他行。
@@ -5336,48 +5481,63 @@ func _append_food_report(lines: Array[String], settlement: SettlementData) -> vo
 			var source := _context.settlement_manager.get_settlement(key)
 			if source != null:
 				display_name = source.display_name
-		lines.append("%s的产出：%+.0f" % [
+		lines.append("%s的产出 %+.0f" % [
 			display_name, float(detail_dict.get(key, 0.0))
 		])
 
 	# 市场采购是独立来源，单独列出，不伪装成村庄供粮。
-	lines.append("市场采购：%+.0f" % float(
+	lines.append("市场采购 %+.0f" % float(
 		report.get("market_purchase", 0.0)
 	))
-	lines.append("驻军消耗：%+.0f" % -float(
+	lines.append("驻军消耗 %+.0f" % -float(
 		report.get("garrison_consumption", 0.0)
 	))
-	lines.append("繁荣度消耗：%+.0f" % -float(
+	lines.append("繁荣度消耗 %+.0f" % -float(
 		report.get("prosperity_consumption", 0.0)
 	))
 	var shortage_households: int = int(report.get("shortage_households", 0))
 	if shortage_households != 0:
-		lines.append("缺粮损失户数：%+d" % shortage_households)
+		lines.append("缺粮损失户数 %+d" % shortage_households)
 	# 展示实际超出容量、被转化掉的存粮数量（负数），不展示繁荣度增量。
 	var overflow: float = float(report.get("overflow", 0.0))
 	if not is_zero_approx(overflow):
-		lines.append("盈余转化繁荣度：%+.0f" % -overflow)
-	lines.append("当日净变化：%+.0f" % float(
-		report.get("net_change", settlement.food_stock_daily_change)
-	))
-	if settlement.food_shortage_days > 0:
-		lines.append("连续缺粮：%d 天" % settlement.food_shortage_days)
+		lines.append("盈余转化繁荣度 %+.0f" % -overflow)
 
 
 func _append_prosperity_report(
 	lines: Array[String], settlement: SettlementData
 ) -> void:
 	var report: Dictionary = settlement.prosperity_report
-	var surplus_gain: float = float(report.get("surplus", 0.0))
-	var fief_change: float = float(report.get("fief_recruitment", 0.0))
-	lines.append("")
-	lines.append("上次结算以来：")
-	if not is_zero_approx(surplus_gain):
-		lines.append("存粮盈余：%+.1f" % surplus_gain)
-	if not is_zero_approx(fief_change):
-		lines.append("采邑征召：%+.1f" % fief_change)
-	if is_zero_approx(surplus_gain) and is_zero_approx(fief_change):
-		lines.append("无变化")
+	# 多余存粮转化是固定来源，零值也显示，保证明细合计与最终变化可对照。
+	lines.append("多余的存粮 %s" % _format_signed_prosperity_delta(
+		float(report.get("surplus", 0.0))
+	))
+	# 其余来源（采邑征召等）使用各自名称逐项列出。
+	var external_keys: Array[String] = []
+	for key_value: Variant in report.keys():
+		var key: String = str(key_value)
+		if key == "surplus":
+			continue
+		external_keys.append(key)
+	external_keys.sort()
+	for key: String in external_keys:
+		var delta: float = float(report.get(key, 0.0))
+		if is_zero_approx(delta):
+			continue
+		lines.append("%s %s" % [
+			_settlement_change_source_label(key),
+			_format_signed_prosperity_delta(delta),
+		])
+
+
+## 外部变化来源键转显示名；未知来源（如未来法令）按原名称展示，
+## 不合并成笼统来源。
+func _settlement_change_source_label(source: String) -> String:
+	match source:
+		"fief_recruitment":
+			return "采邑征召"
+		_:
+			return source
 
 
 ## 优先放在图标右侧；右侧空间不足时放到左侧，并夹紧到屏幕内。
@@ -5442,7 +5602,7 @@ func _refresh_settlement_stationed(settlement: SettlementData) -> void:
 	var signature_parts: Array[String] = [settlement.settlement_id]
 	for entry: Dictionary in entries:
 		var composition: Dictionary = entry.get("composition", {}) as Dictionary
-		signature_parts.append("%s|%s|%d|%s|%s|%s|%s|%d|%d|%d" % [
+		signature_parts.append("%s|%s|%d|%s|%s|%s|%s|%s|%d|%d|%d" % [
 			str(entry.get("kind", "")),
 			str(entry.get("party_id", "")),
 			int(entry.get("count", 0)),
@@ -5450,6 +5610,7 @@ func _refresh_settlement_stationed(settlement: SettlementData) -> void:
 			str(entry.get("name", "")),
 			str(entry.get("family_id", "")),
 			str(entry.get("house_id", "")),
+			str(entry.get("is_villager", false)),
 			int(composition.get("infantry", 0)),
 			int(composition.get("ranged", 0)),
 			int(composition.get("cavalry", 0)),
@@ -5467,6 +5628,8 @@ func _refresh_settlement_stationed(settlement: SettlementData) -> void:
 	for entry: Dictionary in entries:
 		_settlement_stationed_box.add_child(_make_stationed_entry(entry))
 	_settlement_stationed_box.visible = not entries.is_empty()
+	# 换行会改变面板内容高度，重新计算纵向位置，避免压到世界日志。
+	_layout_settlement_panel()
 
 
 ## 单支驻扎部队：独立的近似正方形 Panel，图标与人数固定在 Panel 内。
@@ -5526,7 +5689,41 @@ func _make_stationed_entry(entry: Dictionary) -> Control:
 	count_label.offset_right = -4.0
 	count_label.offset_bottom = -2.0
 	content.add_child(count_label)
+
+	# 左上角身份标识：只按真实身份数据显示；普通停留部队两种都不显示。
+	var badge_path: String = _stationed_badge_path(entry)
+	if not badge_path.is_empty():
+		var badge := _make_stationed_badge(badge_path)
+		if badge != null:
+			content.add_child(badge)
 	return panel
+
+
+## 驻扎条目身份标识贴图：驻军优先按 kind，村民按真实部队类型。
+func _stationed_badge_path(entry: Dictionary) -> String:
+	if str(entry.get("kind", "")) == "garrison":
+		return STATIONED_GARRISON_BADGE_PATH
+	if bool(entry.get("is_villager", false)):
+		return STATIONED_VILLAGER_BADGE_PATH
+	return ""
+
+
+## 左上角身份标识：先裁掉 PNG 透明留白再等比放入固定方框，
+## 避免图标主体视觉偏移、过小或被裁切；不改变面板尺寸。
+func _make_stationed_badge(texture_path: String) -> TextureRect:
+	var texture := _load_texture(texture_path)
+	if texture == null:
+		return null
+	var badge := TextureRect.new()
+	badge.name = "StationedBadge"
+	badge.texture = TextureRegion.get_trimmed_texture(texture)
+	badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	badge.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	badge.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.position = STATIONED_BADGE_MARGIN
+	badge.size = STATIONED_BADGE_SIZE
+	return badge
 
 
 func _make_stationed_panel_style() -> StyleBoxFlat:
@@ -5572,8 +5769,12 @@ func _make_stationed_icon(entry: Dictionary) -> Control:
 	return _make_texture_icon(fallback) if fallback != null else null
 
 
-## 唯一旗帜来源：驻军所属家族旗帜；缺失时使用通用家族旗帜回退。
+## 唯一旗帜来源：驻军所属家族旗帜；村民使用村民通用旗帜。
+## 缺失时使用通用家族旗帜回退。
 func _stationed_banner_texture(entry: Dictionary) -> Texture2D:
+	# 村民队伍不读取家族旗帜，统一使用村民通用旗帜。
+	if bool(entry.get("is_villager", false)):
+		return _load_texture(VILLAGER_BANNER_PATH)
 	# 先取真实所属家族的旗帜，再回退到地点视觉家族旗帜。
 	var house_id: String = str(entry.get("house_id", ""))
 	if not house_id.is_empty() and _context != null \
@@ -6394,6 +6595,7 @@ func _open_party_dialogue(party: PartyData) -> void:
 	# 加入友军正在进行的战斗是协战，不算“同阵营开战”。
 	var same_faction: bool = party.faction_id == _player_party.faction_id \
 		and not can_join_active
+	var protected_villager: bool = _is_party_protected_from_attack(party)
 	var battle_block: String = ""
 	if player_battle != null and not can_join_active:
 		battle_block = "玩家部队当前正在战斗中"
@@ -6406,7 +6608,11 @@ func _open_party_dialogue(party: PartyData) -> void:
 		unavailable_reason = "玩家部队当前无法参战"
 
 	_party_fight_joins_battle = can_join_active
+	var attack_blocked: bool = same_faction or protected_villager
 	_party_fight_button.text = "加入战斗" if can_join_active else "发起战斗"
+	# 权限不允许主动攻击时直接不生成按钮，也不显示限制说明。
+	# 加入友军正在进行的战斗属于协战，不受主动攻击权限影响。
+	_party_fight_button.visible = can_join_active or not attack_blocked
 	_party_fight_button.disabled = (
 		same_faction
 		or party.member_unit_ids.is_empty()
@@ -6414,8 +6620,8 @@ func _open_party_dialogue(party: PartyData) -> void:
 		or not battle_block.is_empty()
 		or not unavailable_reason.is_empty()
 	)
-	if same_faction:
-		_party_status_label.text = "同一阵营无法开战"
+	if attack_blocked:
+		_party_status_label.text = ""
 	elif not battle_block.is_empty():
 		_party_status_label.text = battle_block
 	elif not unavailable_reason.is_empty():
@@ -6465,6 +6671,16 @@ func _active_battle_block_reason(enemy: PartyData) -> String:
 	return ""
 
 
+## 权限判定：村民队伍所属村庄归玩家家族或玩家所在王国时禁止主动攻击。
+## 政治归属只由 FactionManager 按村庄 owner_house_id 解析，UI 不自行推断。
+func _is_party_protected_from_attack(party: PartyData) -> bool:
+	if _context == null or party == null or _context.faction_manager == null:
+		return false
+	return _context.faction_manager.is_villager_party_protected_from_player(
+		party.party_id
+	)
+
+
 ## 目标部队当前是否无法作为新的独立战斗对手；返回空字符串表示可用。
 func _party_unavailable_reason(party: PartyData) -> String:
 	if party == null:
@@ -6504,6 +6720,9 @@ func begin_battle_with_party() -> BattleSession:
 		return null
 	var enemy := _context.party_manager.get_party(_party_latch_id)
 	if enemy == null or enemy.party_id == _context.player_party_id:
+		return null
+	# 二次权限校验：即使绕过隐藏按钮直接调用统一入口，也不能攻击受保护村民。
+	if _is_party_protected_from_attack(enemy):
 		return null
 	if not _player_party.is_available_for_world() \
 			or _player_party.member_unit_ids.is_empty():
@@ -6635,6 +6854,9 @@ func _attack_confirmation_block_reason(enemy: PartyData) -> String:
 		return "对方已经离开"
 	if enemy.party_id == _context.player_party_id:
 		return "无法攻击自己的部队"
+	# 确认层再次校验权限，隐藏按钮之外的其他入口也不能攻击受保护村民。
+	if _is_party_protected_from_attack(enemy):
+		return "无法攻击该村民队伍"
 	if not _player_party.is_available_for_world():
 		return "玩家部队当前无法参战"
 	if _player_party.member_unit_ids.is_empty():
@@ -6980,33 +7202,61 @@ func _hide_top_info_tooltip() -> void:
 func _update_top_info() -> void:
 	if _context == null or _player_party == null:
 		return
-	if _money_label != null:
-		_money_label.text = GoldUtils.format(float(_context.player_profile.gold))
-	if _party_speed_label != null:
-		_party_speed_label.text = "%.1f" % _get_party_speed(_player_party)
-	if _vision_label != null:
-		# 与地图实际可见性、圆形边界读取同一个最终半径。
-		_vision_label.text = str(int(round(get_observation_radius())))
-	if _top_party_troop_label != null:
-		_top_party_troop_label.text = str(_get_party_troop_counts()["total"])
-	if _player_hp_label != null:
-		# 玩家信息面板的生命值始终读取“当前玩家角色”的真实 UnitData；
-		# 被俘治疗与逃脱后都会在下一帧自动反映。图标已表达含义，不再显示“生命”文字。
-		var unit := _context.get_player_unit()
-		_player_hp_label.text = "%d/%d" % [
-			unit.current_hp, unit.max_hp
-		] if unit != null else "—"
-	if _player_prestige_label != null:
-		# 声望是玩家个人资源，变化后下一帧立即刷新，无需重开面板。
-		_player_prestige_label.text = str(_context.get_player_prestige())
+	var gold: float = float(_context.player_profile.gold)
+	_set_dynamic_value(
+		_money_label, "MoneyLabel", GoldUtils.format(gold), gold
+	)
+	var party_speed: float = _get_party_speed(_player_party)
+	_set_dynamic_value(
+		_party_speed_label, "PartySpeedLabel", "%.1f" % party_speed, party_speed
+	)
+	var vision_radius: int = int(round(get_observation_radius()))
+	# 与地图实际可见性、圆形边界读取同一个最终半径。
+	_set_dynamic_value(
+		_vision_label, "VisionLabel", str(vision_radius), float(vision_radius)
+	)
+	var troops_total: int = int(_get_party_troop_counts()["total"])
+	_set_dynamic_value(
+		_top_party_troop_label, "PartySizeLabel", str(troops_total), float(troops_total)
+	)
+	# 玩家信息面板的生命值始终读取“当前玩家角色”的真实 UnitData；
+	# 被俘治疗与逃脱后都会在下一帧自动反映。图标已表达含义，不再显示“生命”文字。
+	var unit := _context.get_player_unit()
+	_set_dynamic_value(
+		_player_hp_label,
+		"PlayerHpLabel",
+		"%d/%d" % [unit.current_hp, unit.max_hp] if unit != null else "—",
+		float(unit.current_hp) if unit != null else 0.0
+	)
+	# 声望是玩家个人资源，变化后下一帧立即刷新，无需重开面板。
+	var prestige: int = _context.get_player_prestige()
+	_set_dynamic_value(
+		_player_prestige_label,
+		"PlayerPrestigeLabel",
+		str(prestige),
+		float(prestige)
+	)
 	var supply_status: Dictionary = _context.supply_manager.get_status(_player_party)
-	if _food_label != null:
-		var food_total: int = 0
-		for item: Dictionary in _context.supply_manager.get_food_items(_player_party):
-			food_total += int(item.get("count", 0))
-		_food_label.text = str(food_total)
-	if _fodder_label != null:
-		_fodder_label.text = str(int(supply_status.get("fodder_count", 0)))
+	var food_total: int = 0
+	for item: Dictionary in _context.supply_manager.get_food_items(_player_party):
+		food_total += int(item.get("count", 0))
+	var fodder_total: int = int(supply_status.get("fodder_count", 0))
+	var daily_food: int = int(supply_status.get("daily_bread_consumption", 0))
+	var daily_fodder: int = int(supply_status.get("daily_fodder_consumption", 0))
+	_set_dynamic_value(
+		_food_label,
+		"FoodLabel",
+		"食物：%d（%s）" % [food_total, _supply_days_text(food_total, daily_food)],
+		float(food_total)
+	)
+	_set_dynamic_value(
+		_fodder_label,
+		"FodderLabel",
+		"草料：%d（%s）" % [
+			fodder_total, _supply_days_text(fodder_total, daily_fodder)
+		],
+		float(fodder_total)
+	)
 	# 数值位数变化时面板宽度跟随内容，避免固定宽度造成截断或空白。
 	if _top_info_panel != null:
 		_top_info_panel.reset_size()
@@ -7015,6 +7265,47 @@ func _update_top_info() -> void:
 	_refresh_top_info_tooltip()
 	if _top_info_tooltip != null and _top_info_tooltip.visible:
 		_position_top_info_tooltip(get_viewport().get_mouse_position())
+
+
+## 更新单个动态数值：文本只在变化时写入，颜色只在数值实际变化时触发。
+## 连续变化会覆盖同一键的到期时间与方向，最新一次变化重新计时并立即换色。
+func _set_dynamic_value(
+	label: Label, key: String, text: String, value: float
+) -> void:
+	if label == null:
+		return
+	if label.text != text:
+		label.text = text
+	_expire_value_flash(label, key)
+	if not _last_dynamic_values.has(key):
+		_last_dynamic_values[key] = value
+		return
+	var previous: float = float(_last_dynamic_values[key])
+	# 使用绝对阈值而不是相对 is_equal_approx，避免大额金币把 1 点变化吞掉。
+	if absf(previous - value) < 0.0001:
+		return
+	_last_dynamic_values[key] = value
+	_start_value_flash(label, key, 1 if value > previous else -1)
+
+
+func _start_value_flash(label: Label, key: String, direction: int) -> void:
+	_value_flash_until_ms[key] = Time.get_ticks_msec() + VALUE_FLASH_DURATION_MS
+	_value_flash_direction[key] = direction
+	label.add_theme_color_override(
+		"font_color",
+		VALUE_FLASH_INCREASE_COLOR if direction > 0 else VALUE_FLASH_DECREASE_COLOR
+	)
+
+
+## 到期后只恢复一次默认颜色并清理计时状态，不逐帧重复触发颜色变化。
+func _expire_value_flash(label: Label, key: String) -> void:
+	if not _value_flash_until_ms.has(key):
+		return
+	if Time.get_ticks_msec() < int(_value_flash_until_ms[key]):
+		return
+	_value_flash_until_ms.erase(key)
+	_value_flash_direction.erase(key)
+	label.remove_theme_color_override("font_color")
 
 
 func _refresh_top_info_tooltip() -> void:
@@ -7193,6 +7484,16 @@ func _top_info_fodder_lines() -> Array[String]:
 	lines.append("每日消耗 %d" % daily)
 	lines.append(_fodder_remaining_text(count, daily))
 	return lines
+
+
+## 左上角食物/草料可维持天数：零消耗显示不受限制，零库存显示 0 天。
+## 只做展示换算，消耗规则仍由 SupplyManager 提供。
+func _supply_days_text(total: int, daily: int) -> String:
+	if daily <= 0:
+		return "不受当前消耗限制"
+	if total <= 0:
+		return "0天"
+	return "%d天" % int(floor(float(total) / float(daily)))
 
 
 func _food_remaining_text(total: int, daily: int) -> String:
@@ -7447,6 +7748,20 @@ func _make_top_bar_button(text: String, node_name: String) -> Button:
 
 func _settlement_type_text(type: SettlementData.SettlementType) -> String:
 	return MapUiKitScript.settlement_type_text(type)
+
+
+## 地点信息面板类型文字：有文化时显示“多拉曼文化的城镇”，
+## 虚空文化（两个未定文化的城堡）保持原类型文字。
+func _settlement_culture_type_text(settlement: SettlementData) -> String:
+	var base_text: String = _settlement_type_text(settlement.settlement_type)
+	if settlement.culture_id.strip_edges().is_empty():
+		return base_text
+	var short_name: String = CultureCatalogScript.shared().get_short_name(
+		settlement.culture_id
+	)
+	if short_name.is_empty():
+		return base_text
+	return "%s文化的%s" % [short_name, base_text]
 
 
 func _settlement_enter_text(type: SettlementData.SettlementType) -> String:

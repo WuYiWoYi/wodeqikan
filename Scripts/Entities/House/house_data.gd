@@ -13,6 +13,9 @@ extends RefCounted
 
 var house_id: String = ""
 var house_name: String = ""
+## 家族文化 ID（CultureDefinition.culture_id）。来自 FamilyConfig.culture_id，
+## 作为家族固定属性持久化；不因附庸关系或统治家族文化变化而自动改变。
+var culture_id: String = ""
 ## 家族领袖 NobleData.noble_id；必须属于本家族且存活。
 var leader_noble_id: String = ""
 var noble_ids: Array[String] = []
@@ -51,6 +54,7 @@ func to_dict() -> Dictionary:
 	return {
 		"house_id": house_id,
 		"house_name": house_name,
+		"culture_id": culture_id,
 		"leader_noble_id": leader_noble_id,
 		"noble_ids": noble_ids.duplicate(),
 		"settlement_ids": settlement_ids.duplicate(),
@@ -68,6 +72,8 @@ static func from_dict(data: Dictionary) -> HouseData:
 	var house := HouseData.new()
 	house.house_id = str(data.get("house_id", ""))
 	house.house_name = str(data.get("house_name", ""))
+	# 旧存档没有文化字段：保持为空，由 WorldContext 按家族静态配置补齐一次。
+	house.culture_id = str(data.get("culture_id", ""))
 	house.leader_noble_id = str(data.get("leader_noble_id", ""))
 	house.kingdom_id = str(data.get("kingdom_id", ""))
 	house.overlord_house_id = str(data.get("overlord_house_id", ""))

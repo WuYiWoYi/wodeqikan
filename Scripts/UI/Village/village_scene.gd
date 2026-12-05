@@ -10,6 +10,9 @@ signal exit_requested
 
 const UnitVisualScript = preload("res://Scripts/Systems/Combat/unit_visual.gd")
 const HorseVisualScript = preload("res://Scripts/Systems/Combat/horse_visual.gd")
+const DialoguePanelScript = preload(
+	"res://Scripts/UI/Dialogue/dialogue_panel.gd"
+)
 
 const WORLD_SIZE := Vector2(1920.0, 1080.0)
 ## 可活动区域。走出该区域会开始返回大地图的倒计时。
@@ -32,6 +35,10 @@ const TAB_EXIT_HOLD_SECONDS: float = SettlementSceneBase.TAB_EXIT_HOLD_SECONDS
 const EXIT_TOLERANCE: float = 8.0
 
 const VILLAGE_ELDER_DIALOGUE_PATH: String = "res://Data/Dialogues/village_elder.tres"
+## 村庄头人与冒险者对话左侧人物贴图统一上移像素数；只移动画框内角色，
+## 不影响画框尺寸、对话框布局或其他场景对话。
+const ELDER_PORTRAIT_OFFSET_Y: float = -100.0
+const ADVENTURER_PORTRAIT_OFFSET_Y: float = -100.0
 const WORLD_MAP_SCENE: String = "res://Scenes/WorldMap/world_map.tscn"
 
 var _context: WorldContext = null
@@ -78,9 +85,11 @@ var _tab_progress: ProgressBar = null
 var _tab_label: Label = null
 
 var _dialogue_panel: PanelContainer = null
-var _dialogue_speaker_label: Label = null
-var _dialogue_text_label: Label = null
-var _dialogue_choices: VBoxContainer = null
+## 当前对话的左侧人物与身份行；由具体交互入口在打开对话前设置。
+var _dialogue_portrait_unit: UnitData = null
+var _dialogue_identity_text: String = ""
+## 当前对话左侧人物贴图的画框内垂直偏移；头人对话上移，其余对话保持默认。
+var _dialogue_portrait_offset_y: float = 0.0
 
 ## 与大地图共用的世界日志面板。
 var _world_log_panel: WorldLogPanel = null
@@ -190,6 +199,11 @@ func _build_actor_visuals() -> void:
 	_npc_unit_data.display_name = _elder_name()
 	_npc_unit_data.faction_id = "FACTION_LOCAL"
 	_npc_unit_data.is_player_character = false
+	# 村庄头人属于村庄村民表现：使用村民罩袍，以稳定 elder_id 为种子保持外观不变。
+	_npc_unit_data.appearance = UnitAppearance.build_villager_appearance_for_key(
+		_context.appearance_config if _context != null else null,
+		_npc_unit_data.unit_id
+	)
 
 	_npc_visual = UnitVisualScript.new()
 	_npc_visual.name = "VillageElderVisual"
@@ -549,46 +563,24 @@ func _update_tab_exit(delta: float) -> void:
 
 
 func _build_dialogue_panel() -> void:
-	_dialogue_panel = PanelContainer.new()
+	_dialogue_panel = DialoguePanelScript.new()
 	_dialogue_panel.name = "VillageDialoguePanel"
-	_dialogue_panel.visible = false
-	_dialogue_panel.anchor_left = 0.5
-	_dialogue_panel.anchor_right = 0.5
-	_dialogue_panel.anchor_top = 1.0
-	_dialogue_panel.anchor_bottom = 1.0
-	_dialogue_panel.offset_left = -620.0
-	_dialogue_panel.offset_right = 620.0
-	_dialogue_panel.offset_top = -300.0
-	_dialogue_panel.offset_bottom = -24.0
+	# 与大地图遭遇/城镇要人对话共用同一套布局、头像与按钮分组。
+	_dialogue_panel.setup(_context.unit_manager, {
+		"panel_width": 1240.0,
+		"panel_height": 276.0,
+		"bottom_margin": 24.0,
+		"portrait_name": "VillageDialoguePortrait",
+		"portrait_size": Vector2(180.0, 220.0),
+		"half_body": true,
+		"hide_weapon": true,
+		"hide_mount": true,
+		"name_prefix": "Village",
+		"choice_name_prefix": "VillageDialogueChoice",
+		"text_min_height": 40.0,
+	})
+	_dialogue_panel.choice_selected.connect(_on_dialogue_choice_id)
 	_ui_root.add_child(_dialogue_panel)
-
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 16)
-	margin.add_theme_constant_override("margin_bottom", 16)
-	_dialogue_panel.add_child(margin)
-
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 10)
-	margin.add_child(column)
-
-	_dialogue_speaker_label = _make_label("", 22)
-	_dialogue_speaker_label.name = "VillageDialogueSpeakerLabel"
-	column.add_child(_dialogue_speaker_label)
-
-	_dialogue_text_label = _make_label("", 17)
-	_dialogue_text_label.name = "VillageDialogueTextLabel"
-	_dialogue_text_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_dialogue_text_label.custom_minimum_size = Vector2(0.0, 96.0)
-	column.add_child(_dialogue_text_label)
-
-	column.add_child(HSeparator.new())
-
-	_dialogue_choices = VBoxContainer.new()
-	_dialogue_choices.name = "VillageDialogueChoices"
-	_dialogue_choices.add_theme_constant_override("separation", 6)
-	column.add_child(_dialogue_choices)
 
 
 # ---------------------------------------------------------------------------
@@ -827,8 +819,21 @@ func _open_candidate_dialogue(candidate: AdventurerCandidateData) -> bool:
 	if not _context.dialogue_manager.start_dialogue(data):
 		_status_label.text = "无法开始对话"
 		return false
+	_dialogue_portrait_unit = _candidate_portrait_unit(candidate)
+	_dialogue_identity_text = "贵族冒险者" if candidate.is_noble else "冒险者"
+	_dialogue_portrait_offset_y = ADVENTURER_PORTRAIT_OFFSET_Y
 	_show_dialogue()
 	return true
+
+
+## 候选人的表现单位只用于对话头像；不注册进 UnitManager，也不修改数据。
+func _candidate_portrait_unit(candidate: AdventurerCandidateData) -> UnitData:
+	if candidate == null:
+		return null
+	if candidate.is_noble and _noble_visual != null:
+		return _noble_visual.unit_data
+	var visual := _candidate_visuals.get(candidate.candidate_id) as UnitVisual
+	return visual.unit_data if visual != null else null
 
 
 ## 与村庄头人交互。距离不足时不打开对话，返回 false。
@@ -849,6 +854,9 @@ func _open_dialogue() -> bool:
 		return false
 	# 头人对话始终提供“购买补给”；玩家拥有该村时额外提供采邑征召。
 	data = _build_elder_dialogue(data)
+	_dialogue_portrait_unit = _npc_unit_data
+	_dialogue_identity_text = "%s的头人" % get_village_name()
+	_dialogue_portrait_offset_y = ELDER_PORTRAIT_OFFSET_Y
 	if not _context.dialogue_manager.start_dialogue(data):
 		_status_label.text = "无法开始对话"
 		return false
@@ -857,6 +865,7 @@ func _open_dialogue() -> bool:
 
 
 ## 在基础对话上追加运行时选项；其余对话内容仍来自数据配置。
+## 初始招呼按玩家家族是否拥有该村庄切换；离开选项始终排在最后。
 func _build_elder_dialogue(base: DialogueData) -> DialogueData:
 	var data := DialogueData.new()
 	data.dialogue_id = base.dialogue_id
@@ -865,24 +874,57 @@ func _build_elder_dialogue(base: DialogueData) -> DialogueData:
 	data.start_node_id = base.start_node_id
 	data.nodes = base.nodes.duplicate(true)
 	var start_node: Dictionary = data.get_node_data(data.start_node_id)
+	start_node["text"] = _elder_greeting_text()
 	var choices_value: Variant = start_node.get("choices", [])
-	var choices: Array = (choices_value as Array).duplicate(true) \
+	var base_choices: Array = (choices_value as Array).duplicate(true) \
 		if choices_value is Array else []
-	choices.append({
+	var ordered_choices: Array = []
+	var ending_choices: Array = []
+	for value: Variant in base_choices:
+		if not value is Dictionary:
+			continue
+		var choice: Dictionary = value
+		if _is_leave_choice(choice):
+			ending_choices.append(choice)
+		else:
+			ordered_choices.append(choice)
+	ordered_choices.append({
 		"text": "购买补给（面包、草料）",
 		"next_node_id": "",
 		"action": "open_market",
 	})
 	if _can_player_recruit_fief():
-		choices.append({
+		ordered_choices.append({
 			"text": "征召 1 组采邑（6 人，剩余 %d 组）"
 				% _settlement.fief_recruitment_stock,
 			"next_node_id": "",
 			"action": "recruit_fief",
 		})
-	start_node["choices"] = choices
+	ordered_choices.append_array(ending_choices)
+	start_node["choices"] = ordered_choices
 	data.nodes[data.start_node_id] = start_node
 	return data
+
+
+## 无后续节点、无业务动作的选项即“离开对话”类选项。
+func _is_leave_choice(choice: Dictionary) -> bool:
+	return str(choice.get("next_node_id", "")).is_empty() \
+		and str(choice.get("action", "")).is_empty()
+
+
+func _player_owns_settlement() -> bool:
+	if _context == null or _settlement == null:
+		return false
+	var player_house_id: String = _context.player_house_id.strip_edges()
+	return not player_house_id.is_empty() \
+		and player_house_id == _settlement.owner_house_id
+
+
+func _elder_greeting_text() -> String:
+	var village_name: String = get_village_name()
+	if _player_owns_settlement():
+		return "大人，我是%s村的头人，有何吩咐" % village_name
+	return "我是%s的头人，有什么事情吗" % village_name
 
 
 func _elder_data() -> VillageElderData:
@@ -930,27 +972,33 @@ func _show_dialogue() -> void:
 
 
 func _refresh_dialogue_ui() -> void:
-	_dialogue_speaker_label.text = _context.dialogue_manager.get_speaker_name()
 	var text: String = _context.dialogue_manager.get_current_text()
 	text = text.replace("{village_name}", get_village_name())
-	_dialogue_text_label.text = text
-
-	for child: Node in _dialogue_choices.get_children():
-		_dialogue_choices.remove_child(child)
-		child.queue_free()
-
 	var choices: Array = _context.dialogue_manager.get_choices()
+	var state_choices: Array = []
 	for index: int in range(choices.size()):
 		var choice: Variant = choices[index]
 		if not choice is Dictionary:
 			continue
-		var button := Button.new()
-		button.name = "VillageDialogueChoice_%d" % index
-		button.text = str((choice as Dictionary).get("text", "……"))
-		button.focus_mode = Control.FOCUS_NONE
-		button.custom_minimum_size = Vector2(0.0, 40.0)
-		button.pressed.connect(_on_dialogue_choice.bind(index))
-		_dialogue_choices.add_child(button)
+		state_choices.append({
+			"id": str(index),
+			"text": str((choice as Dictionary).get("text", "……")),
+		})
+	_dialogue_panel.apply_state({
+		"speaker_name": _context.dialogue_manager.get_speaker_name(),
+		"identity_text": _dialogue_identity_text,
+		"meta_lines": [],
+		"text": text,
+		"status": "",
+		"choices": state_choices,
+		"continue_hint": "",
+		"portrait_unit": _dialogue_portrait_unit,
+		"portrait_offset_y": _dialogue_portrait_offset_y,
+	})
+
+
+func _on_dialogue_choice_id(choice_id: String) -> void:
+	_on_dialogue_choice(int(choice_id))
 
 
 func _on_dialogue_choice(index: int) -> void:

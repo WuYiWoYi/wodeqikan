@@ -233,13 +233,17 @@ func is_noble_unit(unit: UnitData) -> bool:
 	return unit.is_player_character and not player_lord_id.is_empty()
 
 
-## 贵族文化：玩家角色优先使用身份保存的文化；其他贵族读取家族静态 culture_id。
-## 非贵族单位一律返回空，避免普通士兵命中贵族专属头盔。
+## 贵族文化：玩家角色优先使用身份保存的文化；其他贵族优先读取人物保存的文化，
+## 缺失时回退家族静态 culture_id。非贵族单位一律返回空，避免普通士兵命中专属头盔。
 func get_noble_culture_id(unit: UnitData) -> String:
 	if not is_noble_unit(unit):
 		return ""
 	if unit.is_player_character and not player_culture_id.is_empty():
 		return player_culture_id
+	if not unit.noble_id.is_empty():
+		var noble: NobleData = noble_manager.get_noble(unit.noble_id)
+		if noble != null and not noble.culture_id.is_empty():
+			return noble.culture_id
 	var family_id: String = unit.family_id
 	if family_id.is_empty() and not unit.noble_id.is_empty():
 		var noble: NobleData = noble_manager.get_noble(unit.noble_id)
@@ -421,6 +425,7 @@ func get_stationed_troop_entries(settlement_id: String) -> Array[Dictionary]:
 				"family_id": settlement.family_id,
 				"house_id": settlement.owner_house_id,
 				"is_player": false,
+				"is_villager": false,
 				"type_text": garrison_label,
 				"leader_name": settlement.display_name,
 				"settlement_name": settlement.display_name,
@@ -480,6 +485,8 @@ func get_stationed_troop_entries(settlement_id: String) -> Array[Dictionary]:
 			"family_id": party.family_id,
 			"house_id": house_id,
 			"is_player": is_player,
+			# 身份标识只读取真实部队类型，不根据停留地点或家族推断。
+			"is_villager": party.party_kind == PartyData.PartyKind.VILLAGER,
 			"type_text": "玩家部队" if is_player \
 				else ("领主部队" if leader_noble != null else "个人部队"),
 			"leader_name": leader_name,
@@ -897,6 +904,8 @@ func load_from_save_data(save: SaveData) -> bool:
 		if noble.prestige < 0:
 			noble.prestige = get_default_npc_prestige()
 	settlement_manager.load_from_dict(save.settlements)
+	# 旧存档地点没有文化字段：按视觉家族静态配置补齐一次；无家族地点保持为空。
+	settlement_manager.ensure_cultures(family_registry)
 	# 旧存档没有 map_key / 特产 / 户数：按稳定 key 或名称补齐，不覆盖已有值。
 	if village_specialty_config != null:
 		for settlement: SettlementData in settlement_manager.get_all_settlements():
@@ -911,6 +920,8 @@ func load_from_save_data(save: SaveData) -> bool:
 			push_warning("[WorldContext] %s" % message)
 	# 旧存档没有村庄头人字段：读档后按村庄只补一次，保留已有头人与关系。
 	settlement_manager.ensure_village_elders(id_generator)
+	# 旧存档没有城镇要人字段：读档后按城镇只补一次，已有姓名/文化原样保留。
+	settlement_manager.ensure_town_notables(id_generator)
 	# 市场库存按村庄/城镇独立恢复；旧存档缺失时 ensure_markets() 只补初始库存。
 	market_manager.load_from_dict(save.markets)
 	if not market_manager.ensure_markets():
@@ -945,6 +956,9 @@ func load_from_save_data(save: SaveData) -> bool:
 
 	# v4 -> v5：补齐缺失的家族、贵族归属、部队指挥关系与领袖。
 	_migrate_political_data()
+	# 旧存档没有文化字段：在家族/贵族归属迁移完成后，按家族静态配置、
+	# 统治家族与玩家身份补齐一次；已有文化值原样保留，不因附庸关系重复覆盖。
+	_backfill_political_cultures()
 	# 旧存档没有 UnitData.noble_id，但部队领袖关系是稳定的；读档后回填。
 	_backfill_noble_unit_ids()
 	# v8：赎回记录在实体/家族恢复后载入，失效记录不会重新生成事件。
@@ -1064,6 +1078,35 @@ func _backfill_noble_unit_ids() -> void:
 			party.leader_noble_id = leader.noble_id
 		elif not party.leader_noble_id.is_empty() and leader.noble_id.is_empty():
 			leader.noble_id = party.leader_noble_id
+
+
+## 旧存档文化字段回填：只补空值，不覆盖已有文化。
+## - 家族：按 banner_id 对应的 FamilyConfig.culture_id；
+## - 王国：跟随统治家族文化；
+## - 人物：玩家使用身份文化，NPC 贵族使用所属家族文化。
+func _backfill_political_cultures() -> void:
+	for house: HouseData in house_manager.get_all_houses():
+		if house == null or not house.culture_id.is_empty():
+			continue
+		var family := family_registry.get_config(house.banner_id) \
+			if family_registry != null else null
+		if family != null:
+			house.culture_id = family.culture_id
+	for kingdom: KingdomData in kingdom_manager.get_all_kingdoms():
+		if kingdom == null or not kingdom.culture_id.is_empty():
+			continue
+		var ruling := house_manager.get_house(kingdom.ruling_house_id)
+		if ruling != null:
+			kingdom.culture_id = ruling.culture_id
+	for noble: NobleData in noble_manager.get_all_nobles():
+		if noble == null or not noble.culture_id.is_empty():
+			continue
+		if noble.is_player_lord and not player_culture_id.is_empty():
+			noble.culture_id = player_culture_id
+			continue
+		var house := house_manager.get_house(noble.house_id)
+		if house != null:
+			noble.culture_id = house.culture_id
 
 
 ## v4 -> v5 兼容迁移：旧存档只有领主与 family_id，没有独立家族/贵族层级。
@@ -1263,6 +1306,7 @@ func register_static_configs() -> bool:
 	fief_recruitment_manager.set_appearance_config(appearance_config)
 	adventurer_recruitment_manager.set_appearance_config(appearance_config)
 	mercenary_manager.set_appearance_config(appearance_config)
+	village_caravan_manager.set_appearance_config(appearance_config)
 
 	_static_configs_registered = success
 	return success
@@ -1440,7 +1484,8 @@ func _wire_managers() -> void:
 		world_map_manager,
 		vision_manager,
 		unit_manager,
-		economy_config
+		economy_config,
+		appearance_config
 	)
 	village_caravan_manager.set_world_log_manager(world_log_manager)
 	diplomacy_manager.setup(

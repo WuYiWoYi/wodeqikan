@@ -606,6 +606,17 @@ func _test_town() -> void:
 
 	_check(town.get_citizen_count() == TownScene.CITIZEN_COUNT,
 		"生成市民 NPC 表现")
+	var citizen_visuals: Array = town.get_citizen_visuals()
+	if not citizen_visuals.is_empty():
+		var citizen_unit: UnitData = (citizen_visuals[0] as UnitVisual).unit_data
+		_check(
+			citizen_unit != null
+				and UnitAppearance.get_tabard_variant(citizen_unit) == "VILLAGER"
+				and not UnitAppearance.get_texture_path(
+					citizen_unit, "tabard_texture_path"
+				).is_empty(),
+			"城镇市民使用村民罩袍"
+		)
 	_check(town.find_child("TownMerchantVisual", true, false) != null,
 		"存在商人 NPC")
 	_check(town.find_child("TownSlaveTraderVisual", true, false) != null,
@@ -652,8 +663,48 @@ func _test_town() -> void:
 
 	# 接近商人 → 对话 → 打开现有市场。
 	town.set_player_position(TownScene.MERCHANT_POSITION + Vector2(0.0, 90.0))
+	var saved_house_id: String = _context.player_house_id
+	_context.player_house_id = ""
 	_check(town.try_talk_merchant(), "接近商人后打开对话")
 	_check(town.is_dialogue_open(), "商人对话已打开")
+	var merchant_text := town.find_child(
+		"SettlementDialogueTextLabel", true, false
+	) as Label
+	var merchant_identity := town.find_child(
+		"SettlementDialogueIdentityLabel", true, false
+	) as Label
+	var merchant_portrait := town.find_child(
+		"SettlementDialoguePortrait", true, false
+	) as EncounterPortrait
+	_check(
+		merchant_text != null and merchant_text.text == "你好，要买些什么吗",
+		"玩家家族不统治该镇时商人使用普通招呼"
+	)
+	_check(
+		merchant_identity != null
+			and merchant_identity.text == "%s的商人" % _town_data.display_name,
+		"商人对话显示身份介绍"
+	)
+	_check(
+		merchant_portrait != null and merchant_portrait.has_leader_visual(),
+		"商人对话显示当前 NPC 人物贴图"
+	)
+	_check(
+		merchant_portrait != null
+			and is_equal_approx(merchant_portrait.get_content_offset_y(), -100.0),
+		"商人对话人物贴图上移 40 像素"
+	)
+	if not _town_data.owner_house_id.is_empty():
+		_context.player_house_id = _town_data.owner_house_id
+		town.call("_close_dialogue")
+		_check(town.try_talk_merchant(), "统治家族可再次打开商人对话")
+		_check(
+			merchant_text != null
+				and merchant_text.text == "大人，我是%s的商人，有何吩咐"
+					% _town_data.display_name,
+			"玩家家族统治该镇时商人使用专属招呼"
+		)
+	_context.player_house_id = saved_house_id
 	town.call("_close_dialogue")
 	town.call("_open_market")
 	_check(town.is_market_open(), "商人打开城镇市场")
@@ -668,10 +719,62 @@ func _test_town() -> void:
 	await get_tree().process_frame
 	_check(not town.is_market_open(), "市场关闭后恢复场景")
 
+	# 铁匠对话：普通招呼、身份行与人物贴图；统治家族切换专属招呼。
+	town.set_player_position(TownScene.BLACKSMITH_POSITION + Vector2(0.0, 90.0))
+	_context.player_house_id = ""
+	_check(town.try_talk_blacksmith(), "接近铁匠后打开对话")
+	var smith_text := town.find_child(
+		"SettlementDialogueTextLabel", true, false
+	) as Label
+	var smith_identity := town.find_child(
+		"SettlementDialogueIdentityLabel", true, false
+	) as Label
+	var smith_portrait := town.find_child(
+		"SettlementDialoguePortrait", true, false
+	) as EncounterPortrait
+	_check(
+		smith_text != null and smith_text.text == "你好，来找我做什么",
+		"玩家家族不统治该镇时铁匠使用普通招呼"
+	)
+	_check(
+		smith_identity != null
+			and smith_identity.text == "%s的铁匠" % _town_data.display_name,
+		"铁匠对话显示身份介绍"
+	)
+	_check(
+		smith_portrait != null and smith_portrait.has_leader_visual(),
+		"铁匠对话显示当前 NPC 人物贴图"
+	)
+	_check(
+		smith_portrait != null
+			and is_equal_approx(smith_portrait.get_content_offset_y(), -100.0),
+		"铁匠对话人物贴图上移 40 像素"
+	)
+	if not _town_data.owner_house_id.is_empty():
+		_context.player_house_id = _town_data.owner_house_id
+		town.call("_close_dialogue")
+		_check(town.try_talk_blacksmith(), "统治家族可再次打开铁匠对话")
+		_check(
+			smith_text != null
+				and smith_text.text == "大人，我是%s的铁匠，有何吩咐"
+					% _town_data.display_name,
+			"玩家家族统治该镇时铁匠使用专属招呼"
+		)
+	_context.player_house_id = saved_house_id
+	town.call("_close_dialogue")
+
 	# 接近奴隶贩子 → 复用现有俘虏出售界面。
 	town.set_player_position(TownScene.SLAVE_TRADER_POSITION + Vector2(0.0, 90.0))
 	_check(town.try_talk_slave_trader(), "接近奴隶贩子后打开对话")
 	_check(town.is_dialogue_open(), "奴隶贩子对话已打开")
+	var slave_portrait := town.find_child(
+		"SettlementDialoguePortrait", true, false
+	) as EncounterPortrait
+	_check(
+		slave_portrait != null
+			and is_equal_approx(slave_portrait.get_content_offset_y(), -100.0),
+		"奴隶贩子对话人物贴图上移 40 像素"
+	)
 	town.call("_close_dialogue")
 	town.call("_open_slave_trade")
 	_check(town.is_slave_trade_open(), "奴隶贩子打开现有俘虏系统")

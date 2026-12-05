@@ -14,6 +14,9 @@ var kingdom_id: String = ""
 var kingdom_name: String = ""
 ## 主体民族名称（如“多拉曼人”）。只用于百科与叙事展示，不产生机制。
 var people_name: String = ""
+## 王国文化 ID（CultureDefinition.culture_id）。初始值跟随统治家族文化；
+## 只用于明确指定的展示位置，不参与外交、战争或天赋结算。
+var culture_id: String = ""
 var ruling_house_id: String = ""
 var king_noble_id: String = ""
 var vassal_house_ids: Array[String] = []
@@ -64,6 +67,7 @@ func to_dict() -> Dictionary:
 		"kingdom_id": kingdom_id,
 		"kingdom_name": kingdom_name,
 		"people_name": people_name,
+		"culture_id": culture_id,
 		"ruling_house_id": ruling_house_id,
 		"king_noble_id": king_noble_id,
 		"vassal_house_ids": vassal_house_ids.duplicate(),
@@ -82,6 +86,8 @@ static func from_dict(data: Dictionary) -> KingdomData:
 	kingdom.kingdom_name = str(data.get("kingdom_name", ""))
 	# 旧存档没有民族字段：保持为空，不伪造。
 	kingdom.people_name = str(data.get("people_name", ""))
+	# 旧存档没有文化字段：保持为空，由 WorldContext 按统治家族补齐一次。
+	kingdom.culture_id = str(data.get("culture_id", ""))
 	kingdom.ruling_house_id = str(data.get("ruling_house_id", ""))
 	kingdom.king_noble_id = str(data.get("king_noble_id", ""))
 	kingdom.kingdom_color = Color.from_string(

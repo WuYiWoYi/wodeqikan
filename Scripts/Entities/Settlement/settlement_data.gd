@@ -29,6 +29,9 @@ var parent_settlement_id: String = ""
 
 var world_position: Vector2 = Vector2.ZERO
 var faction_id: String = ""
+## 地点文化 ID（CultureDefinition.culture_id）。初始地图初始化时确定并持久化；
+## 不因领地所属家族或王国变化而重新计算。空字符串是合法状态。
+var culture_id: String = ""
 ## 地点旗帜/外观家族（持久化），与 FamilyRegistry.family_id 对齐。
 ## 政治归属以下方的 owner_house_id 为权威；family_id 只负责视觉身份。
 var family_id: String = ""
@@ -119,6 +122,10 @@ var noble_adventurer_spawned: bool = false
 ## 村庄头人的人物数据；只有村庄使用。头人是独立人物对象，不是地点本身。
 ## 由 SettlementManager.ensure_village_elders() 创建，百科/村庄场景只读取。
 var village_elder: VillageElderData = null
+## 城镇要人：商人与铁匠。只有城镇使用，由 SettlementManager.ensure_town_notables()
+## 创建一次并持久化；城镇场景与百科只读取姓名/文化，不重新随机。
+var town_merchant: SettlementNotableData = null
+var town_blacksmith: SettlementNotableData = null
 
 ## 城堡驻军单位 ID；驻军单位仍由 UnitManager 持有，current_party_id 为空。
 ## 这是驻军成员关系的唯一权威列表，只能通过 GarrisonManager 修改。
@@ -197,6 +204,7 @@ func to_dict() -> Dictionary:
 		"parent_settlement_id": parent_settlement_id,
 		"world_position": [world_position.x, world_position.y],
 		"faction_id": faction_id,
+		"culture_id": culture_id,
 		"family_id": family_id,
 		# 领地所有权只保存家族 ID；不再写出个人所有者字段。
 		"owner_house_id": owner_house_id,
@@ -238,6 +246,12 @@ func to_dict() -> Dictionary:
 		"village_elder": (
 			village_elder.to_dict() if village_elder != null else {}
 		),
+		"town_merchant": (
+			town_merchant.to_dict() if town_merchant != null else {}
+		),
+		"town_blacksmith": (
+			town_blacksmith.to_dict() if town_blacksmith != null else {}
+		),
 		"garrison_unit_ids": garrison_unit_ids.duplicate(),
 		"population_initialized": population_initialized,
 		"garrison_initialized": garrison_initialized,
@@ -258,6 +272,8 @@ static func from_dict(data: Dictionary) -> SettlementData:
 	settlement.parent_settlement_id = str(data.get("parent_settlement_id", ""))
 	settlement.world_position = _read_vector2(data.get("world_position", []))
 	settlement.faction_id = str(data.get("faction_id", ""))
+	# 旧存档没有文化字段：保持为空，由 WorldContext 按视觉家族配置补齐一次。
+	settlement.culture_id = str(data.get("culture_id", ""))
 	settlement.family_id = str(data.get("family_id", ""))
 	settlement.owner_house_id = str(data.get("owner_house_id", ""))
 	# 旧存档兼容：个人所有者只作为迁移输入，由 WorldContext 转成家族所有权。
@@ -394,6 +410,25 @@ static func from_dict(data: Dictionary) -> SettlementData:
 		var elder := VillageElderData.from_dict(elder_value as Dictionary)
 		if not elder.elder_id.is_empty():
 			settlement.village_elder = elder
+
+	# 旧存档没有城镇要人字段：保持 null，由 SettlementManager 读档后只补一次。
+	var merchant_value: Variant = data.get("town_merchant", {})
+	if merchant_value is Dictionary and not (merchant_value as Dictionary).is_empty():
+		var merchant := SettlementNotableData.from_dict(
+			merchant_value as Dictionary
+		)
+		merchant.role = SettlementNotableData.Role.MERCHANT
+		if not merchant.notable_id.is_empty():
+			settlement.town_merchant = merchant
+	var blacksmith_value: Variant = data.get("town_blacksmith", {})
+	if blacksmith_value is Dictionary \
+			and not (blacksmith_value as Dictionary).is_empty():
+		var blacksmith := SettlementNotableData.from_dict(
+			blacksmith_value as Dictionary
+		)
+		blacksmith.role = SettlementNotableData.Role.BLACKSMITH
+		if not blacksmith.notable_id.is_empty():
+			settlement.town_blacksmith = blacksmith
 
 	var specialty_values: Variant = data.get("village_specialty_item_ids", [])
 	if specialty_values is Array:

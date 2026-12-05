@@ -140,6 +140,23 @@ func _test_enemy_pursuit_dialogue() -> void:
 		portrait != null and portrait.has_leader_visual(),
 		"显示对方领袖角色头像/剪影"
 	)
+	_check(
+		portrait != null and portrait.is_half_body_preview(),
+		"遭遇对话领队头像使用半身像放大"
+	)
+	_check(
+		portrait != null
+			and is_equal_approx(portrait.get_content_offset_y(), -100.0),
+		"遭遇对话领队头像与小地图 NPC 贴图采用相同上移"
+	)
+	_check(
+		portrait != null and portrait.is_weapon_hidden(),
+		"遭遇对话领队头像隐藏武器"
+	)
+	_check(
+		portrait != null and portrait.is_mount_hidden(),
+		"遭遇对话领队头像隐藏马匹"
+	)
 	var name_label := panel.find_child(
 		"DialogueSpeakerLabel", true, false
 	) as Label
