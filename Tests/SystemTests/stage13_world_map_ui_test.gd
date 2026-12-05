@@ -375,6 +375,25 @@ func _test_multiple_settlements() -> void:
 	var per_row: int = standalone.get_per_row_count()
 	_check(standalone.get_banner_count() == 12, "旗帜条容纳全部停留部队")
 	_check(per_row > 1 and per_row < 12, "单行容量受限")
+	# 去除底色与描边后，旗帜排列间距保持原常量。
+	var first_rect := standalone.get_entry_rect(0)
+	var second_rect := standalone.get_entry_rect(1)
+	_check(
+		is_equal_approx(
+			second_rect.position.x - first_rect.end.x,
+			SettlementStationedBar.BANNER_GAP
+		),
+		"旗帜横向间距保持不变"
+	)
+	if per_row < 12:
+		var next_row_rect := standalone.get_entry_rect(per_row)
+		_check(
+			is_equal_approx(
+				next_row_rect.position.y - first_rect.end.y,
+				SettlementStationedBar.ROW_GAP
+			),
+			"旗帜换行间距保持不变"
+		)
 	_check(
 		standalone.size.y > SettlementStationedBar.BANNER_SIZE.y,
 		"超过单行容量后自动换行"

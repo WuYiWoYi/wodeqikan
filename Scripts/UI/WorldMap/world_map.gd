@@ -81,14 +81,12 @@ const STATIONED_BANNER_ICON_SIZE := Vector2(72.0, 72.0)
 ## 左上角驻军/村民身份标识：按 PNG 非透明主体缩放，避免透明留白造成偏移。
 const STATIONED_BADGE_SIZE := Vector2(24.0, 24.0)
 const STATIONED_BADGE_MARGIN := Vector2(3.0, 3.0)
-## 驻扎部队条目横向间距；与 80px 单格一起保证 4 格（338px）可放入内容区，
-## 并为滚动条预留宽度。
+## 驻扎部队条目横向间距；与 80px 单格一起保证 4 格（338px）可放入内容区。
 const STATIONED_ENTRY_SEPARATION: int = 6
 ## 建筑信息面板宽度：内容区约 360px，4 格一行后第 5 格自动换行。
 const SETTLEMENT_PANEL_SIZE := Vector2(400.0, 500.0)
-## 小分辨率下地点面板与左下角世界日志之间至少保留的间距。
+## 地点面板距离视口顶部的最小边距。
 const SETTLEMENT_PANEL_TOP_MARGIN: float = 56.0
-const SETTLEMENT_PANEL_LOG_GAP: float = 12.0
 const STATIONED_TOOLTIP_WIDTH: float = 320.0
 ## 建筑信息面板人口/繁荣度图标：按 PNG 非透明区域缩放到该方形尺寸，
 ## 避免画布透明留白导致图标主体视觉偏小。
@@ -187,8 +185,9 @@ const VALUE_FLASH_DECREASE_COLOR := Color(0.96, 0.38, 0.38)
 ## 面板与顶栏左侧重叠，但中央世界时间与右侧入口不受影响。
 const TOP_INFO_PANEL_OFFSET := Vector2(12.0, 6.0)
 ## 中上方时间控制按钮：世界时间/昼夜窗口正下方、暂停提示上方。
-const TIME_CONTROLS_TOP: float = 54.0
-const TIME_CONTROLS_HEIGHT: float = 30.0
+## 按钮增高时同步上移顶部，保持整组垂直中心不变。
+const TIME_CONTROLS_TOP: float = 52.0
+const TIME_CONTROLS_HEIGHT: float = 34.0
 const PAUSE_TIP_TOP: float = 90.0
 const PAUSE_TIP_HEIGHT: float = 30.0
 ## 顶栏正中的昼夜窗口边长；取顶栏内容高度（48 - 上下 6 边距）以保持正方形。
@@ -282,8 +281,7 @@ var _prisoner_sale_panel = null
 
 var _settlement_panel: PanelContainer = null
 ## 地点面板内部的两种内容视图：城镇信息与酒馆内容在同一窗口内切换。
-## 信息视图放在滚动容器内，窗口较矮时保持按钮可滚动到达。
-var _settlement_info_scroll: ScrollContainer = null
+## 信息视图直接占据面板内容区，面板按内容增高且不使用滚动条。
 var _settlement_info_view: VBoxContainer = null
 var _settlement_tavern_host: Control = null
 ## 地点名称上方的驻扎部队图标行；内容来自 WorldContext 只读查询。
@@ -638,6 +636,7 @@ func _input(event: InputEvent) -> void:
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT \
 				and _world_log_panel != null \
 				and _world_log_panel.is_collapsible() \
+				and _world_log_panel.is_interaction_enabled() \
 				and _world_log_panel.is_expanded() \
 				and not _world_log_panel.get_global_rect().has_point(
 					mouse_event.position
@@ -707,7 +706,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mouse_event := event as InputEventMouseButton
 		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT:
 			# 折叠日志只显示事件文本；点击文本区域展开完整面板，且不触发地图移动。
-			if _world_log_panel != null and _world_log_panel.is_collapsed() \
+			if _world_log_panel != null \
+					and _world_log_panel.is_interaction_enabled() \
+					and _world_log_panel.is_collapsed() \
 					and _world_log_panel.get_collapsed_interaction_rect().has_point(
 						mouse_event.position
 					):
@@ -2587,21 +2588,13 @@ func _build_settlement_panel() -> void:
 	margin.add_theme_constant_override("margin_bottom", 18)
 	_settlement_panel.add_child(margin)
 
-	# 信息内容可滚动：低分辨率下部队换行后，按钮仍可通过滚动到达，
-	# 不把面板撑出屏幕。横向禁用滚动，保持 4 格驻扎部队整齐排列。
-	_settlement_info_scroll = ScrollContainer.new()
-	_settlement_info_scroll.name = "SettlementInfoScroll"
-	_settlement_info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_settlement_info_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_settlement_info_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_settlement_info_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	margin.add_child(_settlement_info_scroll)
-
+	# 地点信息面板禁止任何滚动条：内容由面板高度完整承载，
+	# 内容增多时 `_layout_settlement_panel` 增高面板。
 	var column := VBoxContainer.new()
 	column.name = "SettlementInfoView"
 	column.add_theme_constant_override("separation", 10)
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_settlement_info_scroll.add_child(column)
+	margin.add_child(column)
 	_settlement_info_view = column
 
 	# 酒馆内容与城镇信息共用同一个 PanelContainer；切换时只改可见性，
@@ -2756,8 +2749,9 @@ func _build_settlement_panel() -> void:
 	column.add_child(leave_button)
 
 
-## 地点面板纵向定位：窗口较矮时上移，避免遮挡左下角世界日志。
-## 面板宽度不随窗口改变；高度取内容最小高度，超出可用区域时优先保证顶部可见。
+## 地点面板纵向定位：面板不使用滚动条，高度随内容增长，仅受视口高度约束。
+## 面板变高时可能覆盖左下角日志，但面板绘制在日志之上，且日志在面板
+## 打开期间不接收鼠标交互。
 func _layout_settlement_panel() -> void:
 	if _settlement_panel == null:
 		return
@@ -2766,23 +2760,17 @@ func _layout_settlement_panel() -> void:
 		return
 	var content_height: float = 0.0
 	if _settlement_info_view != null and _settlement_info_view.visible:
-		# 上下 MarginContainer 各 18px；内容超出可用高度时由滚动容器承接。
+		# 上下 MarginContainer 各 18px；内容由面板高度完整承载。
 		content_height = _settlement_info_view.get_combined_minimum_size().y + 36.0
-	var log_top: float = (
-		viewport_size.y
-		- WorldLogPanel.BOTTOM_MARGIN
-		- WorldLogPanel.COLLAPSED_MIN_HEIGHT
-		- SETTLEMENT_PANEL_LOG_GAP
-	)
+	# 正常内容高度优先完整展示；只有视口本身放不下时才约束到屏幕内。
 	var available_height: float = maxf(
-		240.0, log_top - SETTLEMENT_PANEL_TOP_MARGIN
+		240.0, viewport_size.y - SETTLEMENT_PANEL_TOP_MARGIN * 2.0
 	)
 	var panel_height: float = minf(
 		maxf(SETTLEMENT_PANEL_SIZE.y, content_height),
 		available_height
 	)
 	var top: float = (viewport_size.y - panel_height) * 0.5
-	top = minf(top, log_top - panel_height)
 	top = maxf(top, SETTLEMENT_PANEL_TOP_MARGIN)
 	var center_y: float = viewport_size.y * 0.5
 	_settlement_panel.offset_top = top - center_y
@@ -2807,7 +2795,12 @@ func _apply_settlement_stat_icon(row: Control) -> void:
 
 
 func _on_settlement_panel_visibility_changed() -> void:
-	if _settlement_panel != null and not _settlement_panel.visible:
+	var open: bool = _settlement_panel != null and _settlement_panel.visible
+	if _world_log_panel != null:
+		# 地点信息面板打开期间，左下日志暂时不接收鼠标交互；
+		# 关闭面板后恢复原有展开/收起能力与日志内容。
+		_world_log_panel.set_interaction_enabled(not open)
+	if not open:
 		_hide_stationed_tooltip()
 		_hide_settlement_stat_tooltip()
 
@@ -3897,7 +3890,6 @@ func _on_settlement_tavern_pressed() -> void:
 		return
 	# 同一地点面板内切换内容：保留原窗口位置/尺寸与 ui_panel 暂停原因。
 	_settlement_info_view.visible = false
-	_settlement_info_scroll.visible = false
 	_settlement_tavern_host.visible = true
 	_tavern_panel.visible = true
 	_layout_settlement_panel()
@@ -3922,8 +3914,6 @@ func _show_settlement_info_view() -> void:
 	_hide_settlement_stat_tooltip()
 	if _settlement_tavern_host != null:
 		_settlement_tavern_host.visible = false
-	if _settlement_info_scroll != null:
-		_settlement_info_scroll.visible = true
 	if _settlement_info_view != null:
 		_settlement_info_view.visible = true
 	_layout_settlement_panel()
@@ -4049,6 +4039,9 @@ func _build_battle_summary_panel() -> void:
 func _build_world_log_panel() -> void:
 	_world_log_panel = WorldLogPanel.new()
 	_ui_root.add_child(_world_log_panel)
+	# 日志置于 UI 根节点最底层：地点面板增高后与之重叠时，
+	# 面板始终绘制在日志之上，日志也不会抢占地点的鼠标输入。
+	_ui_root.move_child(_world_log_panel, 0)
 	_world_log_panel.setup(_context.world_log_manager)
 	# 大地图默认只显示最新事件文本；点击展开完整历史。
 	_world_log_panel.set_collapsible(true)
@@ -5201,9 +5194,11 @@ func _refresh_settlement_info(settlement: SettlementData) -> void:
 	_settlement_population_label.text = "%d 户（%+d）" % [
 		settlement.households, settlement.household_daily_change
 	]
-	_settlement_prosperity_label.text = _format_prosperity_with_change(
-		settlement.prosperity, settlement.prosperity_daily_change
-	)
+	# 繁荣度与户数一致：始终显示带符号的日变化预览，零变化显示“（+0）”。
+	_settlement_prosperity_label.text = "%s（%s）" % [
+		_format_prosperity_with_change(settlement.prosperity, 0.0),
+		_format_signed_prosperity_delta(settlement.prosperity_daily_change),
+	]
 	var is_village: bool = (
 		settlement.settlement_type == SettlementData.SettlementType.VILLAGE
 	)
@@ -5674,7 +5669,7 @@ func _make_stationed_entry(entry: Dictionary) -> Control:
 	count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	count_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	count_label.add_theme_font_size_override("font_size", 13)
+	count_label.add_theme_font_size_override("font_size", 15)
 	count_label.add_theme_color_override("font_color", Color.WHITE)
 	count_label.add_theme_color_override(
 		"font_outline_color", Color(0.0, 0.0, 0.0, 0.95)
@@ -5684,8 +5679,9 @@ func _make_stationed_entry(entry: Dictionary) -> Control:
 	count_label.anchor_top = 1.0
 	count_label.anchor_right = 1.0
 	count_label.anchor_bottom = 1.0
-	count_label.offset_left = -34.0
-	count_label.offset_top = -20.0
+	# 字号增大后同步扩展右下角文本区域，保持贴边且不裁切数字。
+	count_label.offset_left = -40.0
+	count_label.offset_top = -24.0
 	count_label.offset_right = -4.0
 	count_label.offset_bottom = -2.0
 	content.add_child(count_label)
@@ -7243,16 +7239,17 @@ func _update_top_info() -> void:
 	var fodder_total: int = int(supply_status.get("fodder_count", 0))
 	var daily_food: int = int(supply_status.get("daily_bread_consumption", 0))
 	var daily_fodder: int = int(supply_status.get("daily_fodder_consumption", 0))
+	# 图标已区分资源类型，左上角只显示库存与可维持天数，不再重复文字前缀。
 	_set_dynamic_value(
 		_food_label,
 		"FoodLabel",
-		"食物：%d（%s）" % [food_total, _supply_days_text(food_total, daily_food)],
+		"%d（%s）" % [food_total, _supply_days_text(food_total, daily_food)],
 		float(food_total)
 	)
 	_set_dynamic_value(
 		_fodder_label,
 		"FodderLabel",
-		"草料：%d（%s）" % [
+		"%d（%s）" % [
 			fodder_total, _supply_days_text(fodder_total, daily_fodder)
 		],
 		float(fodder_total)
@@ -7741,8 +7738,9 @@ func _make_button(text: String, node_name: String) -> Button:
 ## 避免在 1280 宽度下挤压中间时间区域。
 func _make_top_bar_button(text: String, node_name: String) -> Button:
 	var button := _make_button(text, node_name)
-	button.custom_minimum_size = Vector2(52.0, 30.0)
-	button.add_theme_font_size_override("font_size", 13)
+	# 顶栏功能入口与时间控制共用：略放大按钮与字号，保持文字比例协调。
+	button.custom_minimum_size = Vector2(64.0, 34.0)
+	button.add_theme_font_size_override("font_size", 14)
 	return button
 
 

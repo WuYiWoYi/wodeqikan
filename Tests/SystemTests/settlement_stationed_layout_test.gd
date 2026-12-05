@@ -76,12 +76,37 @@ func _run() -> void:
 			and panel_rect.end.y <= viewport_size.y + 0.5,
 		"加宽后的地点面板完整位于 1280×720 屏幕内"
 	)
+	var info_view := _map.find_child("SettlementInfoView", true, false) as Control
+	_check(
+		info_view != null
+		and info_view.find_children(
+			"*", "ScrollContainer", true, false
+		).is_empty(),
+		"地点信息视图不含任何滚动条"
+	)
+	_check(
+		info_view != null
+		and _panel.get_global_rect().encloses(info_view.get_global_rect()),
+		"地点信息完整位于面板内，无裁切或溢出"
+	)
+	var world_log := _map.call("get_world_log_panel") as WorldLogPanel
+	_check(
+		world_log != null and not world_log.is_interaction_enabled(),
+		"地点面板打开期间日志不响应鼠标交互"
+	)
 
 	await _check_entry_count(1)
 	await _check_entry_count(3)
 	await _check_entry_count(4)
 	await _check_entry_count(5)
 	await _check_entry_count(6)
+
+	_panel.visible = false
+	await get_tree().process_frame
+	_check(
+		world_log != null and world_log.is_interaction_enabled(),
+		"关闭地点面板后日志恢复鼠标交互"
+	)
 
 
 func _check_entry_count(count: int) -> void:
@@ -151,10 +176,17 @@ func _check_entry_count(count: int) -> void:
 		"%d 支部队时地点面板仍完整位于屏幕内" % count
 	)
 	var log_panel := _map.find_child("WorldLogPanel", true, false) as Control
-	if log_panel != null:
+	if log_panel != null and panel_rect.intersects(log_panel.get_global_rect()):
+		# 面板不使用滚动条，内容多时允许与日志重叠；重叠时必须由面板
+		# 绘制在日志之上，且日志暂不响应交互，避免遮挡面板操作。
 		_check(
-			not panel_rect.intersects(log_panel.get_global_rect()),
-			"%d 支部队时地点面板不遮挡世界日志" % count
+			_panel.get_index() > log_panel.get_index(),
+			"%d 支部队时重叠区域由地点面板绘制在日志之上" % count
+		)
+		var world_log := log_panel as WorldLogPanel
+		_check(
+			world_log != null and not world_log.is_interaction_enabled(),
+			"%d 支部队时日志不拦截地点面板交互" % count
 		)
 
 

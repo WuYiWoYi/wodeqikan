@@ -157,6 +157,46 @@ func _test_time_centered() -> void:
 				<= pause_tip.get_global_rect().position.x,
 		"左上角状态面板不与居中时间控制/暂停提示重叠"
 	)
+	# 三个时间按钮放大后仍保持原垂直中心（原 30 高、顶部 54）。
+	_check(
+		absf(controls_rect.get_center().y - 69.0) <= 0.5,
+		"时间控制按钮组保持原垂直居中位置（中心 y=%.1f）"
+			% controls_rect.get_center().y
+	)
+	for node_name: String in ["PauseButton", "SpeedOneButton", "SpeedTwoButton"]:
+		var time_button := _map.find_child(node_name, true, false) as Button
+		_check(
+			time_button != null
+				and time_button.custom_minimum_size.x >= 64.0
+				and time_button.custom_minimum_size.y >= 34.0,
+			"%s 尺寸已增大" % node_name
+		)
+	# 右上角功能入口同步放大，且彼此不重叠、不超出视口。
+	var previous_end: float = -INF
+	for node_name: String in [
+		"EventCenterButton", "PartyButton", "FamilyButton", "KingdomButton",
+		"InventoryButton", "EncyclopediaButton", "SettingsButton",
+	]:
+		var top_button := _map.find_child(node_name, true, false) as Button
+		_check(
+			top_button != null
+				and top_button.custom_minimum_size.x >= 64.0
+				and top_button.custom_minimum_size.y >= 34.0,
+			"右上角 %s 尺寸已增大" % node_name
+		)
+		if top_button == null:
+			continue
+		var button_rect := top_button.get_global_rect()
+		_check(
+			button_rect.position.x >= previous_end - 0.5,
+			"右上角 %s 不与前一按钮重叠" % node_name
+		)
+		_check(
+			button_rect.end.x <= _map.get_viewport_rect().size.x + 0.5
+				and button_rect.size.x > 0.0 and button_rect.size.y > 0.0,
+			"右上角 %s 完整显示且不被裁切" % node_name
+		)
+		previous_end = button_rect.end.x
 
 	# 1280 宽度：紧凑状态图标仍不与居中窗口/时间控制重叠。
 	get_window().size = Vector2i(1280, 720)
@@ -743,12 +783,12 @@ func _test_food_and_fodder_display_and_tooltip() -> void:
 		"daily_fodder_consumption", 0
 	))
 	_check(
-		food_label.text == _expected_supply_text("食物", food_total, daily_food),
+		food_label.text == _expected_supply_text(food_total, daily_food),
 		"食物显示真实库存与预计可维持天数"
 	)
 	_check(
 		fodder_label.text == _expected_supply_text(
-			"草料", int(status.get("fodder_count", 0)), daily_fodder
+			int(status.get("fodder_count", 0)), daily_fodder
 		),
 		"草料显示真实库存与预计可维持天数"
 	)
@@ -761,9 +801,7 @@ func _test_food_and_fodder_display_and_tooltip() -> void:
 	_context.player_profile.add_item("bread", 5)
 	await get_tree().process_frame
 	_check(
-		food_label.text == _expected_supply_text(
-			"食物", food_total + 5, daily_food
-		),
+		food_label.text == _expected_supply_text(food_total + 5, daily_food),
 		"背包食物变化后库存与天数实时刷新"
 	)
 	_context.player_profile.remove_item("bread", 5)
@@ -772,7 +810,7 @@ func _test_food_and_fodder_display_and_tooltip() -> void:
 	await get_tree().process_frame
 	_check(
 		fodder_label.text == _expected_supply_text(
-			"草料", int(status.get("fodder_count", 0)) + 5, daily_fodder
+			int(status.get("fodder_count", 0)) + 5, daily_fodder
 		),
 		"草料库存变化后库存与天数实时刷新"
 	)
@@ -1139,12 +1177,13 @@ func _find_settlement(display_name: String) -> SettlementData:
 
 
 ## 与大地图左上角显示保持一致：库存 + 预计可维持天数（零消耗不限制）。
-func _expected_supply_text(prefix: String, total: int, daily: int) -> String:
+func _expected_supply_text(total: int, daily: int) -> String:
 	var days_text: String = "不受当前消耗限制"
 	if daily > 0:
 		days_text = "0天" if total <= 0 \
 			else "%d天" % int(floor(float(total) / float(daily)))
-	return "%s：%d（%s）" % [prefix, total, days_text]
+	# 资源类型由图标区分，左上角数值前不再显示“食物：”“草料：”前缀。
+	return "%d（%s）" % [total, days_text]
 
 
 func _check(condition: bool, message: String) -> void:

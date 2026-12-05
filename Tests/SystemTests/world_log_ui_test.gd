@@ -224,6 +224,61 @@ func _run() -> void:
 	_context.world_log_manager.clear()
 	_check(_map.call("get_world_log_entry_count") == 0, "管理器清空后日志数据为空")
 
+	await _test_settlement_panel_locks_log(panel)
+
+
+## 地点信息面板打开期间，日志不响应鼠标交互；关闭后恢复。
+func _test_settlement_panel_locks_log(panel: PanelContainer) -> void:
+	var settlements := _context.settlement_manager.get_all_settlements()
+	if settlements.is_empty():
+		return
+	var log_panel := panel as WorldLogPanel
+	_map.set("_player_party", _player)
+	_map.call("_open_settlement", settlements[0])
+	await get_tree().process_frame
+	_check(
+		log_panel != null and not log_panel.is_interaction_enabled(),
+		"地点面板打开期间日志关闭鼠标交互"
+	)
+	_check(
+		not bool(_map.call("is_world_log_expanded")),
+		"地点面板打开期间日志保持原折叠状态"
+	)
+
+	_map.call("collapse_world_log")
+	await get_tree().process_frame
+	var inside := InputEventMouseButton.new()
+	inside.button_index = MOUSE_BUTTON_LEFT
+	inside.pressed = true
+	inside.position = log_panel.get_collapsed_interaction_rect().get_center()
+	_map.call("_unhandled_input", inside)
+	_check(
+		not bool(_map.call("is_world_log_expanded")),
+		"地点面板打开期间点击日志文本不展开"
+	)
+
+	_map.call("expand_world_log")
+	var outside := InputEventMouseButton.new()
+	outside.button_index = MOUSE_BUTTON_LEFT
+	outside.pressed = true
+	outside.position = Vector2(5.0, 5.0)
+	_map.call("_input", outside)
+	_check(
+		bool(_map.call("is_world_log_expanded")),
+		"地点面板打开期间点击外部不折叠日志"
+	)
+
+	var settlement_panel := _map.find_child(
+		"SettlementPanel", true, false
+	) as Control
+	if settlement_panel != null:
+		settlement_panel.visible = false
+		await get_tree().process_frame
+	_check(
+		log_panel != null and log_panel.is_interaction_enabled(),
+		"关闭地点面板后日志恢复鼠标交互"
+	)
+
 
 ## 折叠/展开交互：点击文本展开，点击其他区域折叠；数据持续更新不改变状态。
 func _test_collapse_interaction(

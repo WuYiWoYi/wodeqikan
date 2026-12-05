@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="IdentityVisualConfig" load_steps=7 format=3]
+[gd_resource type="Resource" script_class="IdentityVisualConfig" load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Config/identity_visual_config.gd" id="1_visual"]
 [ext_resource type="Texture2D" path="res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI身份选择标签贴图/UI_多拉曼文化.png" id="2_doraman"]
@@ -6,13 +6,15 @@
 [ext_resource type="Texture2D" path="res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI身份选择标签贴图/UI_洛里斯文化.png" id="4_lorris"]
 [ext_resource type="Texture2D" path="res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI身份选择标签贴图/UI_身份选择_埃克托家族次子.png" id="5_ektor"]
 [ext_resource type="Texture2D" path="res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI身份选择标签贴图/UI_身份选择_丁达尼家族骑士.png" id="6_dindani"]
+[ext_resource type="Texture2D" path="res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI身份选择标签贴图/UI_蒙卡文化.png" id="7_mongka"]
 
 [resource]
 script = ExtResource("1_visual")
 culture_textures = {
 "CULTURE_BUGIDO": ExtResource("3_bugido"),
 "CULTURE_DORAMAN": ExtResource("2_doraman"),
-"CULTURE_LORRIS": ExtResource("4_lorris")
+"CULTURE_LORRIS": ExtResource("4_lorris"),
+"CULTURE_MONGKA": ExtResource("7_mongka")
 }
 identity_textures = {
 "IDENTITY_DINDANI_KNIGHT": ExtResource("6_dindani"),

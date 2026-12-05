@@ -230,6 +230,26 @@ func _test_world_map_panel() -> void:
 		),
 		"面板显示繁荣度"
 	)
+	# 繁荣度与户数一致：始终附带带符号日变化预览，零变化也显示“（+0）”。
+	var prosperity_delta: float = _player_village.prosperity_daily_change
+	var expected_delta_text: String = "+0"
+	if not is_zero_approx(prosperity_delta):
+		expected_delta_text = (
+			"%+d" % int(roundi(prosperity_delta))
+			if is_zero_approx(prosperity_delta - roundf(prosperity_delta))
+			else "%+.1f" % prosperity_delta
+		)
+	_check(
+		prosperity_label != null
+		and prosperity_label.text.ends_with("（%s）" % expected_delta_text),
+		"繁荣度显示日变化预览"
+	)
+	_check(
+		str(_map.call("_format_signed_prosperity_delta", 5.0)) == "+5"
+			and str(_map.call("_format_signed_prosperity_delta", -3.0)) == "-3"
+			and str(_map.call("_format_signed_prosperity_delta", 0.0)) == "+0",
+		"繁荣度变化预览支持正增长、负增长与零变化"
+	)
 	_check(
 		tax_label != null and tax_label.text.contains(
 			GoldUtils.format(_player_village.tax_income_per_day)

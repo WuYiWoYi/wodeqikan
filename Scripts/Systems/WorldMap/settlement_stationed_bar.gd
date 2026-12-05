@@ -14,9 +14,7 @@ const BANNER_GAP: float = 4.0
 const ROW_GAP: float = 4.0
 ## 单行最大宽度；超出后自动换行。
 const MAX_ROW_WIDTH: float = 200.0
-const BACK_COLOR: Color = Color(0.05, 0.06, 0.08, 0.72)
-const BORDER_COLOR: Color = Color(0.86, 0.82, 0.70, 0.85)
-## 旗帜在单个徽章内的留白，保证边框可见。
+## 旗帜在单个徽章内的留白；只影响贴图缩放，不绘制底色或描边。
 const FLAG_INSET: float = 3.0
 
 ## 每个条目：{ party_id: String, texture: Texture2D, texture_path: String, color: Color }。
@@ -128,11 +126,8 @@ func _draw() -> void:
 		var entry: Dictionary = _entries[index]
 		var rect := get_entry_rect(index)
 
-		draw_rect(rect, BACK_COLOR, true)
-		var frame_color := entry.get("color", BORDER_COLOR) as Color
-		frame_color.a = 0.9
-		draw_rect(rect, frame_color, false, 1.0)
-
+		# 只绘制旗帜 PNG 本身：不画底板、不画阵营色描边，
+		# 让 PNG 的 Alpha 透明区域真正透出地图与建筑。
 		var texture := entry.get("texture") as Texture2D
 		if texture == null:
 			continue

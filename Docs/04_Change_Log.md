@@ -6,6 +6,54 @@
 
 ---
 
+## 2026-12-05 · 大地图按钮放大、驻留旗帜去底色描边与人数文本放大
+
+### 变更
+
+- **顶栏按钮**：`_make_top_bar_button()` 由 52×30 / 字号 13 调整为 64×34 / 字号 14，同时作用于暂停、1x、2x 与右上角事件/部队/家族/王国/背包/百科/设置入口；时间控制组顶部 54→52、高度 30→34，保持整组垂直中心 y=69 不变。
+- **驻留旗帜**：`SettlementStationedBar` 移除 `BACK_COLOR` 底色矩形与按阵营主色绘制的 `BORDER_COLOR` 描边，只绘制旗帜 PNG 本身；`BANNER_SIZE`、`BANNER_GAP`、`ROW_GAP` 与 `FLAG_INSET` 不变，排列顺序/位置/间距保持原样。
+- **PNG 透明通道**：运行时检查巴夫勒、村民通用、测试玩家三张 48×48 旗帜均为 RGBA，透明像素 Alpha=0（1224/2304），无色块填充；`.import` 为无损压缩、非预乘 Alpha，链路无需修改资源或导入设置。
+- **人数文本**：定居点面板驻扎条目右下角 `StationedCount` 字号 13→15，文本区域向左上扩展（left -40、top -24），保持右下角锚定与完整显示。
+
+### 验证
+
+- 实际运行并通过：`main_map_info_test`（时间按钮/右上角 7 个入口尺寸、不重叠、不裁切、时间组垂直中心 69、1280 仍居中）、`villager_settlement_station_test`（人数文本字号与右下角锚定）。
+- `stage13_world_map_ui_test` 新增的“旗帜横向间距/换行间距保持不变”通过；该测试仍失败于既有 HEAD 断言“圆形徽章绘制中心位于控件内”，与本次改动无关（见 Current_Status 已有记录）。
+
+---
+
+## 2026-12-05 · 大地图定居点面板去滚动条、日志交互锁定与资源/繁荣度显示
+
+### 变更
+
+- **地点信息面板**：移除 `SettlementInfoScroll`，`SettlementInfoView` 直接占据面板内容区；`_layout_settlement_panel()` 按内容最小高度增高面板，仅在视口放不下时约束到屏幕内。面板增高后允许与左下角日志重叠，但日志在 UI 根节点中位于面板之下。
+- **日志交互**：地点面板打开期间调用 `WorldLogPanel.set_interaction_enabled(false)`，并在地图层跳过日志展开/收起判定；关闭面板后恢复。日志内容、折叠状态与正常显示逻辑不变。
+- **左上角资源**：食物/草料标签去掉“食物：”“草料：”前缀，保留图标、库存与可维持天数。
+- **繁荣度预览**：地点面板繁荣度改为 `当前值（±N）`，复用 `_format_signed_prosperity_delta()`；零变化固定显示 `（+0）`，户数预览不变。
+
+### 验证
+
+- 实际运行并通过：`settlement_stationed_layout_test`（无滚动条、面板增高、与日志重叠时面板在上且日志不拦截交互、关闭后恢复）、`world_log_ui_test`（面板打开期间点击不展开/不折叠、关闭后恢复）、`main_map_info_test`（食物/草料无前缀且数值同步）、`fief_adventurer_ui_test`（繁荣度预览与正/负/零格式）。
+
+---
+
+## 2026-12-05 · 文化选择配图迁移到选项按钮
+
+### 变更
+
+- **文化详情**：移除 `CultureDetailVisualFrame` / `CultureDetailVisualTexture` 及 `_refresh_detail_visual()` 显示逻辑，文化描述区改为占满详情面板宽度；文化名称、介绍与天赋列表不变。
+- **文化选项按钮**：与身份按钮共用 `_make_option_button()` 图文混排，每个文化按钮左侧显示对应文化的 40×40 配图（`TextureRegionUtils.get_square_icon_texture()`）；无配图时使用透明占位，按钮高度与文字起点保持一致。
+- **贴图映射**：`Data/Identity/identity_visual_config.tres` 补齐 `CULTURE_MONGKA` → `UI_蒙卡文化.png`；蒙卡文化仍 `enabled=false`，不新增文化选项。
+- **文档与测试**：更新身份选择系统文档；`identity_selection_ui_test` 改为校验文化按钮配图逐像素一致、文化详情无放大配图，并校验四个文化映射。
+
+### 验证
+
+- 实际运行并通过 `Tests/SystemTests/identity_selection_ui_test.tscn`（配置/映射、文化按钮 40×40 配图、文化详情无放大配图、悬浮/点击/确认/三级退回、最终 ID 传递与进入 WorldMap）。
+- 运行 `Tests/_debug/identity_select_probe.tscn` 并检查文化页与身份页截图：文化配图位于按钮左侧且与文字垂直居中，详情页无旧配图残留，身份页保持原样。
+- `godot --headless --import` 无脚本解析错误。
+
+---
+
 ## 2026-12-05 · 显示设置、地点面板 4 支部队布局与身份配图迁移
 
 ### 变更

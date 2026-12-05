@@ -557,6 +557,18 @@ func _check_villager_appearance_and_badges() -> void:
 			and garrison_badge.size == Vector2(24.0, 24.0),
 		"驻军条目左上角标识与右下角人数同时存在且尺寸固定"
 	)
+	var garrison_count := garrison_panel.find_child(
+		"StationedCount", true, false
+	) as Label
+	_check(
+		garrison_count != null
+			and garrison_count.get_theme_font_size("font_size") >= 15
+			and garrison_count.anchor_left == 1.0
+			and garrison_count.anchor_top == 1.0
+			and garrison_count.anchor_right == 1.0
+			and garrison_count.anchor_bottom == 1.0,
+		"右下角人数文本字号增大且保持右下角锚定"
+	)
 	var villager_panel := _map.call("_make_stationed_entry", {
 		"kind": "party", "party_id": "villager_badge_probe",
 		"is_villager": true, "count": 8, "name": "村民队伍",

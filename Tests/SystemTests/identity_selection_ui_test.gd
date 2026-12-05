@@ -73,7 +73,15 @@ func _run() -> void:
 
 	_check(doraman.button_pressed, "默认选中第一个文化：多拉曼人")
 	_check(_label("CultureDetailTitle").text == "多拉曼人", "左侧默认展示多拉曼人")
-	_check_culture_visual("UI_多拉曼文化.png")
+	_check(
+		_node("CultureDetailVisualFrame") == null,
+		"文化详情页不再保留右下角放大配图"
+	)
+	_check_culture_option_icon(
+		"CultureOption_CULTURE_DORAMAN", "UI_多拉曼文化.png"
+	)
+	_check_culture_option_icon("CultureOption_CULTURE_BUGIDO", "UI_布吉多文化.png")
+	_check_culture_option_icon("CultureOption_CULTURE_LORRIS", "UI_洛里斯文化.png")
 	_check(
 		_label("CultureDescriptionLabel").text.contains("天生的冒险者"),
 		"左侧展示多拉曼文化背景"
@@ -108,11 +116,9 @@ func _run() -> void:
 	)
 	_check(doraman.button_pressed and not bugido.button_pressed, "悬浮不改变已选文化")
 	_check_route("多拉曼人", "身份：待选择")
-	_check_culture_visual("UI_布吉多文化.png")
 	bugido.mouse_exited.emit()
 	await get_tree().process_frame
 	_check(_label("CultureDetailTitle").text == "多拉曼人", "悬浮离开后恢复已选文化")
-	_check_culture_visual("UI_多拉曼文化.png")
 
 	# 点击只选定，不跳转。
 	bugido.pressed.emit()
@@ -366,11 +372,12 @@ func _check_catalog() -> void:
 	_check(visuals != null, "详情贴图映射配置可加载")
 	if visuals != null:
 		for culture_id: String in [
-			"CULTURE_DORAMAN", "CULTURE_BUGIDO", "CULTURE_LORRIS"
+			"CULTURE_DORAMAN", "CULTURE_BUGIDO", "CULTURE_LORRIS",
+			"CULTURE_MONGKA"
 		]:
 			_check(
 				visuals.get_culture_texture(culture_id) != null,
-				"文化 %s 配置了详情贴图" % culture_id
+				"文化 %s 配置了按钮配图" % culture_id
 			)
 		_check(
 			visuals.get_identity_texture("IDENTITY_EKTOR_SECOND_SON") != null,
@@ -490,73 +497,42 @@ func _check_page(page_name: String) -> void:
 	)
 
 
-func _check_culture_visual(expected_texture_file: String) -> void:
-	var texture_rect := _node("CultureDetailVisualTexture") as TextureRect
-	var frame := _node("CultureDetailVisualFrame") as PanelContainer
-	var scroll := _node("CultureDetailScroll") as ScrollContainer
-	var bonus := _node("CultureBonusPanel") as PanelContainer
-	_check(
-		texture_rect != null and frame != null
-			and scroll != null and bonus != null,
-		"文化详情贴图节点存在"
-	)
-	if texture_rect == null or frame == null \
-			or scroll == null or bonus == null:
+## 文化按钮配图：与文化配置映射的贴图逐像素一致；空字符串表示该文化暂无配图。
+func _check_culture_option_icon(
+	button_name: String, expected_texture_file: String
+) -> void:
+	var button := _button(button_name)
+	_check(button != null, "文化按钮存在：%s" % button_name)
+	if button == null:
 		return
-	_check(texture_rect.texture != null, "文化详情展示贴图")
+	_check(button.icon != null, "文化按钮预留左侧配图槽位")
+	if button.icon == null:
+		return
 	_check(
-		texture_rect.texture != null
-			and texture_rect.texture.resource_path.contains(expected_texture_file),
-		"文化详情贴图与选项一致：%s" % expected_texture_file
+		button.icon.get_size() == Vector2(40.0, 40.0),
+		"文化按钮配图为统一 40×40 方形槽位"
 	)
 	_check(
-		frame.visible and texture_rect.visible,
-		"有贴图时显示整块立绘区域"
+		button.icon_alignment == HORIZONTAL_ALIGNMENT_LEFT,
+		"文化按钮配图位于文字左侧"
 	)
-	_check(
-		_node("CultureDetailVisualPlaceholder") == null,
-		"立绘区域不再创建占位文本"
+	var used_size: Vector2i = button.icon.get_image().get_used_rect().size
+	if expected_texture_file.is_empty():
+		_check(used_size == Vector2i.ZERO, "缺失配图的文化保持透明空槽位")
+		return
+	_check(used_size != Vector2i.ZERO, "已有配图的文化显示图片")
+	var source_path: String = (
+		"res://art/我的骑砍临时美术/正式美术_其他/UI美术/UI身份选择标签贴图/"
+		+ expected_texture_file
 	)
+	var source := load(source_path) as Texture2D
+	_check(source != null, "文化配图资源存在：%s" % expected_texture_file)
+	if source == null:
+		return
+	var expected := TextureRegionUtils.get_square_icon_texture(source, 40)
 	_check(
-		texture_rect.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED,
-		"贴图保持原始宽高比"
-	)
-	_check(
-		texture_rect.expand_mode == TextureRect.EXPAND_IGNORE_SIZE,
-		"贴图按可用展示区域缩放"
-	)
-	_check_visual_frame_style(frame)
-	var frame_rect: Rect2 = frame.get_global_rect()
-	var bonus_rect: Rect2 = bonus.get_global_rect()
-	_check(
-		frame_rect.end.y <= bonus_rect.position.y + 0.5,
-		"贴图位于加成栏上方"
-	)
-	_check(
-		scroll.get_global_rect().end.x <= frame_rect.position.x + 0.5,
-		"描述文本区域不与贴图重叠"
-	)
-	_check(
-		frame_rect.position.x > scroll.get_global_rect().position.x,
-		"贴图靠描述区右侧"
-	)
-
-
-## 立绘展示区域从 132×168 放大到约 198×252（约 1.5 倍）。
-func _check_visual_frame_style(frame: PanelContainer) -> void:
-	var style: StyleBox = frame.get_theme_stylebox("panel")
-	_check(
-		style is StyleBoxEmpty,
-		"立绘区域没有背景底色与边框"
-	)
-	var frame_rect: Rect2 = frame.get_global_rect()
-	_check(
-		frame_rect.size.x >= 190.0,
-		"立绘展示宽度约扩大 1.5 倍：%.0f" % frame_rect.size.x
-	)
-	_check(
-		frame_rect.size.y >= 150.0,
-		"立绘展示高度约扩大 1.5 倍：%.0f" % frame_rect.size.y
+		button.icon.get_image().get_data() == expected.get_image().get_data(),
+		"按钮配图与文化对应：%s" % expected_texture_file
 	)
 
 

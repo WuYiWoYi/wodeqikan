@@ -263,6 +263,7 @@ WorldSimulation 更新 PartyData.world_position
   - `ScrollContainer` 支持历史记录滚动；
   - 新事件通过 `entry_added` 自动刷新并滚动到最新。
 - 面板与滚动区域使用 `MOUSE_FILTER_PASS`，日志文本不拦截输入，不影响地图点击和移动。
+- 左侧地点信息面板打开期间，日志通过 `set_interaction_enabled(false)` 整体关闭鼠标交互，并跳过地图层对日志的展开/收起判定；关闭地点面板后恢复原有交互，日志内容与折叠状态逻辑不变。
 - 大地图默认折叠：折叠态显示最近 10 条日志文本，点击任一日志文本展开完整面板；折叠高度按实际条数动态计算。详细规则见 [World_Log_System.md](World_Log_System.md) 4.1。
 - 详细事件来源、上限与存档恢复见 [World_Log_System.md](World_Log_System.md)。
 
@@ -340,8 +341,8 @@ WorldSimulation 更新 PartyData.world_position
 | 地点类型标签 | 读取 `SettlementData.culture_id`：有文化时显示“多拉曼文化的城镇”等；空文化回退为“城镇/城堡/村庄” |
 | `SettlementOwnerLabel` | 归属领主显示名；无主时显示“无主” |
 | `SettlementFamilyLabel` | 家族显示名 |
-| `SettlementPopulationRow` / `SettlementPopulationLabel` | 人口图标 + `X 户`；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
-| `SettlementProsperityRow` / `SettlementProsperityLabel` | 繁荣度图标 + 数值；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
+| `SettlementPopulationRow` / `SettlementPopulationLabel` | 人口图标 + `X 户（±N）`；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
+| `SettlementProsperityRow` / `SettlementProsperityLabel` | 繁荣度图标 + `当前值（±N）`；日变化始终显示带符号预览，零变化固定为 `（+0）`；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
 | `SettlementTaxLabel` | `tax_income_per_day`（统一由 `TaxCalculator` 按繁荣度计算）；城镇面板隐藏，村庄/城堡保留 |
 | `SettlementFiefLabel` | 采邑储备/上限与补充状态；城镇/村庄隐藏，城堡沿用“不适用” |
 | `SettlementRecruitStatusLabel` | 上次征召结果或失败原因 |
@@ -811,7 +812,7 @@ WorldSimulation 更新 PartyData.world_position
 ### 16.2 地点下方停留部队旗帜条
 
 - `SettlementStationedBar` 位于地点名称层，按地点独立创建、独立显隐。
-- 每支停留部队显示一个家族旗帜徽章，**不绘制圆形底盘**；多个旗帜从左到右排列，单行超过 `MAX_ROW_WIDTH` 后自动换行并居中。
+- 每支停留部队只绘制旗帜 PNG 本身，**不绘制圆形底盘、底色矩形或阵营色描边**；PNG 的 Alpha 透明区域保持透明。多个旗帜从左到右排列，单行超过 `MAX_ROW_WIDTH` 后自动换行并居中，排列间距仍为 `BANNER_GAP` / `ROW_GAP`。
 - 停留判定只看**当前世界坐标**与建筑距离（`WorldMapManager.PARTY_SETTLEMENT_RADIUS`），不看移动目标；移动中、战斗中、无成员或不可用部队不算停留。`WorldMapManager.get_party_settlement_id()` 是与追踪失效共用的权威判定。
 - 停留部队从大地图普通圆形标记中隐藏，旗帜条出现；离开范围、解散、转移、被摧毁或恢复可移动后，圆形标记恢复、旗帜条对应条目移除。
 - 村民队伍与玩家/NPC 领主共用同一套停留判定与旗帜条，但“成功进入”以村民管理器的权威驻留阶段为准：`VillageCaravanManager._begin_stay()` 只有真实抵达目标建筑后才把 `caravan_phase` 置为 `TRADING`，`_tick_returning()` 只有真实返村后才置为 `AT_VILLAGE`。因此前往途中、抵达但尚未进入、遇敌离开时仍显示普通图标且不生成旗帜；只有以下两种情况才隐藏普通图标并在建筑下方显示驻留旗帜：① `TRADING` 且所在建筑等于 `caravan_target_settlement_id`；② `AT_VILLAGE` 且所在建筑等于 `party.village_id`。该判定同时要求未移动、未参战、成员非空。新世界初始位置在村庄外围野外，不满足任何建筑判定半径，因此初始显示普通图标。
@@ -819,7 +820,7 @@ WorldSimulation 更新 PartyData.world_position
 - **旗帜来源**：村民不使用独立货车图案或家族旗帜。全体村民队伍统一使用 `art/正式人物美术/村民相关美术/村民通用旗帜.png`；移动图标与驻留旗帜使用同一面通用旗帜。底座色与敌我外圈仍按所属村庄当前所有者家族/王国政治关系显示，但不改变旗帜。村庄视觉家族或政治归属变化时由 `EventBus.settlement_ownership_changed` 刷新该村村民队伍图标的底色、外圈与通用旗帜，驻留旗帜按条目签名在下一帧重建。
 - 驻军旗帜条同时受玩家观测范围限制：以玩家 `world_position` 为圆心、`get_observation_radius()` 为半径，建筑在范围外时隐藏旗帜条，建筑图标与地点数据不受影响；DEBUG 全图视野开启时覆盖该限制。判定复用 `is_world_position_in_observation()`，不维护第二套半径，也不每帧重建旗帜节点。
 - 多支部队按 `party_id` 稳定排序，保证旗帜顺序可复现；排序只作用于真正停留的少数部队，不对全部部队做全量排序；不同地点的旗帜条互不合并。
-- 旗帜纹理：村民队伍固定取 `WorldMap.VILLAGER_BANNER_PATH`；其他部队优先取 `PartyData.banner_texture_path`，否则回退家族旗帜；缺失纹理时回退为颜色/默认图形。
+- 旗帜纹理：村民队伍固定取 `WorldMap.VILLAGER_BANNER_PATH`；其他部队优先取 `PartyData.banner_texture_path`，否则回退家族旗帜；缺失纹理时该条目不绘制内容，也不绘制底色或描边。
 - 只读表现层：`WorldMap` 每帧根据 `PartyManager` 与 `BattleManager` 数据重建条目，不修改权威部队状态。
 - **性能（2026-12-04）**：`WorldMapManager.get_party_settlement_id()` 使用以 `SettlementManager.get_revision()` 为失效条件的空间网格，只检查部队所在格与相邻格，避免每帧对全部部队 × 全部地点做距离遍历；地点坐标创建后不变，新增/删除/读档时版本号递增并惰性重建。地点名称底板的最小尺寸校正降为每 30 帧一次，特产图标路径在地点标签重建时缓存；`PartyIcon` 到达目标位置后不再每帧写 `position`，减少无意义的变换更新与 Y 排序。驻军旗帜与鼠标悬浮仍按原有语义工作。
 
@@ -840,9 +841,9 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 16.5 建筑信息面板驻扎部队 Panel 与 ALT 提示（2026-12-03）
 
-- 地点名称上方每支驻扎部队使用独立 `PanelContainer`，统一 80×80、近似正方形；士兵角色贴图按 152×152 绘制，水平居中并净上移 34px（上移 60px、下移 30px 后再上移 4px），由 `StationedContent.clip_contents` 裁剪为 80×80 的中央部分，超出部分不绘制到边框外；旗帜/通用图标为 72×72 居中且不位移。人数固定在 Panel 右下角。`HFlowContainer` 自动换行，不压缩任何 Panel；地点面板宽度 400，内容区可在一行排列 4 支（80 + 6 间距），第 5 支起自动换行。`EncounterPortrait.configure_preview()` 按士兵贴图尺寸同步缩放角色组合，保持宽高比例。
+- 地点名称上方每支驻扎部队使用独立 `PanelContainer`，统一 80×80、近似正方形；士兵角色贴图按 152×152 绘制，水平居中并净上移 34px（上移 60px、下移 30px 后再上移 4px），由 `StationedContent.clip_contents` 裁剪为 80×80 的中央部分，超出部分不绘制到边框外；旗帜/通用图标为 72×72 居中且不位移。人数固定在 Panel 右下角，字号 15、带深色描边，数字区域向右下贴边扩展以避免裁切。`HFlowContainer` 自动换行，不压缩任何 Panel；地点面板宽度 400，内容区可在一行排列 4 支（80 + 6 间距），第 5 支起自动换行。`EncounterPortrait.configure_preview()` 按士兵贴图尺寸同步缩放角色组合，保持宽高比例。
 - **身份标识（2026-12-05）**：实际登记为该地点驻军的条目（`get_stationed_troop_entries()` 的 `kind = "garrison"`）在左上角显示 `UI_驻军标识.png`；真实 `PartyKind.VILLAGER` 的停留村民队伍（条目字段 `is_villager = true`）显示 `UI_村民标识.png`。普通停留部队两种标识都不显示。标识按 PNG 非透明区域裁切后等比放入 24×24 方框，位于左上角 3px 内边距处，与右下角人数互不重叠；不根据停留地点、停留状态或家族推断身份。
-- **低分辨率适配**：地点面板内容放入纵向 `ScrollContainer`；窗口较矮或部队换行导致内容超过可用高度时，面板高度限制在顶部边距与世界日志上方，按钮可滚动到达，不把面板撑出屏幕或遮挡左下角世界日志。
+- **面板高度与滚动条（2026-12-05）**：地点信息视图（`SettlementInfoView`）禁止使用任何垂直/水平滚动条，不通过隐藏滚动条或禁用交互规避；内容直接占据面板内容区，`_layout_settlement_panel()` 按内容最小高度增高面板，只有视口本身放不下时才约束到屏幕内。酒馆等同一窗口内的其他内容视图保持原状。面板增高后允许与左下角世界日志区域重叠，但日志在 UI 根节点中位于面板之下，且面板打开期间日志不接收鼠标交互，因此不会遮挡面板内容或拦截面板操作。
 - 城堡驻军使用城堡所属家族旗帜（优先 `owner_house_id` 对应家族，缺失时回退 `SettlementData.family_id`）；不再使用城堡建筑美术。旗帜资源缺失时使用项目现有通用家族旗帜，最后才回退通用部队图标。
 - NPC 领主/玩家/其他个人部队使用真实 `PartyData.leader_unit_id` 对应 `UnitVisual` 肖像；找不到有效单位时回退家族旗帜。
 - 普通悬浮显示名称、类型与当前人数；驻军额外显示所属城堡与家族。按住 ALT 立即切换为步兵/远程/骑兵人数，松开立即恢复普通提示，无需鼠标重新移入。
@@ -863,12 +864,12 @@ WorldSimulation 更新 PartyData.world_position
 
 - 顶栏内容分为 `TopBarLeft`、`TopBarCenter`、`TopBarRight` 三个锚定区域。
 - `DayNightClock` 固定在顶栏精确水平中心（36×36）；`WorldTimeLabel` 位于 `TopBarCenter` 内、右对齐并紧贴昼夜窗口左侧，左右区域新增内容不会推离中心。
-- 左侧 `TopBarLeft` 在同一横行显示七项“图标 + 数值”：`PlayerHpLabel`（生命值）、`PlayerPrestigeLabel`（声望）、`MoneyLabel`（金币）、`PartySpeedLabel`（移速）、`FoodLabel`（面包）、`FodderLabel`（草料）、`PartySizeLabel`（部队人数）；右侧保留暂停/1x/2x/事件/部队/家族/背包/百科/保存/主菜单。
+- 左侧 `TopBarLeft` 在同一横行显示七项“图标 + 数值”：`PlayerHpLabel`（生命值）、`PlayerPrestigeLabel`（声望）、`MoneyLabel`（金币）、`PartySpeedLabel`（移速）、`FoodLabel`（面包）、`FodderLabel`（草料）、`PartySizeLabel`（部队人数）；右侧保留事件、部队、家族、王国、背包、百科、设置入口；暂停/1x/2x 独立位于世界时间下方并整体水平居中。
 - 不再创建顶栏下方的 `PlayerInfoPanel` 或第二列；所有状态项直接属于 `TopBarLeft` 的 `HBoxContainer`，与顶栏同高。`PlayerHpLabel` 节点名保持不变，数据源仍是真实 `UnitData`。
 - 每个条目由 `<标签名>Entry` 容器、`<标签名>Icon` 与 `<标签名>` 数值标签组成。视口宽度 ≥1700 时图标 40×40、字号 15；窄屏自动压缩为 30×30、字号 12，并同步缩小条目间距，保证 1280 宽度下仍为单行且不与居中时间或右侧入口重叠。
-- 数值不再带“金币：/部队移速：/部队人数：”文字前缀，只显示数量。食物与草料例外：按需求显示“食物：100（3天）”/“草料：100（5天）”，括号内为按当前库存与实际每日消耗计算的整数天数。
+- 数值不再带“金币：/部队移速：/部队人数：/食物：/草料：”文字前缀，只显示数量；食物与草料依靠现有物品图标区分，格式为“100（3天）”，括号内为按当前库存与实际每日消耗计算的整数天数。
 - 食物/草料天数只做展示换算：`daily <= 0` 显示“不受当前消耗限制”，`库存 <= 0` 显示“0天”，其余为 `floor(库存 / 每日消耗)` 天；消耗量仍取 `SupplyManager.get_status()`，UI 不另写经济公式。
-- 顶栏入口使用紧凑尺寸（52×30、字号 13），在 1280 宽度下不与中间时间区域重叠。
+- 顶栏功能入口与暂停/1x/2x 按钮统一为 64×34、字号 14；时间按钮组顶部同步上移 2px，保持原垂直中心。1280 宽度下右侧入口仍不与居中时间区域重叠。
 - 视口宽度小于 1400 时，居中时间文本降到字号 11；时间与倍率文本保持完整。视口尺寸变化通过 `size_changed` 立即重排。
 
 ### 18.2 金币、移速与部队人数实时显示
