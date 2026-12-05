@@ -449,7 +449,7 @@ func _create_label() -> void:
 	_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_name_label.theme = UiTheme.create()
-	_name_label.add_theme_font_size_override("font_size", 11)
+	_name_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(11))
 	_name_label.add_theme_color_override("font_color", Color.WHITE)
 	_name_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
 	_name_label.add_theme_constant_override("shadow_offset_x", 1)

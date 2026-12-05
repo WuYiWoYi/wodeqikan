@@ -495,7 +495,7 @@ func _build_formation_markers() -> void:
 			marker.mouse_filter = Control.MOUSE_FILTER_STOP
 			marker.custom_minimum_size = MARKER_SIZE
 			marker.size = MARKER_SIZE
-			marker.add_theme_font_size_override("font_size", 11)
+			marker.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(11))
 			marker.add_theme_color_override(
 				"font_color",
 				Color("#9fd4ff") if side_index == _player_side else Color("#ff9d92")

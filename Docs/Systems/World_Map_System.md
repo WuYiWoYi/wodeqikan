@@ -36,7 +36,7 @@
 
 新世界尺寸为 7780×6615（`WorldContext.DEFAULT_WORLD_SIZE`），由 `Data/WorldMap/world_map_definition.tres` 的参考尺寸 1556×1323 按 `reference_scale = 5` 推导。地图几何、地点参考坐标、道路与山脉全部保存在该 Resource 中；`WorldMapDefinition` 只做参考坐标 → 世界坐标换算，不保存运行时状态。旧存档的 `world_size`（如 5000×3000）继续按存档值读取，尺寸与定义不一致时不启用新地形，回退为矩形边界与直线移动（见第 20 节）。
 
-摄像机支持跟随、方向键/WASD 平移和滚轮缩放（0.35x–1.75x）；缩放只改变表现层，数据坐标不变。上下限统一由 `WorldMap.CAMERA_ZOOM_MIN/MAX` 维护，滚轮与右侧缩放指示条共用同一范围。1920×1080 下默认缩放为 1.5x；UI 位于 CanvasLayer，不受相机缩放影响。
+摄像机支持跟随、方向键/WASD 平移和滚轮缩放（0.4x–1.4x）；缩放只改变表现层，数据坐标不变。上下限统一由 `WorldMap.CAMERA_ZOOM_MIN/MAX` 维护，滚轮与右侧缩放指示条共用同一范围。1920×1080 下默认缩放为 1.2x；UI 位于 CanvasLayer，不受相机缩放影响。
 
 ## 3. 部队移动
 
@@ -646,7 +646,7 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 11.7 圆形几何一致性与图集 UV 陷阱（2026-11-27 修复）
 
-- 圆形主体、黑色描边、玩家外圈与悬浮白色描边全部在 `PartyIcon` 的局部坐标中用 `draw_circle` / `draw_arc` 绘制；相机缩放由 `_set_camera_zoom()` 始终设置 `Vector2(z, z)`，`WorldEntities` 与图标节点没有附加缩放，因此 0.35x / 1x / 1.75x 下均保持正圆且同心。
+- 圆形主体、黑色描边、玩家外圈与悬浮白色描边全部在 `PartyIcon` 的局部坐标中用 `draw_circle` / `draw_arc` 绘制；相机缩放由 `_set_camera_zoom()` 始终设置 `Vector2(z, z)`，`WorldEntities` 与图标节点没有附加缩放，因此 0.4x / 1x / 1.4x 下均保持正圆且同心。
 - 旗帜遮罩使用 `map_flag_circle.gdshader` 的 `use_local_circle` 模式：`vertex()` 通过 `varying vec2 local_position` 传入画布局部像素坐标，`fragment()` 按 `circle_center = (0, 0)` 与 `circle_radius = get_flag_clip_radius() / sprite.scale` 裁剪。遮罩与主体/描边共用同一圆心和半径基准，与旗帜宽高比、父节点缩放无关。
 - 根因：`TextureRegion.get_trimmed_texture()` 返回 `AtlasTexture`；canvas shader 的 `UV` 是**整张图集**坐标（实测旗帜图集归一化范围约 u=0.188–0.813、v=0.125–0.875），不是有效贴图的 0–1。旧实现直接按 `UV - 0.5` 计算圆形遮罩，把遮罩拉伸成椭圆并放大到约 52×43 世界像素，覆盖黑色描边并溢出圆形标记。修复后旗帜严格限制在半径 16.25 的正圆内。
 - shader 保留原 UV 模式（默认 `use_local_circle = false`）供地点家族徽章等既有调用；本次未修改建筑徽章（KI546）。
@@ -1107,7 +1107,7 @@ WorldSimulation 更新 PartyData.world_position
 - 视野状态项图标使用 `UI_视野.png`；普通悬浮显示「视野范围：总计」，按住左 Alt 显示「基本视野 / 斥候加成 / 总计视野范围」，与地图实际判断共用同一 breakdown。
 - 鼠标悬浮视野状态项时，`VisionRadiusIndicator` 在世界坐标中以玩家部队为圆心绘制白色圆形描边；半径取 `get_observation_radius()`，圆心每帧跟随玩家位置。移出后隐藏，不影响地图点击与其他交互。
 - 描边线宽按相机缩放换算（屏幕约 1.5 像素，略细于原 2 像素），相机移动/缩放时保持清晰；DEBUG 全图视野只覆盖可见性判断，不改变圆形边界的真实半径。
-- 大地图 UI 布局（2026-12-03）：世界时间/昼夜窗口保留在顶栏；暂停/1x/2x 移至世界时间正下方并整体水平居中；「已暂停」提示位于按钮下方；右上角保存/主菜单合并为「设置」，设置弹窗提供游戏设置、保存、保存并且退出、不保存并且退出，支持 ESC 开关，游戏设置进入独立场景 `Scenes/Settings/game_settings.tscn`。
+- 大地图 UI 布局（2026-12-05）：世界时间/昼夜窗口保留在顶栏；暂停/1x/2x 移至世界时间正下方并整体水平居中；「已暂停」提示位于按钮下方；右上角保存/主菜单合并为「设置」，设置弹窗提供游戏设置、保存、保存并且退回主菜单、保存并且退出、不保存并且退出、返回游戏，支持 ESC 开关，游戏设置进入独立场景 `Scenes/Settings/game_settings.tscn`。其中「保存并且退回主菜单」复用 `GameManager.save_game()`，仅在写盘成功后调用 `GameManager.enter_main_menu()`；「返回游戏」只关闭设置弹窗并释放暂停，不保存、不重载场景。
 
 ### 22.4 视野外交互限制（2026-12-04）
 

@@ -1012,7 +1012,7 @@ func _style_option_button(button: Button) -> void:
 	button.add_theme_color_override("font_pressed_color", GOLD)
 	button.add_theme_color_override("font_hover_pressed_color", GOLD)
 	button.add_theme_color_override("font_disabled_color", TEXT_DISABLED)
-	button.add_theme_font_size_override("font_size", 19)
+	button.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(19))
 
 
 func _style_primary_button(button: Button) -> void:
@@ -1033,7 +1033,7 @@ func _style_primary_button(button: Button) -> void:
 
 func _style_secondary_button(button: Button) -> void:
 	_style_option_button(button)
-	button.add_theme_font_size_override("font_size", 17)
+	button.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(17))
 	button.add_theme_stylebox_override(
 		"normal", _make_button_style(Color(0.08, 0.11, 0.15, 0.7), Color("#3b4654"), 1)
 	)
@@ -1071,7 +1071,7 @@ func _set_full_rect(control: Control) -> void:
 func _make_label(text: String, font_size: int) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(font_size))
 	return label
 
 

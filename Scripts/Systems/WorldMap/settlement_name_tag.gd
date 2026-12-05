@@ -327,7 +327,7 @@ func _create_contents(
 	_name_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_name_label.theme = UiTheme.create()
-	_name_label.add_theme_font_size_override("font_size", 17)
+	_name_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(17))
 	_name_label.add_theme_color_override("font_color", Color("#f3ead6"))
 	_name_label.add_theme_color_override(
 		"font_shadow_color", Color(0.0, 0.0, 0.0, 0.85)

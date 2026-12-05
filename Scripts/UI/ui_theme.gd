@@ -18,6 +18,14 @@ static func create() -> Theme:
 		"Noto Sans",
 	])
 	theme.default_font = font
-	theme.default_font_size = 16
+	theme.default_font_size = scaled_font_size(16)
 	_cached_theme = theme
 	return _cached_theme
+
+
+## 全游戏统一字号缩放：小号文字 +1，其余 +2。
+## 采用加法而非比例缩放，保持标题、正文、辅助说明之间的既有层级。
+static func scaled_font_size(base_size: int) -> int:
+	if base_size <= 0:
+		return base_size
+	return base_size + (1 if base_size <= 12 else 2)

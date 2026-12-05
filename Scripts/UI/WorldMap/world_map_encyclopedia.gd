@@ -30,6 +30,26 @@ const PEOPLE_LIST_PORTRAIT_OFFSET_Y: float = -40.0
 const PEOPLE_DETAIL_PORTRAIT_OFFSET_Y: float = -80.0
 ## 城镇商人沿用城镇场景的纯色罩袍外观，避免为头像单独修改场景角色。
 const MERCHANT_TABARD_COLOR: String = "#b5892f"
+## 无家族普通 NPC 使用村民通用旗帜，不读取家族或地点所有权推断旗帜。
+const VILLAGER_BANNER_PATH: String = \
+	"res://art/正式人物美术/村民相关美术/村民通用旗帜.png"
+const UI_ICON_DIR: String = \
+	"res://art/我的骑砍临时美术/正式美术_其他/UI美术/"
+const RANK_KNIGHT_ICON_PATH: String = UI_ICON_DIR + "UI_骑士爵位.png"
+const RANK_BARON_ICON_PATH: String = UI_ICON_DIR + "UI_男爵爵位.png"
+const RANK_DUKE_ICON_PATH: String = UI_ICON_DIR + "UI_公爵爵位.png"
+const NO_RANK_ICON_PATH: String = UI_ICON_DIR + "UI_无爵位.png"
+const NO_FAMILY_TEXT: String = "无所属家族"
+const NO_RANK_TEXT: String = "无爵位"
+## 人物详情右侧身份信息图标统一 24×24，保证家族/文化/爵位垂直对齐。
+const DETAIL_INFO_ICON_SIZE: float = 24.0
+## 人物介绍预留区高度；当前为空，后续可直接填充长文本并自动换行。
+const PERSON_INTRO_MIN_HEIGHT: float = 96.0
+## 家族/文化/爵位三组之间的横向间距：在原有间距上再增加约 4 个半角空格。
+## 使用容器间距而非文本空格，保证不同字体、字号与分辨率下仍然整齐。
+const PERSON_IDENTITY_GROUP_GAP: int = 40
+## 三组信息在极窄窗口下换行时的行距，不影响正常宽度下的单行显示。
+const PERSON_IDENTITY_GROUP_ROW_GAP: int = 6
 
 const COLOR_SELECTED := Color(0.95, 0.78, 0.36)
 const COLOR_MUTED := Color(1.0, 1.0, 1.0, 0.7)
@@ -423,7 +443,7 @@ func _build_signature() -> String:
 			settlement.settlement_id, settlement.display_name,
 			int(settlement.settlement_type), settlement.owner_house_id,
 			settlement.family_id, settlement.culture_id,
-			settlement.population, settlement.prosperity,
+			settlement.households, settlement.prosperity,
 			GoldUtils.format(settlement.tax_income_per_day),
 			settlement.fief_recruitment_stock,
 		])
@@ -513,7 +533,7 @@ func _add_category_button(
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.custom_minimum_size = Vector2(0.0, 92.0)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.add_theme_font_size_override("font_size", 18)
+	button.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(18))
 	button.icon = _make_category_icon(icon_kind)
 	button.expand_icon = false
 	button.add_theme_constant_override("icon_max_width", 64)
@@ -1092,45 +1112,19 @@ func _build_person_detail(person_id: String) -> void:
 	var house := _house_for_noble(noble)
 	var kingdom := _kingdom_for_noble(noble)
 
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 12)
-	_active_list.add_child(header)
-	header.add_child(_make_noble_portrait(
-		noble, PEOPLE_DETAIL_PORTRAIT_SIZE, PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
-	))
-
-	var title_column := VBoxContainer.new()
-	title_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_column.add_theme_constant_override("separation", 4)
-	header.add_child(title_column)
-
-	var name_label := MapUiKitScript.make_label(noble.display_name, 24)
-	name_label.name = "EncyclopediaPersonDetailName"
-	title_column.add_child(name_label)
-	title_column.add_child(MapUiKitScript.make_label(
-		"%s · %s" % [
-			noble.get_rank_text(),
-			house.house_name if house != null else "无家族",
-		],
-		15
-	))
-	title_column.add_child(MapUiKitScript.make_label(
-		"所属王国：%s" % (kingdom.kingdom_name if kingdom != null else "独立"),
-		14
-	))
-
-	_add_label("基本信息", 18)
-	_add_label("名称：%s" % noble.display_name, 14)
-	_add_label("身份：贵族", 14)
-	_add_label("爵位：%s" % noble.get_rank_text(), 14)
-	_add_label("所属家族：%s" % (
-		house.house_name if house != null else "无家族"
-	), 14)
-	_add_label("所属王国：%s" % (
-		kingdom.kingdom_name if kingdom != null else "独立"
-	), 14)
-	_add_label("当前政治身份：%s" % _political_identity_text(noble), 14)
-	_add_culture_row("文化：", noble.culture_id)
+	_add_person_detail_header(
+		_make_noble_portrait(
+			noble, PEOPLE_DETAIL_PORTRAIT_SIZE, PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
+		),
+		noble.display_name,
+		_noble_relation_text(noble, house, kingdom),
+		_house_banner_texture(house),
+		house.house_name if house != null else NO_FAMILY_TEXT,
+		noble.culture_id,
+		noble.get_rank_text(),
+		_load_detail_icon(_noble_rank_icon_path(noble)),
+		"贵族"
+	)
 
 	_add_label("个人关系", 18)
 	_add_person_relation_section(noble.lord_id)
@@ -1175,59 +1169,30 @@ func _build_elder_detail(elder: VillageElderData) -> void:
 	var settlement := _settlement_for_elder(elder)
 	_title.text = "百科 · 人物：%s" % elder.display_name
 	_subtitle.text = "人物详情：村庄头人的身份、所属村庄与个人关系。"
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 12)
-	_active_list.add_child(header)
-	header.add_child(_make_villager_portrait(
-		elder.elder_id,
-		PEOPLE_DETAIL_PORTRAIT_SIZE,
-		PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
-	))
-
-	var title_column := VBoxContainer.new()
-	title_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_column.add_theme_constant_override("separation", 4)
-	header.add_child(title_column)
-	var name_label := MapUiKitScript.make_label(elder.display_name, 24)
-	name_label.name = "EncyclopediaPersonDetailName"
-	title_column.add_child(name_label)
-	title_column.add_child(MapUiKitScript.make_label("村庄头人", 15))
-	title_column.add_child(MapUiKitScript.make_label(
-		"所属村庄：%s" % (settlement.display_name if settlement != null else "未知"),
-		14
-	))
-
-	_add_label("基本信息", 18)
-	_add_label("名称：%s" % elder.display_name, 14)
-	_add_label("身份：村庄头人", 14)
-	_add_label("所属村庄：%s" % (
-		settlement.display_name if settlement != null else "未知"
-	), 14)
-	var elder_house := _house_for_elder(elder)
-	_add_label("所属家族：%s" % (
-		elder_house.house_name if elder_house != null else "无家族归属"
-	), 14)
 	var elder_culture: String = elder.culture_id
 	if elder_culture.is_empty() and settlement != null:
 		elder_culture = settlement.culture_id
-	_add_culture_row("文化：", elder_culture)
+	_add_person_detail_header(
+		_make_villager_portrait(
+			elder.elder_id,
+			PEOPLE_DETAIL_PORTRAIT_SIZE,
+			PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
+		),
+		elder.display_name,
+		_elder_relation_text(settlement),
+		_villager_banner_texture(),
+		NO_FAMILY_TEXT,
+		elder_culture,
+		NO_RANK_TEXT,
+		_load_detail_icon(NO_RANK_ICON_PATH),
+		"要人"
+	)
 
 	_add_label("个人关系", 18)
 	_add_person_relation_section(elder.elder_id)
 
-	_add_label("所属地点", 18)
-	if settlement != null:
-		var village_button := MapUiKitScript.make_button(
-			"查看村庄：%s" % settlement.display_name,
-			"EncyclopediaHeadmanVillage_%s" % settlement.settlement_id
-		)
-		village_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		village_button.pressed.connect(
-			_on_settlement_pressed.bind(settlement.settlement_id)
-		)
-		_active_list.add_child(village_button)
-	else:
-		_add_label("所属村庄数据缺失。", 13)
+	_add_label("所属关系", 18)
+	_add_settlement_relation_button(settlement, "村庄", "EncyclopediaHeadmanVillage")
 
 	_add_label("扩展信息（预留）", 18)
 	_add_label("头人历史、任务与社交玩法将在后续版本开放。", 13)
@@ -1237,57 +1202,254 @@ func _build_notable_detail(notable: SettlementNotableData) -> void:
 	var settlement := _settlement_for_notable(notable)
 	_title.text = "百科 · 人物：%s" % notable.display_name
 	_subtitle.text = "人物详情：城镇要人的身份、所属城镇与文化。"
-	var header := HBoxContainer.new()
-	header.add_theme_constant_override("separation", 12)
-	_active_list.add_child(header)
-	header.add_child(_make_notable_portrait(
-		notable,
-		PEOPLE_DETAIL_PORTRAIT_SIZE,
-		PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
-	))
-
-	var title_column := VBoxContainer.new()
-	title_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_column.add_theme_constant_override("separation", 4)
-	header.add_child(title_column)
-	var name_label := MapUiKitScript.make_label(notable.display_name, 24)
-	name_label.name = "EncyclopediaPersonDetailName"
-	title_column.add_child(name_label)
-	title_column.add_child(MapUiKitScript.make_label(
-		notable.get_role_text(), 15
-	))
-	title_column.add_child(MapUiKitScript.make_label(
-		"所属城镇：%s" % (settlement.display_name if settlement != null else "未知"),
-		14
-	))
-
-	_add_label("基本信息", 18)
-	_add_label("名称：%s" % notable.display_name, 14)
-	_add_label("身份：%s" % notable.get_role_text(), 14)
-	_add_label("所属城镇：%s" % (
-		settlement.display_name if settlement != null else "未知"
-	), 14)
 	var notable_culture: String = notable.culture_id
 	if notable_culture.is_empty() and settlement != null:
 		notable_culture = settlement.culture_id
-	_add_culture_row("文化：", notable_culture)
+	_add_person_detail_header(
+		_make_notable_portrait(
+			notable,
+			PEOPLE_DETAIL_PORTRAIT_SIZE,
+			PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
+		),
+		notable.display_name,
+		_notable_relation_text(notable, settlement),
+		_villager_banner_texture(),
+		NO_FAMILY_TEXT,
+		notable_culture,
+		NO_RANK_TEXT,
+		_load_detail_icon(NO_RANK_ICON_PATH),
+		"要人"
+	)
 
-	_add_label("所属地点", 18)
-	if settlement != null:
-		var town_button := MapUiKitScript.make_button(
-			"查看城镇：%s" % settlement.display_name,
-			"EncyclopediaNotableTown_%s" % settlement.settlement_id
-		)
-		town_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		town_button.pressed.connect(
-			_on_settlement_pressed.bind(settlement.settlement_id)
-		)
-		_active_list.add_child(town_button)
-	else:
-		_add_label("所属城镇数据缺失。", 13)
+	_add_label("所属关系", 18)
+	_add_settlement_relation_button(settlement, "城镇", "EncyclopediaNotableTown")
 
 	_add_label("扩展信息（预留）", 18)
 	_add_label("城镇要人的交易与锻造玩法将在后续版本开放。", 13)
+
+
+## 人物详情头图：左头像 + 右侧五行身份信息（姓名、所属关系、家族/文化/爵位、
+## 人物类型、介绍预留区）。只读取现有数据，不复制或修改人物字段。
+func _add_person_detail_header(
+	portrait: Control,
+	display_name: String,
+	relation_text: String,
+	family_texture: Texture2D,
+	family_text: String,
+	culture_id: String,
+	rank_text: String,
+	rank_texture: Texture2D,
+	person_type_text: String
+) -> void:
+	var header := HBoxContainer.new()
+	header.name = "EncyclopediaPersonDetailHeader"
+	header.add_theme_constant_override("separation", 16)
+	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_active_list.add_child(header)
+	header.add_child(portrait)
+
+	var info := VBoxContainer.new()
+	info.name = "EncyclopediaPersonDetailInfo"
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 8)
+	header.add_child(info)
+
+	var name_label := MapUiKitScript.make_label(display_name, 26)
+	name_label.name = "EncyclopediaPersonDetailName"
+	info.add_child(name_label)
+
+	var relation_label := MapUiKitScript.make_label(relation_text, 16)
+	relation_label.name = "EncyclopediaPersonRelationText"
+	info.add_child(relation_label)
+
+	_add_person_identity_row(
+		info, family_texture, family_text, culture_id, rank_text, rank_texture
+	)
+
+	var type_label := MapUiKitScript.make_label(
+		"人物类型：%s" % person_type_text, 15
+	)
+	type_label.name = "EncyclopediaPersonType"
+	info.add_child(type_label)
+
+	var intro := MapUiKitScript.make_label("", 15)
+	intro.name = "EncyclopediaPersonIntro"
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.custom_minimum_size = Vector2(0.0, PERSON_INTRO_MIN_HEIGHT)
+	info.add_child(intro)
+
+
+## 第三行：家族 / 文化 / 爵位三组信息同一行排列，由容器自适应名称长度。
+## 三组之间使用固定容器间距，宽度不足时自动换行，避免内容溢出或被裁切。
+func _add_person_identity_row(
+	parent: VBoxContainer,
+	family_texture: Texture2D,
+	family_text: String,
+	culture_id: String,
+	rank_text: String,
+	rank_texture: Texture2D
+) -> void:
+	var row := HFlowContainer.new()
+	row.name = "EncyclopediaPersonIdentityRow"
+	row.add_theme_constant_override("h_separation", PERSON_IDENTITY_GROUP_GAP)
+	row.add_theme_constant_override("v_separation", PERSON_IDENTITY_GROUP_ROW_GAP)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(row)
+
+	var culture := CultureCatalogScript.shared()
+	var culture_texture: Texture2D = culture.get_ui_texture(culture_id)
+	var culture_name: String = culture.get_short_name(culture_id)
+	if culture_name.is_empty():
+		culture_name = "未知文化"
+
+	row.add_child(_make_identity_chip("家族：", family_texture, family_text))
+	row.add_child(_make_identity_chip("文化：", culture_texture, culture_name))
+	row.add_child(_make_identity_chip("爵位：", rank_texture, rank_text))
+
+
+func _make_identity_chip(
+	prefix: String, texture: Texture2D, value_text: String
+) -> Control:
+	var chip := HBoxContainer.new()
+	chip.add_theme_constant_override("separation", 4)
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chip.add_child(MapUiKitScript.make_label(prefix, 14))
+	if texture != null:
+		var icon := TextureRect.new()
+		icon.name = "Icon"
+		icon.texture = TextureRegion.get_square_icon_texture(
+			texture, int(DETAIL_INFO_ICON_SIZE)
+		)
+		icon.custom_minimum_size = Vector2(
+			DETAIL_INFO_ICON_SIZE, DETAIL_INFO_ICON_SIZE
+		)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.add_child(icon)
+	chip.add_child(MapUiKitScript.make_label(value_text, 14))
+	return chip
+
+
+## 第二行所属关系：国王优先，其次王国封臣，再按独立家族领袖/成员判断。
+func _noble_relation_text(
+	noble: NobleData, house: HouseData, kingdom: KingdomData
+) -> String:
+	if noble.is_king:
+		return "%s的国王" % kingdom.kingdom_name \
+			if kingdom != null else "无王国归属"
+	if kingdom != null:
+		return "%s的封臣" % kingdom.kingdom_name
+	if house == null:
+		return NO_FAMILY_TEXT
+	var is_leader: bool = noble.is_house_leader \
+		or house.leader_noble_id == noble.lord_id
+	# 运行时家族名通常已含“家族”后缀，避免显示为“XX家族家族的领袖”。
+	var house_label: String = house.house_name
+	if not house_label.ends_with("家族"):
+		house_label += "家族"
+	return "%s的%s" % [house_label, "领袖" if is_leader else "成员"]
+
+
+## 村庄头人第二行：优先显示当前所属村庄；村庄数据缺失时不虚构地名。
+func _elder_relation_text(settlement: SettlementData) -> String:
+	if settlement != null and not settlement.display_name.strip_edges().is_empty():
+		return "%s的头人" % settlement.display_name
+	return "村庄头人"
+
+
+## 城镇要人第二行：按真实职业显示“城镇名 + 商人/铁匠”；
+## 城镇数据缺失时回退到职业称谓，不虚构地点名称。
+func _notable_relation_text(
+	notable: SettlementNotableData, settlement: SettlementData
+) -> String:
+	var role_text: String = "商人"
+	if notable != null and not notable.is_merchant():
+		role_text = "铁匠"
+	if settlement != null and not settlement.display_name.strip_edges().is_empty():
+		return "%s的%s" % [settlement.display_name, role_text]
+	return "城镇" + role_text
+
+
+## 非贵族要人的所属关系按钮：位置与样式沿用贵族“所属家族”按钮，
+## 左侧旗帜读取定居点当前 owner family，点击目标仍是定居点百科词条。
+func _add_settlement_relation_button(
+	settlement: SettlementData, place_label: String, node_prefix: String
+) -> void:
+	if settlement == null:
+		_add_label("所属%s数据缺失。" % place_label, 13)
+		return
+	var button := MapUiKitScript.make_button(
+		"%s · 所属%s" % [settlement.display_name, place_label],
+		"%s_%s" % [node_prefix, settlement.settlement_id]
+	)
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_apply_settlement_owner_icon(button, settlement)
+	button.pressed.connect(_on_settlement_pressed.bind(settlement.settlement_id))
+	_active_list.add_child(button)
+
+
+## 按钮旗帜数据源：只读取定居点的当前 owner_house_id，不缓存人物初始化时的旗帜。
+## owner family 无效时使用村民通用旗帜；仍无资源则不添加图标。
+func _apply_settlement_owner_icon(
+	button: Button, settlement: SettlementData
+) -> void:
+	var texture := _settlement_owner_icon_texture(settlement)
+	if texture == null:
+		return
+	button.icon = texture
+	button.expand_icon = false
+	button.add_theme_constant_override("icon_max_width", 28)
+	button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+
+func _settlement_owner_icon_texture(settlement: SettlementData) -> Texture2D:
+	var house: HouseData = null
+	if settlement != null and not settlement.owner_house_id.is_empty() \
+			and _context != null and _context.house_manager != null:
+		house = _context.house_manager.get_house(settlement.owner_house_id)
+	var texture := _house_icon_texture(house)
+	if texture != null:
+		return texture
+	var banner := _villager_banner_texture()
+	if banner == null:
+		return null
+	return TextureRegion.get_square_icon_texture(banner, 28)
+
+
+## 有家族时读取家族旗帜；无家族或配置缺失时使用村民通用旗帜。
+func _house_banner_texture(house: HouseData) -> Texture2D:
+	if house != null and _context != null and _context.family_registry != null:
+		var family := _context.family_registry.get_config(house.banner_id)
+		if family != null and not family.banner_texture_path.is_empty() \
+				and ResourceLoader.exists(family.banner_texture_path):
+			return load(family.banner_texture_path) as Texture2D
+	return _villager_banner_texture()
+
+
+func _villager_banner_texture() -> Texture2D:
+	return _load_detail_icon(VILLAGER_BANNER_PATH)
+
+
+func _load_detail_icon(path: String) -> Texture2D:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	return load(path) as Texture2D
+
+
+func _noble_rank_icon_path(noble: NobleData) -> String:
+	if noble == null:
+		return NO_RANK_ICON_PATH
+	match noble.rank:
+		NobleData.Rank.DUKE:
+			return RANK_DUKE_ICON_PATH
+		NobleData.Rank.BARON:
+			return RANK_BARON_ICON_PATH
+		_:
+			return RANK_KNIGHT_ICON_PATH
 
 
 func _add_person_relation_section(person_id: String) -> void:
@@ -1852,21 +2014,6 @@ func _house_settlements(house: HouseData) -> Array[SettlementData]:
 	if house == null or _context == null or _context.house_manager == null:
 		return []
 	return _context.house_manager.get_house_settlements(house.house_id)
-
-
-func _political_identity_text(noble: NobleData) -> String:
-	if noble == null:
-		return "无"
-	var markers: Array[String] = []
-	if noble.is_king:
-		markers.append("国王")
-	if noble.is_house_leader:
-		markers.append("家族领袖")
-	if markers.is_empty():
-		markers.append("贵族封臣")
-	var kingdom := _kingdom_for_noble(noble)
-	var suffix: String = "" if kingdom == null else "（%s）" % kingdom.kingdom_name
-	return "、".join(PackedStringArray(markers)) + suffix
 
 
 func _party_status_text(party: PartyData) -> String:

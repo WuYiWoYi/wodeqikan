@@ -117,7 +117,7 @@ func _build() -> void:
 	_title_label = Label.new()
 	_title_label.name = "EventDetailTitle"
 	_title_label.text = "家族赎回请求"
-	_title_label.add_theme_font_size_override("font_size", 22)
+	_title_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(22))
 	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_title_label)
 
@@ -151,14 +151,14 @@ func _build() -> void:
 
 	_body_label = Label.new()
 	_body_label.name = "EventDetailBody"
-	_body_label.add_theme_font_size_override("font_size", 15)
+	_body_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15))
 	_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_body_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_body_label)
 
 	_status_label = Label.new()
 	_status_label.name = "EventDetailStatus"
-	_status_label.add_theme_font_size_override("font_size", 13)
+	_status_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(13))
 	_status_label.modulate = Color(1.0, 0.92, 0.68, 0.9)
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	column.add_child(_status_label)
@@ -189,7 +189,7 @@ func _make_info_label(node_name: String, text: String) -> Label:
 	var label := Label.new()
 	label.name = node_name
 	label.text = text
-	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15))
 	return label
 
 

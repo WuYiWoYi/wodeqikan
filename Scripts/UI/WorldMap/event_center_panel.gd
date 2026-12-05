@@ -139,7 +139,7 @@ func _build() -> void:
 	var title := Label.new()
 	title.name = "EventCenterTitle"
 	title.text = "事件"
-	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(24))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
 
@@ -180,7 +180,7 @@ func _build() -> void:
 
 	_detail_title = Label.new()
 	_detail_title.name = "EventCenterDetailTitle"
-	_detail_title.add_theme_font_size_override("font_size", 20)
+	_detail_title.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(20))
 	_detail_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(_detail_title)
 
@@ -193,7 +193,7 @@ func _build() -> void:
 
 	_detail_body = Label.new()
 	_detail_body.name = "EventCenterDetailBody"
-	_detail_body.add_theme_font_size_override("font_size", 15)
+	_detail_body.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15))
 	_detail_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_detail_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail_scroll.add_child(_detail_body)
@@ -201,7 +201,7 @@ func _build() -> void:
 	_empty_detail = Label.new()
 	_empty_detail.name = "EventCenterEmptyDetail"
 	_empty_detail.text = "选择左侧事件查看详情。"
-	_empty_detail.add_theme_font_size_override("font_size", 15)
+	_empty_detail.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15))
 	_empty_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(_empty_detail)
 
@@ -250,7 +250,7 @@ func _rebuild_list() -> void:
 func _add_section_header(text: String) -> void:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", 16)
+	label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(16))
 	label.custom_minimum_size = Vector2(0.0, 30.0)
 	_list.add_child(label)
 
@@ -258,7 +258,7 @@ func _add_section_header(text: String) -> void:
 func _add_empty_row(text: String) -> void:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(13))
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.modulate = Color(1.0, 1.0, 1.0, 0.65)
 	_list.add_child(label)

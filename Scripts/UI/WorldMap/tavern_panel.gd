@@ -637,7 +637,7 @@ func _clear_list(list: VBoxContainer) -> void:
 func _make_label(text: String, font_size: int) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(font_size))
 	return label
 
 

@@ -64,7 +64,7 @@ func _create_count_label() -> void:
 	_count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_count_label.theme = UiTheme.create()
-	_count_label.add_theme_font_size_override("font_size", 16)
+	_count_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(16))
 	_count_label.add_theme_color_override("font_color", Color.WHITE)
 	_count_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
 	_count_label.add_theme_constant_override("shadow_offset_x", 1)

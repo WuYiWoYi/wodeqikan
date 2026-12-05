@@ -489,12 +489,12 @@ func _build() -> void:
 	var title := Label.new()
 	title.name = "FamilyPanelTitle"
 	title.text = "家族"
-	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(24))
 	header.add_child(title)
 
 	_family_name_label = Label.new()
 	_family_name_label.name = "FamilyNameLabel"
-	_family_name_label.add_theme_font_size_override("font_size", 18)
+	_family_name_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(18))
 	_family_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_family_name_label)
 
@@ -624,7 +624,7 @@ func _rebuild_fiefs() -> void:
 func _add_section_header(text: String) -> void:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", 16)
+	label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(16))
 	label.custom_minimum_size = Vector2(0.0, 30.0)
 	_content.add_child(label)
 
@@ -633,7 +633,7 @@ func _add_empty_label(text: String) -> void:
 	_empty_label = Label.new()
 	_empty_label.name = "FamilyEmptyLabel"
 	_empty_label.text = text
-	_empty_label.add_theme_font_size_override("font_size", 14)
+	_empty_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(14))
 	_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_empty_label.modulate = Color(1.0, 1.0, 1.0, 0.7)
 	_content.add_child(_empty_label)
@@ -684,7 +684,7 @@ func _add_troop_entry(entry: Dictionary) -> void:
 		str(entry.get("name", "无名贵族")),
 		str(entry.get("rank_text", "骑士")),
 	]
-	name_label.add_theme_font_size_override("font_size", 16)
+	name_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(16))
 	column.add_child(name_label)
 
 	var status_label := Label.new()
@@ -692,7 +692,7 @@ func _add_troop_entry(entry: Dictionary) -> void:
 		str(entry.get("noble_id", ""))
 	)
 	status_label.text = "状态：%s" % str(entry.get("status", "正常"))
-	status_label.add_theme_font_size_override("font_size", 14)
+	status_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(14))
 	status_label.modulate = Color(0.95, 0.8, 0.55) \
 		if bool(entry.get("captured", false)) else Color(1.0, 1.0, 1.0)
 	column.add_child(status_label)
@@ -702,7 +702,7 @@ func _add_troop_entry(entry: Dictionary) -> void:
 		str(entry.get("noble_id", ""))
 	)
 	party_label.text = str(entry.get("party_text", "暂无部队"))
-	party_label.add_theme_font_size_override("font_size", 13)
+	party_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(13))
 	party_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	party_label.modulate = Color(1.0, 1.0, 1.0, 0.75)
 	column.add_child(party_label)
@@ -751,7 +751,7 @@ func _add_fief_entry(entry: Dictionary) -> void:
 	var name_label := Label.new()
 	name_label.name = "FamilyFiefName_%s" % _safe_node_suffix(settlement_id)
 	name_label.text = str(entry.get("name", "未命名封地"))
-	name_label.add_theme_font_size_override("font_size", 16)
+	name_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(16))
 	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info.add_child(name_label)
 
@@ -821,7 +821,7 @@ func _add_treasury_record(record: Dictionary, is_expense: bool) -> void:
 		sign_text,
 		GoldUtils.format(amount),
 	]
-	row.add_theme_font_size_override("font_size", 13)
+	row.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(13))
 	row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.modulate = Color(1.0, 0.62, 0.52) if is_expense \
 		else Color(0.85, 0.95, 0.72)

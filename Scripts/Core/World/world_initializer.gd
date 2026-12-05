@@ -459,9 +459,9 @@ static func create_new_world(
 
 	# 地点：名称/类型/坐标/视觉家族全部来自地图定义。
 	var settlements_by_key: Dictionary = {}
-	# 新世界为每个地点生成一次户数（村庄/城镇/城堡统一由配置范围决定）。
-	var household_rng := RandomNumberGenerator.new()
-	household_rng.randomize()
+	# 新世界为每个地点独立生成一次户数与繁荣度（均由配置范围决定）。
+	var settlement_rng := RandomNumberGenerator.new()
+	settlement_rng.randomize()
 	for value: Dictionary in definition.get_world_settlements():
 		var key: String = str(value.get("key", ""))
 		var settlement_type: int = int(value.get("type", 0))
@@ -480,15 +480,16 @@ static func create_new_world(
 		# 户数先按地点类型随机生成并持久化；特产配置的显式户数覆盖仍优先。
 		if context.economy_config != null:
 			context.settlement_manager.roll_households(
-				settlement, context.economy_config, household_rng
+				settlement, context.economy_config, settlement_rng
 			)
 		# 特产与户数来自静态配置，只影响村庄经济，不写入地图定义。
 		if context.village_specialty_config != null:
 			context.village_specialty_config.apply_to_settlement(settlement, key)
-		# 初始繁荣度以已确定的户数为人口基准，使新游戏各地点处于中等繁荣区间。
-		# 只用于新世界初始化，读档沿用存档中的繁荣度。
+		# 城镇/城堡的繁荣度与户数各自独立随机一次；村庄沿用原有户数基准公式。
+		# 只用于新世界初始化，读档沿用存档中的繁荣度，不重新随机。
 		settlement.prosperity = _initial_prosperity(
-			settlement.households, settlement_type, key
+			settlement.households, settlement_type, key,
+			context.economy_config, settlement_rng
 		)
 		settlement.family_id = str(value.get("family", ""))
 		# 每种建筑使用独立小场景模板；旧存档缺失时由 WorldMap 按类型回退。
@@ -1681,19 +1682,31 @@ static func _settlement_population(key: String, settlement_type: int) -> int:
 
 
 ## 新世界初始繁荣度。
-## 村庄/城堡：繁荣度与户数处于同一数量级（约 1 户 ≈ 1 点），
+## 城镇/城堡：按经济配置范围独立随机一次（含上下限），与户数相互独立。
+## 村庄：繁荣度与户数处于同一数量级（约 1 户 ≈ 1 点），
 ## 例：100 户 ≈ 100 繁荣度；只用稳定 key 做 ±5% 的地点差异，不因建筑类型额外放大。
-## 城镇：维持原初始化基准（人口规模本就与繁荣度同数量级），本次不调整。
 ## 仅用于新世界初始化，读档不调用，不覆盖已有存档繁荣度。
 static func _initial_prosperity(
-	households: int, settlement_type: int, key: String
+	households: int,
+	settlement_type: int,
+	key: String,
+	config: SettlementEconomyConfig,
+	rng: RandomNumberGenerator
 ) -> float:
 	var weight: int = _stable_weight(key)
 	var household_count: int = maxi(0, households)
 	if settlement_type == SettlementData.SettlementType.TOWN:
-		# 原城镇公式保持不变，避免扩大本次修改范围。
+		if config != null and rng != null:
+			return float(rng.randi_range(
+				config.town_prosperity_min, config.town_prosperity_max
+			))
 		return maxf(0.0, 950.0 + float(household_count) * 0.2
 			+ float(weight % 51 - 25))
+	if settlement_type == SettlementData.SettlementType.CASTLE:
+		if config != null and rng != null:
+			return float(rng.randi_range(
+				config.castle_prosperity_min, config.castle_prosperity_max
+			))
 	var household_reference: float = float(household_count)
 	# -5% ~ +5% 的稳定差异，避免同类同户数地点数值完全一致。
 	var variation_ratio: float = float(weight % 11 - 5) / 100.0

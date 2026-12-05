@@ -132,7 +132,7 @@ func _build() -> void:
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_label.add_theme_font_size_override("font_size", 20)
+	_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(20))
 	_label.add_theme_color_override("font_color", NEUTRAL_COLOR)
 	_label.add_theme_color_override(
 		"font_outline_color", Color(0.10, 0.06, 0.02, 0.95)

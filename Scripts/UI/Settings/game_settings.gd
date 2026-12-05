@@ -139,7 +139,7 @@ func _make_option(node_name: String) -> OptionButton:
 	var option := OptionButton.new()
 	option.name = node_name
 	option.focus_mode = Control.FOCUS_NONE
-	option.add_theme_font_size_override("font_size", 17)
+	option.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(17))
 	option.add_theme_stylebox_override(
 		"normal", _make_option_style(Color("#151c25"), Color("#39485a"), 1)
 	)

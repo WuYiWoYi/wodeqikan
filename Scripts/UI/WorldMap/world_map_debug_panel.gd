@@ -98,13 +98,13 @@ func _build_panel(box: VBoxContainer) -> void:
 	var title := Label.new()
 	title.name = "DebugTitle"
 	title.text = "DEBUG"
-	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(16))
 	column.add_child(title)
 
 	var hint := Label.new()
 	hint.name = "DebugHint"
 	hint.text = "开发调试功能，不写入存档"
-	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(12))
 	hint.add_theme_color_override("font_color", Color(0.72, 0.72, 0.72))
 	column.add_child(hint)
 

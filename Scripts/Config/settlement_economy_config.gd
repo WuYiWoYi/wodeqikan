@@ -48,13 +48,21 @@ extends Resource
 @export var noble_adventurer_unit_config_id: String = "infantry_veteran"
 
 @export_category("Households")
-## 新世界地点初始户数范围（含上下限）。户数是每日基础税收的唯一依据。
+## 新世界地点初始户数范围（含上下限）。户数即地点人口统计口径。
 @export var village_households_min: int = 100
 @export var village_households_max: int = 300
 @export var town_households_min: int = 1000
-@export var town_households_max: int = 2000
-@export var castle_households_min: int = 100
-@export var castle_households_max: int = 300
+@export var town_households_max: int = 1500
+@export var castle_households_min: int = 200
+@export var castle_households_max: int = 400
+
+@export_category("Initial Prosperity")
+## 新世界城镇/城堡初始繁荣度范围（含上下限，整数）。
+## 每座地点独立随机一次并持久化；村庄继续沿用与户数同数量级的公式。
+@export var town_prosperity_min: int = 1000
+@export var town_prosperity_max: int = 2000
+@export var castle_prosperity_min: int = 200
+@export var castle_prosperity_max: int = 400
 
 @export_category("Tax / AI")
 ## 统一基础税率：每点繁荣度每天产生的金币。村庄/城镇/城堡共用。
@@ -173,6 +181,10 @@ func sanitize() -> void:
 	town_households_max = maxi(town_households_min, town_households_max)
 	castle_households_min = maxi(0, castle_households_min)
 	castle_households_max = maxi(castle_households_min, castle_households_max)
+	town_prosperity_min = maxi(0, town_prosperity_min)
+	town_prosperity_max = maxi(town_prosperity_min, town_prosperity_max)
+	castle_prosperity_min = maxi(0, castle_prosperity_min)
+	castle_prosperity_max = maxi(castle_prosperity_min, castle_prosperity_max)
 	tax_per_prosperity_per_day = maxf(0.0, tax_per_prosperity_per_day)
 	tax_per_household_per_day = maxf(0.0, tax_per_household_per_day)
 	ai_lord_recruit_threshold = maxi(1, ai_lord_recruit_threshold)

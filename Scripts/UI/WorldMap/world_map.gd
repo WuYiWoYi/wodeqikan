@@ -109,12 +109,12 @@ const BATTLE_SUMMARY_SEPARATOR: String = "────────────"
 const CAMERA_FOLLOW_SPEED: float = 8.0
 const CAMERA_PAN_SPEED: float = 650.0
 ## 缩放上下限同时约束滚轮缩放与右侧指示条，二者不得各自维护范围。
-## 最大放大由 2.0 下调到 1.75，避免建筑/部队过度放大；
-## 最小缩放由 0.5 下调到 0.35，允许观察更大范围，同时保持标记可辨认。
-const CAMERA_ZOOM_MIN: float = 0.35
-const CAMERA_ZOOM_MAX: float = 1.75
+## 缩放范围 0.4–1.4，默认 1.2；最大放大较原上限明显降低，
+## 同时保留少量滚轮放大余量，避免建筑/部队被过度放大。
+const CAMERA_ZOOM_MIN: float = 0.4
+const CAMERA_ZOOM_MAX: float = 1.4
 ## 1920×1080 下保持与旧 1152×648 接近的大地图视野/图标比例。
-const CAMERA_DEFAULT_ZOOM: float = 1.5
+const CAMERA_DEFAULT_ZOOM: float = 1.2
 ## 圆形部队标记样式集中配置。
 const PARTY_MARKER_STYLE_PATH: String = "res://Data/WorldMap/party_marker_style.tres"
 ## 遭遇对话文本配置；缺失时使用脚本默认文本，不把对白写死在 UI 中。
@@ -453,10 +453,12 @@ var _world_log_panel: WorldLogPanel = null
 
 ## 存档覆盖层：面板显隐与槽位列表由组件负责，写盘仍走 GameManager。
 var _save_panel = null
-## 右上角设置弹窗；四个选项通过信号交给大地图处理。
+## 右上角设置弹窗；各选项通过信号交给大地图处理。
 var _settings_panel = null
 ## 防止“保存并且退出”在一次写盘尚未返回时被重复触发。
 var _save_and_quit_in_progress: bool = false
+## 防止“保存并且退回主菜单”在一次写盘尚未返回时被重复触发。
+var _save_and_return_to_menu_in_progress: bool = false
 ## 鼠标悬浮视野状态项时显示的世界坐标圆形边界。
 var _vision_radius_indicator = null
 
@@ -2195,7 +2197,7 @@ func _apply_top_info_layout() -> void:
 		var label := entry.get_child(1) as Label \
 			if entry.get_child_count() > 1 else null
 		if label != null:
-			label.add_theme_font_size_override("font_size", font_size)
+			label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(font_size))
 	# 网格宽度贴合实际内容；面板尺寸随内容变化，不写死宽高。
 	_top_info_grid.reset_size()
 	if _top_info_panel != null:
@@ -4965,11 +4967,17 @@ func _build_settings_panel() -> void:
 		_on_settings_game_settings_requested
 	)
 	_settings_panel.save_requested.connect(_on_settings_save_requested)
+	_settings_panel.save_and_return_to_menu_requested.connect(
+		_on_settings_save_and_return_to_menu_requested
+	)
 	_settings_panel.save_and_quit_requested.connect(
 		_on_settings_save_and_quit_requested
 	)
 	_settings_panel.quit_without_save_requested.connect(
 		_on_settings_quit_without_save_requested
+	)
+	_settings_panel.return_to_game_requested.connect(
+		_on_settings_return_to_game_requested
 	)
 	_ui_root.add_child(_settings_panel)
 
@@ -5669,7 +5677,7 @@ func _make_stationed_entry(entry: Dictionary) -> Control:
 	count_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	count_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	count_label.add_theme_font_size_override("font_size", 15)
+	count_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15))
 	count_label.add_theme_color_override("font_color", Color.WHITE)
 	count_label.add_theme_color_override(
 		"font_outline_color", Color(0.0, 0.0, 0.0, 0.95)
@@ -6511,7 +6519,7 @@ func _show_world_floating_text(world_position: Vector2, text: String) -> void:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.z_index = 40
 	label.theme = UiTheme.create()
-	label.add_theme_font_size_override("font_size", 17)
+	label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(17))
 	label.add_theme_color_override("font_color", Color("#ffe6a8"))
 	label.add_theme_color_override(
 		"font_shadow_color", Color(0.0, 0.0, 0.0, 0.9)
@@ -6966,6 +6974,42 @@ func _on_settings_save_requested() -> void:
 	_on_save_pressed()
 
 
+## 保存并且退回主菜单：复用 GameManager/SaveManager 的正常保存流程。
+## 只有写盘返回 OK 后才销毁当前世界并切换主菜单；失败时停留在游戏内。
+func _on_settings_save_and_return_to_menu_requested() -> void:
+	if _save_and_return_to_menu_in_progress:
+		return
+	_save_and_return_to_menu_in_progress = true
+	var slot_name: String = _settings_save_slot()
+	# 与“保存并且退出”一致：返回 OK 表示存档文件已完成写盘与校验。
+	var error: Error = GameManager.save_game(slot_name)
+	if error != OK:
+		_save_and_return_to_menu_in_progress = false
+		push_error(
+			"保存并且退回主菜单失败：槽位=%s，错误码=%s（%s）"
+			% [slot_name, error, error_string(error)]
+		)
+		_settings_panel.show_status(
+			"保存失败（错误码 %s），未返回主菜单" % error
+		)
+		return
+	_settings_panel.show_status("保存成功：%s，正在返回主菜单…" % slot_name)
+	_return_to_main_menu()
+
+
+## 返回游戏：只关闭设置弹窗并释放暂停，不保存、不重载场景、不重置世界。
+func _on_settings_return_to_game_requested() -> void:
+	_close_settings_panel()
+
+
+## 设置流程使用的存档槽位：优先最近存档，没有存档时使用固定快速槽位。
+func _settings_save_slot() -> String:
+	var slot_name: String = SaveManager.get_latest_save_slot()
+	if slot_name.is_empty():
+		slot_name = DEFAULT_QUICK_SAVE_SLOT
+	return slot_name
+
+
 ## 保存并且退出：沿用当前最近存档槽位；没有存档时使用固定快速槽位。
 ## 保存失败时保留游戏并显示原因，绝不退出。
 func _on_settings_save_and_quit_requested() -> void:
@@ -7055,15 +7099,13 @@ func _update_time_ui() -> void:
 	if is_inside_tree():
 		wide_layout = get_viewport_rect().size.x >= 1400.0
 	_apply_top_info_layout()
-	_world_time_label.add_theme_font_size_override("font_size", 15 if wide_layout else 11)
+	_world_time_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15 if wide_layout else 11))
 	# 日期区域不再显示“世界时间：”前缀；日期本身略微右移贴近昼夜窗口。
 	_world_time_label.text = "%s    倍率：%s" % [
 		TimeManager.get_date_text(), speed_text
 	]
 	if _day_night_period_label != null:
-		_day_night_period_label.add_theme_font_size_override(
-			"font_size", 15 if wide_layout else 11
-		)
+		_day_night_period_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15 if wide_layout else 11))
 		_day_night_period_label.text = TimeManager.get_time_period()
 
 	if _pause_tip_label != null:
@@ -7740,7 +7782,7 @@ func _make_top_bar_button(text: String, node_name: String) -> Button:
 	var button := _make_button(text, node_name)
 	# 顶栏功能入口与时间控制共用：略放大按钮与字号，保持文字比例协调。
 	button.custom_minimum_size = Vector2(64.0, 34.0)
-	button.add_theme_font_size_override("font_size", 14)
+	button.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(14))
 	return button
 
 

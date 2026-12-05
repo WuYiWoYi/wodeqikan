@@ -352,8 +352,38 @@ func _run() -> void:
 				_title.text.contains(moxixi_leader.display_name),
 				"点击人物后右侧详情更新"
 			)
-			_check(_list_has_text("所属家族：墨西西家族"), "人物详情显示所属家族")
-			_check(_list_has_text("所属王国：洛里亚克王国"), "人物详情显示所属王国")
+			_check(_list_has_text("墨西西家族"), "人物详情显示所属家族")
+			_check(
+				_list_has_text("洛里亚克王国的封臣"),
+				"非国王贵族第二行显示所属王国封臣"
+			)
+			_check(_list_has_text("人物类型：贵族"), "贵族第四行显示人物类型")
+			var identity_row := _map.find_child(
+				"EncyclopediaPersonIdentityRow", true, false
+			) as Container
+			_check(
+				identity_row != null and identity_row.get_child_count() == 3,
+				"家族/文化/爵位在同一行显示"
+			)
+			_check(
+				identity_row != null
+					and identity_row.get_theme_constant("h_separation") >= 38,
+				"家族/文化/爵位三组间距已增大"
+			)
+			_check(
+				_map.find_child(
+					"EncyclopediaPersonIntro", true, false
+				) != null,
+				"人物介绍区域已预留"
+			)
+			_check(
+				not _list_has_text("名称：%s" % moxixi_leader.display_name),
+				"旧基本信息不再重复姓名"
+			)
+			_check(
+				not _list_has_text("所属王国："),
+				"旧基本信息不再重复王国归属"
+			)
 			_check(_list_has_text("相关领地"), "人物详情显示相关领地区块")
 			_check(_list_has_text("部队名称："), "人物详情显示所属部队")
 			_check(
@@ -361,6 +391,7 @@ func _run() -> void:
 				"人物详情明确领地归家族所有"
 			)
 	await _test_people_filters_and_relations()
+	_test_relation_text_rules()
 	_back_button.pressed.emit()
 	await get_tree().process_frame
 	_check(_title.text == "百科", "从人物板块返回一级分类")
@@ -512,20 +543,35 @@ func _test_people_filters_and_relations() -> void:
 	if ruler_filter == null or noble_filter == null or headman_filter == null:
 		return
 
-	# 全部取消后显示空状态。
+	# 全部取消后显示空状态；城镇要人筛选也必须一并取消。
+	var notable_filter := _people_filter("EncyclopediaFilterNotable")
+	_check(notable_filter != null, "人物列表存在城镇要人筛选项")
 	headman_filter.set_pressed_no_signal(false)
 	headman_filter.toggled.emit(false)
+	if notable_filter != null:
+		notable_filter.set_pressed_no_signal(false)
+		notable_filter.toggled.emit(false)
 	await get_tree().process_frame
 	_check(
 		_list_has_text("没有符合筛选条件的人物。"),
 		"全部人物类别取消后显示空状态"
 	)
-	ruler_filter.set_pressed_no_signal(true)
-	ruler_filter.toggled.emit(true)
-	noble_filter.set_pressed_no_signal(true)
-	noble_filter.toggled.emit(true)
-	headman_filter.set_pressed_no_signal(true)
-	headman_filter.toggled.emit(true)
+	ruler_filter = _people_filter("EncyclopediaFilterRuler")
+	noble_filter = _people_filter("EncyclopediaFilterNoble")
+	headman_filter = _people_filter("EncyclopediaFilterHeadman")
+	notable_filter = _people_filter("EncyclopediaFilterNotable")
+	if ruler_filter != null:
+		ruler_filter.set_pressed_no_signal(true)
+		ruler_filter.toggled.emit(true)
+	if noble_filter != null:
+		noble_filter.set_pressed_no_signal(true)
+		noble_filter.toggled.emit(true)
+	if headman_filter != null:
+		headman_filter.set_pressed_no_signal(true)
+		headman_filter.toggled.emit(true)
+	if notable_filter != null:
+		notable_filter.set_pressed_no_signal(true)
+		notable_filter.toggled.emit(true)
 	await get_tree().process_frame
 	_check(
 		_find_button("EncyclopediaPerson_%s" % ruler_id) != null
@@ -574,10 +620,33 @@ func _test_people_filters_and_relations() -> void:
 		_title.text.contains(elder.display_name),
 		"点击头人后右侧显示头人详情"
 	)
-	_check(_list_has_text("身份：村庄头人"), "头人详情标明人物身份")
+	_check(_list_has_text("人物类型：要人"), "头人详情标明人物类型")
 	_check(
-		_list_has_text("所属村庄：%s" % elder_village.display_name),
-		"头人详情显示所属村庄"
+		_person_identity_relation_text()
+			== "%s的头人" % elder_village.display_name,
+		"头人第二行显示所属村庄头人身份"
+	)
+	_check(
+		_list_has_text("无所属家族"),
+		"头人没有家族归属时第三行仍显示无所属家族"
+	)
+	_check(_list_has_text("无爵位"), "头人第三行显示无爵位")
+	var village_entry := _find_button(
+		"EncyclopediaHeadmanVillage_%s" % elder_village.settlement_id
+	)
+	_check(
+		village_entry != null
+			and village_entry.text.contains(elder_village.display_name)
+			and village_entry.text.contains("所属村庄"),
+		"头人详情保留所属村庄入口"
+	)
+	var encyclopedia_panel: Node = _map.get("_encyclopedia_panel")
+	_check(
+		village_entry != null and encyclopedia_panel != null
+			and village_entry.icon == encyclopedia_panel.call(
+				"_settlement_owner_icon_texture", elder_village
+			),
+		"头人所属村庄按钮使用当前 owner family 旗帜"
 	)
 	_check(
 		_person_relation_text() == "与玩家的关系：-40（严重敌视）",
@@ -598,10 +667,151 @@ func _test_people_filters_and_relations() -> void:
 		await get_tree().process_frame
 		_check(_title.text.contains("人物"), "从村庄详情返回人物列表")
 
+	# 城镇要人：第二行按真实职业显示所属城镇，所属关系按钮读取城镇 owner family 旗帜。
+	var town: SettlementData = null
+	for candidate: SettlementData in \
+			_context.settlement_manager.get_all_settlements():
+		if candidate != null \
+				and candidate.settlement_type == SettlementData.SettlementType.TOWN \
+				and candidate.town_merchant != null:
+			town = candidate
+			break
+	_check(town != null, "世界存在城镇商人")
+	if town != null:
+		var merchant: SettlementNotableData = town.town_merchant
+		await _click("EncyclopediaPerson_%s" % merchant.notable_id)
+		_check(
+			_person_identity_relation_text()
+				== "%s的商人" % town.display_name,
+			"商人第二行显示所属城镇商人身份"
+		)
+		var merchant_entry := _find_button(
+			"EncyclopediaNotableTown_%s" % town.settlement_id
+		)
+		_check(
+			merchant_entry != null
+				and merchant_entry.text.contains(town.display_name)
+				and merchant_entry.text.contains("所属城镇"),
+			"商人详情提供所属城镇入口"
+		)
+		_check(
+			merchant_entry != null and encyclopedia_panel != null
+				and merchant_entry.icon == encyclopedia_panel.call(
+					"_settlement_owner_icon_texture", town
+				),
+			"商人所属城镇按钮使用当前 owner family 旗帜"
+		)
+		if merchant_entry != null:
+			merchant_entry.pressed.emit()
+			await get_tree().process_frame
+			_check(
+				_title.text.contains(town.display_name),
+				"城镇要人按钮跳转到所属城镇百科"
+			)
+			_back_button.pressed.emit()
+			await get_tree().process_frame
+
+		# 定居点所有权变化后，重新打开详情应显示新的 owner family 旗帜。
+		var original_owner: String = town.owner_house_id
+		town.owner_house_id = HOUSE_PLAYER \
+			if original_owner != HOUSE_PLAYER else HOUSE_MOXIXI
+		_map.call("_refresh_encyclopedia_if_needed")
+		await get_tree().process_frame
+		await _click("EncyclopediaPerson_%s" % merchant.notable_id)
+		var updated_entry := _find_button(
+			"EncyclopediaNotableTown_%s" % town.settlement_id
+		)
+		var flag_updated: bool = updated_entry != null \
+			and encyclopedia_panel != null \
+			and updated_entry.icon == encyclopedia_panel.call(
+				"_settlement_owner_icon_texture", town
+			)
+		if merchant_entry != null and updated_entry != null:
+			flag_updated = flag_updated and updated_entry.icon != merchant_entry.icon
+		_check(flag_updated, "定居点所有者变化后所属地点旗帜更新")
+		town.owner_house_id = original_owner
+		_map.call("_refresh_encyclopedia_if_needed")
+		await get_tree().process_frame
+
+		if town.town_blacksmith != null:
+			var blacksmith: SettlementNotableData = town.town_blacksmith
+			await _click("EncyclopediaPerson_%s" % blacksmith.notable_id)
+			_check(
+				_person_identity_relation_text()
+					== "%s的铁匠" % town.display_name,
+				"铁匠第二行显示所属城镇铁匠身份"
+			)
+			_check(
+				_find_button(
+					"EncyclopediaNotableTown_%s" % town.settlement_id
+				) != null,
+				"铁匠详情提供所属城镇入口"
+			)
+
+
+## 第二行所属关系的五种分支：国王、封臣、独立家族领袖/成员、无所属家族。
+## 直接传入最小数据对象，不写入世界数据。
+func _test_relation_text_rules() -> void:
+	var panel: Node = _map.get("_encyclopedia_panel")
+	_check(panel != null, "百科人物面板可用于身份判断")
+	if panel == null:
+		return
+	var noble := NobleData.new()
+	noble.lord_id = "TEST_NOBLE"
+	var house := HouseData.new()
+	house.house_name = "测试家族"
+	house.leader_noble_id = "OTHER_NOBLE"
+	var kingdom := KingdomData.new()
+	kingdom.kingdom_name = "测试王国"
+
+	noble.is_king = true
+	_check(
+		panel.call("_noble_relation_text", noble, house, kingdom)
+			== "测试王国的国王",
+		"国王第二行显示 XXX的国王"
+	)
+	noble.is_king = false
+	_check(
+		panel.call("_noble_relation_text", noble, house, kingdom)
+			== "测试王国的封臣",
+		"非国王王国贵族第二行显示 XXX的封臣"
+	)
+	house.leader_noble_id = noble.lord_id
+	_check(
+		panel.call("_noble_relation_text", noble, house, null)
+			== "测试家族的领袖",
+		"独立家族领袖第二行显示 YYY家族的领袖"
+	)
+	noble.is_house_leader = true
+	house.leader_noble_id = "OTHER_NOBLE"
+	_check(
+		panel.call("_noble_relation_text", noble, house, null)
+			== "测试家族的领袖",
+		"is_house_leader 标记同样识别家族领袖"
+	)
+	noble.is_house_leader = false
+	_check(
+		panel.call("_noble_relation_text", noble, house, null)
+			== "测试家族的成员",
+		"独立家族成员第二行显示 YYY家族的成员"
+	)
+	_check(
+		panel.call("_noble_relation_text", noble, null, null)
+			== "无所属家族",
+		"无家族人物第二行显示无所属家族"
+	)
+
 
 func _person_relation_text() -> String:
 	var label := _map.find_child(
 		"EncyclopediaPersonRelation", true, false
+	) as Label
+	return label.text if label != null else ""
+
+
+func _person_identity_relation_text() -> String:
+	var label := _map.find_child(
+		"EncyclopediaPersonRelationText", true, false
 	) as Label
 	return label.text if label != null else ""
 

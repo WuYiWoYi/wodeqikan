@@ -85,7 +85,12 @@ func _test_household_initialization() -> void:
 				_check(
 					settlement.households >= config.town_households_min
 						and settlement.households <= config.town_households_max,
-					"城镇初始户数在 1000–2000"
+					"城镇初始户数在 1000–1500"
+				)
+				_check(
+					settlement.prosperity >= config.town_prosperity_min
+						and settlement.prosperity <= config.town_prosperity_max,
+					"城镇初始繁荣度在 1000–2000"
 				)
 			SettlementData.SettlementType.CASTLE:
 				checked_castle = true
@@ -93,7 +98,12 @@ func _test_household_initialization() -> void:
 				_check(
 					settlement.households >= config.castle_households_min
 						and settlement.households <= config.castle_households_max,
-					"城堡初始户数在 100–300"
+					"城堡初始户数在 200–400"
+				)
+				_check(
+					settlement.prosperity >= config.castle_prosperity_min
+						and settlement.prosperity <= config.castle_prosperity_max,
+					"城堡初始繁荣度在 200–400"
 				)
 	_check(checked_village and checked_town and checked_castle,
 		"新世界包含村庄/城镇/城堡三类地点")
@@ -535,6 +545,14 @@ func _test_save_roundtrip() -> void:
 	var expected_population: int = village.population
 	var expected_prosperity: float = village.prosperity
 	var expected_households: int = village.households
+	# 全部地点的户数与繁荣度都应在存档往返后保持原值，不重新随机。
+	var expected_settlement_values: Dictionary = {}
+	for settlement: SettlementData in \
+			_context.settlement_manager.get_all_settlements():
+		expected_settlement_values[settlement.settlement_id] = {
+			"households": settlement.households,
+			"prosperity": settlement.prosperity,
+		}
 	var save := _context.to_save_data()
 	_check(not save.lords.is_empty(), "存档包含领主数据")
 	_check(
@@ -557,6 +575,21 @@ func _test_save_roundtrip() -> void:
 	_check(
 		restored.player_unit_id == _context.player_unit_id,
 		"玩家角色 ID 往返一致"
+	)
+	var restored_values_ok: bool = true
+	for settlement_id: Variant in expected_settlement_values:
+		var expected: Dictionary = expected_settlement_values[settlement_id]
+		var restored_settlement := restored.settlement_manager.get_settlement(
+			str(settlement_id)
+		)
+		if restored_settlement == null \
+				or restored_settlement.households != int(expected["households"]) \
+				or restored_settlement.prosperity != float(expected["prosperity"]):
+			restored_values_ok = false
+			break
+	_check(
+		restored_values_ok,
+		"全部地点户数与繁荣度存档往返一致，读档不重新随机"
 	)
 	var restored_village := _find_settlement_in(restored, PLAYER_VILLAGE_NAME)
 	_check(restored_village != null, "恢复玩家村庄")
@@ -604,9 +637,14 @@ func _test_save_roundtrip() -> void:
 func _test_legacy_household_initialization() -> void:
 	var legacy := _context.to_save_data()
 	legacy.schema_version = 16
+	# 缺失户数的旧存档只补户数；其已有繁荣度必须原样保留，不得重新随机。
+	var legacy_prosperity: Dictionary = {}
 	for settlement_id: Variant in legacy.settlements:
 		var payload: Variant = legacy.settlements[settlement_id]
 		if payload is Dictionary:
+			legacy_prosperity[settlement_id] = float(
+				(payload as Dictionary).get("prosperity", 0.0)
+			)
 			(payload as Dictionary).erase("households")
 			(payload as Dictionary).erase("households_initialized")
 	var first := _load_context(legacy, "LegacyHouseholdFirst")
@@ -629,6 +667,13 @@ func _test_legacy_household_initialization() -> void:
 				and settlement.households >= range_min
 				and settlement.households <= range_max,
 			"旧存档补齐户数并标记初始化: %s" % settlement.display_name
+		)
+		_check(
+			is_equal_approx(
+				settlement.prosperity,
+				float(legacy_prosperity.get(settlement.settlement_id, -1.0))
+			),
+			"旧存档补齐户数时保留已有繁荣度: %s" % settlement.display_name
 		)
 		var twin := second.settlement_manager.get_settlement(
 			settlement.settlement_id

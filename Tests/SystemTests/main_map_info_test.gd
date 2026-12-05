@@ -70,6 +70,7 @@ func _run() -> void:
 	await _test_vision_display_and_tooltip()
 	await _test_settings_entry_and_esc()
 	await _test_save_and_quit_failure_keeps_game()
+	await _test_save_and_return_to_menu_failure_keeps_game()
 	_test_building_panel_ui_permissions()
 
 
@@ -969,7 +970,7 @@ func _test_vision_display_and_tooltip() -> void:
 	_check(not bool(_map.call("is_top_info_tooltip_visible")), "移出视野 UI 后关闭提示")
 
 
-## 右上角设置入口、ESC 开关、四个选项与二次确认。
+## 右上角设置入口、ESC 开关、流程选项与二次确认。
 func _test_settings_entry_and_esc() -> void:
 	var settings_button := _map.find_child("SettingsButton", true, false) as Button
 	_check(settings_button != null, "右上角存在设置入口")
@@ -996,7 +997,8 @@ func _test_settings_entry_and_esc() -> void:
 	)
 	var option_names: Array[String] = [
 		"SettingsGameSettingsButton", "SettingsSaveButton",
-		"SettingsSaveQuitButton", "SettingsQuitButton",
+		"SettingsSaveMenuButton", "SettingsSaveQuitButton",
+		"SettingsQuitButton", "SettingsReturnGameButton",
 	]
 	var last_y: float = -INF
 	for option_name: String in option_names:
@@ -1008,6 +1010,23 @@ func _test_settings_entry_and_esc() -> void:
 				"%s 按纵向顺序排列" % option_name
 			)
 			last_y = option.get_global_rect().position.y
+
+	# 返回游戏：只关闭设置弹窗，不重载场景也不重置世界状态。
+	var return_option := _map.find_child(
+		"SettingsReturnGameButton", true, false
+	) as Button
+	var context_before: WorldContext = GameManager.world_context
+	if return_option != null:
+		return_option.pressed.emit()
+		await get_tree().process_frame
+	_check(panel == null or not panel.visible, "返回游戏关闭设置弹窗")
+	_check(not _time_buttons_disabled(), "返回游戏后恢复时间控制")
+	_check(
+		GameManager.world_context == context_before,
+		"返回游戏不重建世界上下文"
+	)
+	await _send_escape()
+	_check(panel != null and panel.visible, "返回游戏后可再次打开设置弹窗")
 
 	await _send_escape()
 	_check(panel == null or not panel.visible, "ESC 关闭设置弹窗")
@@ -1069,6 +1088,32 @@ func _test_save_and_quit_failure_keeps_game() -> void:
 	_check(
 		status != null and status.text.contains("保存失败"),
 		"保存失败时显示失败原因"
+	)
+	GameManager.world_context = real_context
+	TimeManager.set_base_world_speed(TimeManager.SPEED_NORMAL)
+
+
+## 保存并且退回主菜单失败时同样留在游戏内，不切换场景。
+func _test_save_and_return_to_menu_failure_keeps_game() -> void:
+	var real_context: WorldContext = GameManager.world_context
+	var state_before: GameManager.GameState = GameManager.game_state
+	GameManager.world_context = null
+	_map.call("_on_settings_save_and_return_to_menu_requested")
+	await get_tree().process_frame
+	_check(
+		GameManager.game_state == state_before,
+		"保存并且退回主菜单失败时保持当前游戏状态"
+	)
+	_check(
+		not bool(_map.get("_save_and_return_to_menu_in_progress")),
+		"退回主菜单保存失败后允许再次尝试"
+	)
+	var status := _map.find_child(
+		"SettingsStatusLabel", true, false
+	) as Label
+	_check(
+		status != null and status.text.contains("保存失败"),
+		"退回主菜单保存失败时显示失败原因"
 	)
 	GameManager.world_context = real_context
 	TimeManager.set_base_world_speed(TimeManager.SPEED_NORMAL)

@@ -414,7 +414,7 @@ func _test_small_scene_log(scene: SettlementSceneBase, label: String) -> void:
 	if collapsed != null:
 		_check(
 			collapsed.get_theme_font_size("font_size")
-				== WorldLogPanel.COLLAPSED_FONT_SIZE,
+				== UiTheme.scaled_font_size(WorldLogPanel.COLLAPSED_FONT_SIZE),
 			"%s日志折叠字体与大地图一致" % label
 		)
 		_check(

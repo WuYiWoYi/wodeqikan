@@ -129,14 +129,14 @@ func _build() -> void:
 	var title := Label.new()
 	title.name = "EventFeedTitle"
 	title.text = "待处理事件"
-	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(16))
 	title.add_theme_color_override("font_color", Color(0.96, 0.82, 0.52))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_header.add_child(title)
 
 	_count_label = Label.new()
 	_count_label.name = "EventFeedCount"
-	_count_label.add_theme_font_size_override("font_size", 13)
+	_count_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(13))
 	_count_label.modulate = Color(1.0, 1.0, 1.0, 0.75)
 	_header.add_child(_count_label)
 
@@ -225,7 +225,7 @@ func _add_event_button(event: Dictionary) -> void:
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.focus_mode = Control.FOCUS_NONE
 	button.custom_minimum_size = Vector2(0.0, 54.0)
-	button.add_theme_font_size_override("font_size", 13)
+	button.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(13))
 	button.pressed.connect(_on_item_pressed.bind(event_id))
 	_list.add_child(button)
 

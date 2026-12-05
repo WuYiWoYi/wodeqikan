@@ -130,7 +130,7 @@ func _test_world_log_panel_read_only() -> void:
 	if collapsed != null:
 		_check(
 			collapsed.get_theme_font_size("font_size")
-				== WorldLogPanel.COLLAPSED_FONT_SIZE,
+				== UiTheme.scaled_font_size(WorldLogPanel.COLLAPSED_FONT_SIZE),
 			"村庄日志折叠字体大小与大地图一致"
 		)
 		_check(

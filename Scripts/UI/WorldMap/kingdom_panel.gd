@@ -423,7 +423,7 @@ func _collect_house_fiefs(house_id: String) -> Array[Dictionary]:
 			"owner_text": owner_house.house_name if owner_house != null else "无主",
 			"status_text": _settlement_status_text(settlement),
 			"detail": "人口 %d · 繁荣 %.0f" % [
-				settlement.population, settlement.prosperity
+				settlement.households, settlement.prosperity
 			],
 		})
 	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -747,7 +747,7 @@ func _add_tab_button(
 	var button := MapUiKitScript.make_button(text, node_name)
 	button.toggle_mode = true
 	button.custom_minimum_size = Vector2(120.0, 34.0)
-	button.add_theme_font_size_override("font_size", 16)
+	button.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(16))
 	button.pressed.connect(set_tab.bind(tab))
 	tabs.add_child(button)
 	_tab_buttons[tab] = button
@@ -1005,7 +1005,7 @@ func _rebuild_house_list() -> void:
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.custom_minimum_size = Vector2(0.0, 54.0)
-		button.add_theme_font_size_override("font_size", 14)
+		button.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(14))
 		if house_id == _selected_house_id:
 			button.add_theme_color_override("font_color", COLOR_SELECTED)
 		button.pressed.connect(select_house.bind(house_id))
@@ -1245,7 +1245,7 @@ func _rebuild_policy_detail() -> void:
 		"KingdomPolicyToggle_%s" % _safe_suffix(policy_id)
 	)
 	toggle.custom_minimum_size = Vector2(150.0, 38.0)
-	toggle.add_theme_font_size_override("font_size", 15)
+	toggle.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15))
 	toggle.pressed.connect(
 		func() -> void: set_policy_enabled(policy_id, not enabled)
 	)

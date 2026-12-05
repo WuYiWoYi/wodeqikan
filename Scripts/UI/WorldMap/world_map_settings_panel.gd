@@ -8,12 +8,14 @@ extends Control
 signal closed
 signal game_settings_requested
 signal save_requested
+signal save_and_return_to_menu_requested
 signal save_and_quit_requested
 signal quit_without_save_requested
+signal return_to_game_requested
 
 const MapUiKitScript = preload("res://Scripts/UI/WorldMap/map_ui_kit.gd")
-const PANEL_SIZE := Vector2(320.0, 360.0)
-const BUTTON_SIZE := Vector2(240.0, 42.0)
+const PANEL_SIZE := Vector2(360.0, 470.0)
+const BUTTON_SIZE := Vector2(260.0, 42.0)
 
 var _dim: ColorRect = null
 var _panel: PanelContainer = null
@@ -102,10 +104,19 @@ func _build() -> void:
 	_add_option(column, "游戏设置", "SettingsGameSettingsButton", _on_game_settings_pressed)
 	_add_option(column, "保存", "SettingsSaveButton", _on_save_pressed)
 	_add_option(
+		column,
+		"保存并且退回主菜单",
+		"SettingsSaveMenuButton",
+		_on_save_and_return_to_menu_pressed
+	)
+	_add_option(
 		column, "保存并且退出", "SettingsSaveQuitButton", _on_save_and_quit_pressed
 	)
 	_add_option(
 		column, "不保存并且退出", "SettingsQuitButton", _on_quit_without_save_pressed
+	)
+	_add_option(
+		column, "返回游戏", "SettingsReturnGameButton", _on_return_to_game_pressed
 	)
 
 	_status_label = MapUiKitScript.make_label("", 13)
@@ -184,8 +195,16 @@ func _on_save_pressed() -> void:
 	save_requested.emit()
 
 
+func _on_save_and_return_to_menu_pressed() -> void:
+	save_and_return_to_menu_requested.emit()
+
+
 func _on_save_and_quit_pressed() -> void:
 	save_and_quit_requested.emit()
+
+
+func _on_return_to_game_pressed() -> void:
+	return_to_game_requested.emit()
 
 
 func _on_quit_without_save_pressed() -> void:

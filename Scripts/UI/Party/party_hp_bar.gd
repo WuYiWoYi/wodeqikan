@@ -55,7 +55,7 @@ func _build_label() -> void:
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_label.add_theme_font_size_override("font_size", FONT_SIZE)
+	_label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(FONT_SIZE))
 	_label.add_theme_color_override("font_color", TEXT_COLOR)
 	_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
 	_label.add_theme_constant_override("shadow_offset_x", 1)

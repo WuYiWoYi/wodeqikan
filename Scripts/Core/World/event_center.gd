@@ -104,7 +104,7 @@ func _collect_fief_events() -> Array[Dictionary]:
 				settlement.display_name,
 				settlement.fief_recruitment_stock,
 				settlement.fief_recruitment_capacity,
-				settlement.population,
+				settlement.households,
 				settlement.prosperity,
 			],
 		})

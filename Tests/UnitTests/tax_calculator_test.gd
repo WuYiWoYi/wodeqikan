@@ -87,13 +87,23 @@ func _test_config_ranges() -> void:
 	)
 	_check(
 		config.town_households_min == 1000
-			and config.town_households_max == 2000,
-		"城镇户数范围为 1000–2000"
+			and config.town_households_max == 1500,
+		"城镇户数范围为 1000–1500"
 	)
 	_check(
-		config.castle_households_min == 100
-			and config.castle_households_max == 300,
-		"城堡户数范围为 100–300"
+		config.castle_households_min == 200
+			and config.castle_households_max == 400,
+		"城堡户数范围为 200–400"
+	)
+	_check(
+		config.town_prosperity_min == 1000
+			and config.town_prosperity_max == 2000,
+		"城镇初始繁荣度范围为 1000–2000"
+	)
+	_check(
+		config.castle_prosperity_min == 200
+			and config.castle_prosperity_max == 400,
+		"城堡初始繁荣度范围为 200–400"
 	)
 	_check(
 		is_equal_approx(config.tax_per_prosperity_per_day, 0.1),

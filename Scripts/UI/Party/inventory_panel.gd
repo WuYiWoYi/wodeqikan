@@ -86,7 +86,7 @@ func refresh() -> void:
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.focus_mode = Control.FOCUS_NONE
 		button.custom_minimum_size = Vector2(0.0, 52.0)
-		button.add_theme_font_size_override("font_size", 15)
+		button.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(15))
 		# 图标作为按钮内容，不额外覆盖点击区域；数量仍由按钮文本展示。
 		button.icon = _item_icon_texture(item_id)
 		button.expand_icon = false
@@ -445,7 +445,7 @@ func _clear_children(container: Node) -> void:
 func _make_label(label_text: String, font_size: int) -> Label:
 	var label := Label.new()
 	label.text = label_text
-	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_font_size_override("font_size", UiTheme.scaled_font_size(font_size))
 	return label
 
 
