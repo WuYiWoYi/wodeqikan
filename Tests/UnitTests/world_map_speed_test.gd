@@ -44,6 +44,9 @@ func _run() -> void:
 	_test_acceptance_formula()
 	_test_night_boundaries()
 	_test_all_party_kinds_use_same_formula()
+	_test_mount_based_cavalry_and_player()
+	_test_mounted_horse_not_double_counted()
+	_test_zero_value_items_hidden()
 	_test_actual_movement_matches_breakdown()
 
 
@@ -81,13 +84,14 @@ func _setup_fixture() -> bool:
 		_check(false, "创建玩家部队")
 		return false
 
-	# 38 人：20 骑兵 + 18 步兵，其中 10 名步兵未骑马（8 名步兵骑马）。
+	# 38 人：28 名实际装备马匹的人员 + 10 名未骑马步兵。
+	# 骑兵判定只看 MOUNT 装备：骑兵兵种未装马不算骑兵，步兵装马同样计入。
 	for i: int in range(20):
-		_add_unit(_player, cavalry)
+		_equip_mount(_add_unit(_player, cavalry))
 	for i: int in range(18):
 		var unit := _add_unit(_player, infantry)
 		if i < 8:
-			unit.is_mounted = true
+			_equip_mount(unit)
 	# 5 名俘虏。
 	for i: int in range(5):
 		_player.prisoner_unit_ids.append("PRISONER_%d" % i)
@@ -103,6 +107,14 @@ func _add_unit(party: PartyData, config: UnitConfig) -> UnitData:
 	return unit
 
 
+## 测试夹具：写入 MOUNT 装备槽（与真实装备流程保持同一权威字段）。
+func _equip_mount(unit: UnitData) -> void:
+	if unit == null:
+		return
+	unit.equipment[EquipmentConfig.SLOT_NAMES[EquipmentConfig.Slot.MOUNT]] = MOUNT_ID
+	unit.is_mounted = true
+
+
 func _test_acceptance_formula() -> void:
 	var breakdown: Dictionary = _map.get_movement_speed_breakdown(_player)
 	_check(
@@ -110,8 +122,13 @@ func _test_acceptance_formula() -> void:
 		"38 人部队规模惩罚 -0.8"
 	)
 	_check(
-		is_equal_approx(float(breakdown["cavalry_bonus"]), 4.0),
-		"20 名骑兵加成 +4.0"
+		is_equal_approx(float(breakdown["cavalry_bonus"]), 5.6),
+		"28 名装备马匹人员加成 +5.6"
+	)
+	_check(
+		int(breakdown["cavalry_count"]) == 28
+			and int(breakdown["unmounted_foot_count"]) == 10,
+		"骑兵按实际装备马匹统计（含步兵与玩家规则）"
 	)
 	_check(
 		is_equal_approx(float(breakdown["spare_horse_bonus"]), 1.0),
@@ -122,18 +139,18 @@ func _test_acceptance_formula() -> void:
 		"5 名俘虏惩罚 -0.5"
 	)
 	_check(
-		is_equal_approx(float(breakdown["day_speed"]), 33.7),
-		"白天移速 33.7"
+		is_equal_approx(float(breakdown["day_speed"]), 35.3),
+		"白天移速 35.3"
 	)
 	_check(
-		is_equal_approx(float(breakdown["effective"]), 33.7),
-		"白天最终移速 33.7"
+		is_equal_approx(float(breakdown["effective"]), 35.3),
+		"白天最终移速 35.3"
 	)
 	_check(
 		is_equal_approx(
-			_map.get_effective_movement_speed(_player), 33.7
+			_map.get_effective_movement_speed(_player), 35.3
 		),
-		"统一入口返回 33.7"
+		"统一入口返回 35.3"
 	)
 
 	var labels: Array[String] = []
@@ -144,7 +161,7 @@ func _test_acceptance_formula() -> void:
 		displays.append(str(item.get("display", "")))
 	_check(labels.has("基础移速") and displays.has("+30"), "ALT 明细包含基础移速 +30")
 	_check(labels.has("部队规模") and displays.has("-0.8"), "ALT 明细包含部队规模 -0.8")
-	_check(labels.has("部队中的骑兵") and displays.has("+4"), "ALT 明细包含骑兵 +4")
+	_check(labels.has("部队中的骑兵") and displays.has("+5.6"), "ALT 明细包含骑兵 +5.6")
 	_check(labels.has("空闲的马") and displays.has("+1"), "ALT 明细包含空闲的马 +1")
 	_check(labels.has("俘虏") and displays.has("-0.5"), "ALT 明细包含俘虏 -0.5")
 	_check(not labels.has("夜间行军"), "白天不显示夜间行军项")
@@ -153,11 +170,11 @@ func _test_acceptance_formula() -> void:
 	_set_time_hour(20, 0)
 	var night: Dictionary = _map.get_movement_speed_breakdown(_player)
 	_check(
-		is_equal_approx(float(night["effective"]), 25.3),
-		"夜间最终移速 25.3（33.7 × 0.75）"
+		is_equal_approx(float(night["effective"]), 26.5),
+		"夜间最终移速 26.5（35.3 × 0.75）"
 	)
 	_check(
-		not is_equal_approx(float(night["effective"]), 33.7 - 7.5),
+		not is_equal_approx(float(night["effective"]), 35.3 - 7.5),
 		"夜间惩罚不是固定扣除 7.5"
 	)
 	var has_night_item: bool = false
@@ -172,25 +189,25 @@ func _test_night_boundaries() -> void:
 	_set_time_hour(18, 59)
 	_check(
 		not _map.is_night_time()
-		and is_equal_approx(_map.get_effective_movement_speed(_player), 33.7),
+		and is_equal_approx(_map.get_effective_movement_speed(_player), 35.3),
 		"18:59 仍为白天速度"
 	)
 	_set_time_hour(19, 0)
 	_check(
 		_map.is_night_time()
-		and is_equal_approx(_map.get_effective_movement_speed(_player), 25.3),
+		and is_equal_approx(_map.get_effective_movement_speed(_player), 26.5),
 		"19:00 进入夜间并应用 25% 惩罚"
 	)
 	_set_time_hour(4, 59)
 	_check(
 		_map.is_night_time()
-		and is_equal_approx(_map.get_effective_movement_speed(_player), 25.3),
+		and is_equal_approx(_map.get_effective_movement_speed(_player), 26.5),
 		"04:59 仍为夜间速度"
 	)
 	_set_time_hour(5, 0)
 	_check(
 		not _map.is_night_time()
-		and is_equal_approx(_map.get_effective_movement_speed(_player), 33.7),
+		and is_equal_approx(_map.get_effective_movement_speed(_player), 35.3),
 		"05:00 恢复白天速度"
 	)
 	_set_time_hour(12, 0)
@@ -212,11 +229,11 @@ func _test_all_party_kinds_use_same_formula() -> void:
 			kind as PartyData.PartyKind
 		)
 		for i: int in range(20):
-			_add_unit(party, load(CAVALRY_PATH) as UnitConfig)
+			_equip_mount(_add_unit(party, load(CAVALRY_PATH) as UnitConfig))
 		for i: int in range(18):
 			var unit := _add_unit(party, load(INFANTRY_PATH) as UnitConfig)
 			if i < 8:
-				unit.is_mounted = true
+				_equip_mount(unit)
 		for i: int in range(5):
 			party.prisoner_unit_ids.append("P_%d_%d" % [kind, i])
 		party.inventory_data.add_item(MOUNT_ID, 15)
@@ -226,6 +243,114 @@ func _test_all_party_kinds_use_same_formula() -> void:
 			is_equal_approx(_map.get_effective_movement_speed(party), expected),
 			"部队类型 %d 使用同一移速公式" % kind
 		)
+
+
+## 骑兵只按实际装备马匹统计：骑兵兵种未装马不算，玩家/步兵装马同样计入。
+func _test_mount_based_cavalry_and_player() -> void:
+	var party := _parties.create_party(
+		"FACTION_TEST", Vector2.ZERO, "装马判定", PartyData.PartyKind.GENERIC
+	)
+	var player_unit := _add_unit(party, load(CAVALRY_PATH) as UnitConfig)
+	player_unit.is_player_character = true
+	# 骑兵兵种配置可能自带默认坐骑；先卸下，验证“未装备马匹不计入”。
+	_unequip_mount(player_unit)
+	var foot_unit := _add_unit(party, load(INFANTRY_PATH) as UnitConfig)
+	_set_time_hour(12, 0)
+
+	var baseline: Dictionary = _map.get_movement_speed_breakdown(party)
+	_check(
+		int(baseline["cavalry_count"]) == 0
+			and not _item_labels(baseline).has("部队中的骑兵"),
+		"骑兵兵种未装备马匹时不提供骑兵加成"
+	)
+	_check(
+		is_equal_approx(float(baseline["effective"]), 30.0),
+		"无骑兵、无背包马时移速为 30.0"
+	)
+
+	_equip_mount(player_unit)
+	var player_mounted: Dictionary = _map.get_movement_speed_breakdown(party)
+	_check(
+		int(player_mounted["cavalry_count"]) == 1
+			and is_equal_approx(float(player_mounted["effective"]), 30.2),
+		"玩家本人装备马匹后计入骑兵并 +0.2"
+	)
+
+	_equip_mount(foot_unit)
+	var both_mounted: Dictionary = _map.get_movement_speed_breakdown(party)
+	_check(
+		int(both_mounted["cavalry_count"]) == 2
+			and is_equal_approx(float(both_mounted["effective"]), 30.4),
+		"步兵装备马匹同样计入骑兵，按人数累计加成"
+	)
+
+	_unequip_mount(foot_unit)
+	var player_only: Dictionary = _map.get_movement_speed_breakdown(party)
+	_check(
+		int(player_only["cavalry_count"]) == 1
+			and is_equal_approx(float(player_only["effective"]), 30.2),
+		"卸下马匹后对应骑兵加成消失"
+	)
+
+
+## 已装备马匹从背包移出：不会同时计入骑兵加成与空闲马加成。
+func _test_mounted_horse_not_double_counted() -> void:
+	var party := _parties.create_party(
+		"FACTION_TEST", Vector2.ZERO, "马匹去重", PartyData.PartyKind.GENERIC
+	)
+	var unit := _add_unit(party, load(INFANTRY_PATH) as UnitConfig)
+	party.inventory_data.add_item(MOUNT_ID, 2)
+	_check(
+		_units.equip_mount(unit.unit_id, MOUNT_ID, party),
+		"真实装备流程：从背包取一匹马装备"
+	)
+	_set_time_hour(12, 0)
+	var breakdown: Dictionary = _map.get_movement_speed_breakdown(party)
+	_check(
+		int(breakdown["cavalry_count"]) == 1
+			and int(breakdown["backpack_mount_count"]) == 1,
+		"已装备的 1 匹马不再计入背包空闲马"
+	)
+	_check(
+		is_equal_approx(float(breakdown["cavalry_bonus"]), 0.2),
+		"装备马匹的人员只提供一次骑兵加成"
+	)
+	_check(
+		not _item_labels(breakdown).has("空闲的马"),
+		"没有未骑马步兵时不显示空闲马加成"
+	)
+
+
+## 没有实际影响的项目不显示：仅基础移速占一行。
+func _test_zero_value_items_hidden() -> void:
+	var party := _parties.create_party(
+		"FACTION_TEST", Vector2.ZERO, "零值过滤", PartyData.PartyKind.GENERIC
+	)
+	for i: int in range(10):
+		_add_unit(party, load(INFANTRY_PATH) as UnitConfig)
+	_set_time_hour(12, 0)
+	var breakdown: Dictionary = _map.get_movement_speed_breakdown(party)
+	var labels: Array[String] = _item_labels(breakdown)
+	_check(
+		labels.size() == 1 and labels[0] == "基础移速",
+		"零值项目全部隐藏，仅保留基础移速"
+	)
+
+
+func _item_labels(breakdown: Dictionary) -> Array[String]:
+	var labels: Array[String] = []
+	for item_value: Variant in breakdown.get("items", []):
+		labels.append(str((item_value as Dictionary).get("label", "")))
+	return labels
+
+
+func _unequip_mount(unit: UnitData) -> void:
+	if unit == null:
+		return
+	unit.equipment.erase(
+		EquipmentConfig.SLOT_NAMES[EquipmentConfig.Slot.MOUNT]
+	)
+	unit.is_mounted = false
 
 
 func _test_actual_movement_matches_breakdown() -> void:

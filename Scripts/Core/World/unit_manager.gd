@@ -275,6 +275,19 @@ func get_units_of_party(party: PartyData) -> Array[UnitData]:
 	return result
 
 
+## 当前具备战斗能力（未死亡且生命值大于 0）的成员数量。
+## UI 展示口径与战斗资格判定共用该入口，不修改部队真实成员列表。
+func get_combat_ready_member_count(party: PartyData) -> int:
+	if party == null:
+		return 0
+	var count: int = 0
+	for unit_id: String in party.member_unit_ids:
+		var unit := get_unit(unit_id)
+		if unit != null and unit.is_alive():
+			count += 1
+	return count
+
+
 # ---------------------------------------------------------------------------
 # 经验与升级
 # ---------------------------------------------------------------------------

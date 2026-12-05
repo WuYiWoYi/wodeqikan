@@ -1,8 +1,9 @@
 class_name FamilyEconomyManager
 extends RefCounted
-## 家族领地税收与王国贡金分配的每日经济结算入口。
+## 每日经济结算入口：野外部队日薪、家族领地税收与王国贡金分配。
 ##
 ## 唯一规则：
+## - 玩家/NPC 贵族的野外部队日薪先从各自个人金币账户扣除，与封地税收完全分开；
 ## - 每个封地每日先以税收支付真实驻军工资，再把净收入分配给该家族的有效经济成员；
 ## - 每名有效经济成员获得一份，家族金库另获得等额一份；
 ## - 税收不足时先由家族金库补差额，再由成员平均承担；成员不足只扣到 0 并记录缺口；
@@ -33,6 +34,15 @@ const MAX_TREASURY_RECORDS: int = 500
 
 ## 上一次完成税收结算的游戏日；-1 表示尚未初始化。
 var last_settled_day: int = -1
+## 上一次完成部队日薪结算的游戏日；-1 表示尚未初始化。
+## 部队日薪与封地税收结算日分开：玩家/NPC 贵族的野外部队日薪不属于封地税收，
+## 必须在税收分配前从各自个人金币账户扣除。
+var last_party_wage_settled_day: int = -1
+## 只读统计：最近一次部队日薪结算实际扣除总额与仍未支付的缺口。
+var last_party_wage_paid: float = 0.0
+var last_party_wage_shortfall: float = 0.0
+## 最近一次部队日薪结算的逐部队结果，供测试/调试读取。
+var last_party_wage_results: Array[Dictionary] = []
 ## 只读统计：最近一次税收结算实际发放到成员个人金币的总额，供测试/调试使用。
 var last_tax_distributed: float = 0.0
 ## 只读统计：最近一次结算实际支付的驻军工资与仍未支付的工资缺口。
@@ -82,6 +92,113 @@ func set_player_party_id(party_id: String) -> void:
 
 func initialize_last_day(day: int) -> void:
 	last_settled_day = day
+
+
+## 读档/新游戏初始化部队日薪结算日；旧存档缺失该字段时由调用方传入
+## 当前游戏日，避免读档后追溯扣除历史日薪。
+func initialize_party_wage_day(day: int) -> void:
+	last_party_wage_settled_day = day
+
+
+## 世界日边界入口：只按游戏日推进，暂停与倍率变化不会重复结算。
+func update_daily_party_wages() -> void:
+	settle_party_wages(int(TimeManager.get_date_parts()["total_days"]))
+
+
+## 部队日薪结算；与封地税收/驻军工资完全分开：
+## - 玩家部队从 PlayerProfile.gold 扣除；
+## - NPC 贵族部队从各自 PartyData.gold 扣除；
+## - 城镇/城堡驻军不在此处结算，仍由封地税收先税后薪完成。
+## 同一天重复调用安全；资金不足时最多扣到 0，不产生负数或负债。
+func settle_party_wages(day: int) -> void:
+	if day <= last_party_wage_settled_day:
+		return
+	last_party_wage_settled_day = day
+	last_party_wage_paid = 0.0
+	last_party_wage_shortfall = 0.0
+	last_party_wage_results.clear()
+	if _party_manager == null:
+		return
+	var parties: Array[PartyData] = _party_manager.get_all_parties()
+	parties.sort_custom(func(a: PartyData, b: PartyData) -> bool:
+		return a.party_id < b.party_id
+	)
+	for party: PartyData in parties:
+		if not _should_settle_party_wage(party):
+			continue
+		var wage: int = _party_manager.get_total_wage(party.party_id)
+		if wage <= 0:
+			continue
+		var paid: float = _take_party_wage(party, float(wage))
+		var shortfall: float = GoldUtils.normalize(float(wage) - paid)
+		last_party_wage_paid = GoldUtils.normalize(
+			last_party_wage_paid + paid
+		)
+		last_party_wage_shortfall = GoldUtils.normalize(
+			last_party_wage_shortfall + shortfall
+		)
+		last_party_wage_results.append({
+			"party_id": party.party_id,
+			"party_name": party.party_name,
+			"payer": "player" if _is_player_party(party) else "noble",
+			"noble_id": party.leader_noble_id,
+			"wage": float(wage),
+			"paid": paid,
+			"shortfall": shortfall,
+		})
+
+
+func get_last_party_wage_results() -> Array[Dictionary]:
+	return last_party_wage_results.duplicate(true)
+
+
+## 只有玩家部队和有独立贵族领袖的 NPC 部队支付野外日薪。
+## 强盗、村民、商队、驻军等没有贵族薪资主体的部队不进入本结算。
+func _should_settle_party_wage(party: PartyData) -> bool:
+	if party == null:
+		return false
+	if _is_player_party(party):
+		return true
+	if party.is_player_controlled() or party.leader_noble_id.is_empty():
+		return false
+	if _noble_manager == null:
+		return false
+	var noble: NobleData = _noble_manager.get_noble(party.leader_noble_id)
+	if noble == null or not noble.alive or noble.is_player_lord:
+		return false
+	return noble.party_id == party.party_id
+
+
+func _is_player_party(party: PartyData) -> bool:
+	if party == null:
+		return false
+	if not _player_party_id.is_empty():
+		return party.party_id == _player_party_id
+	return party.is_player_controlled()
+
+
+## 日薪只写唯一金币账户：玩家 → PlayerProfile；NPC 贵族 → 其 PartyData。
+## 余额不足时最多扣到 0，返回实际扣除额。
+func _take_party_wage(party: PartyData, amount: float) -> float:
+	if party == null or amount <= 0.0:
+		return 0.0
+	if _is_player_party(party):
+		if _player_profile == null:
+			return 0.0
+		var player_available: float = GoldUtils.normalize(
+			maxf(0.0, _player_profile.gold)
+		)
+		var player_take: float = GoldUtils.normalize(
+			minf(amount, player_available)
+		)
+		if player_take > 0.0 and _player_profile.spend_gold(player_take):
+			return player_take
+		return 0.0
+	var available: float = GoldUtils.normalize(maxf(0.0, party.gold))
+	var take: float = GoldUtils.normalize(minf(amount, available))
+	if take > 0.0 and party.spend_gold(take):
+		return take
+	return 0.0
 
 
 ## 每日税收结算；同一天重复调用不会重复发放。

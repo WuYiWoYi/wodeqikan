@@ -126,7 +126,7 @@ GameManager (Autoload)
 | `HouseManager` | `HouseData` 增删查、领袖/贵族/封地成员关系、家族按旗帜映射 | 王国战争决策、UI |
 | `KingdomManager` | `KingdomData` 增删查、统治家族/国王/附庸、对称战争/结盟关系、战争传播 | 和平/战争指数、贡金结算、外交 UI、战役指挥 |
 | `DiplomacyManager` | 每对王国一条双边记录、双向和平/战争指数、道路接壤判定、每日自动宣战/议和、贡金协议与战争指数损失 | 修改 `KingdomManager` 的战争权威字段（除 `declare_war/end_war` 接口外）、UI |
-| `FamilyEconomyManager` | 逐封地“税收 → 真实驻军工资 → 成员/金库分配”、贡金按有效 AI 领主分摊/收取、家族/王国财政兜底 | 决定税率、修改封地税收缓存、UI |
+| `FamilyEconomyManager` | 野外部队日薪（玩家/NPC 贵族各自账户）、逐封地“税收 → 真实驻军工资 → 成员/金库分配”、贡金按有效 AI 领主分摊/收取、家族/王国财政兜底 | 决定税率、修改封地税收缓存、把野外部队工资计入封地税收、UI |
 | `SettlementEconomyManager` | 地点存粮/户数/繁荣度每日结算、税收缓存刷新、来源明细与 `settlement_economy_settled` 广播 | 修改所有权/驻军/市场库存、UI |
 | `VillageCaravanManager` | 每村一支村民队伍的装货/出发/到达/返程/逃离状态机，调用现有移动与市场接口 | 直接写坐标、市场库存或地点存粮（交付经 `SettlementEconomyManager`） |
 | `GarrisonManager` | 城堡/城镇人口与驻军一次性初始化（城镇 50–100）、驻军成员关系、玩家↔驻军双向调动、真实驻军工资查询 | 普通部队 AI、采邑征召、UI、战斗结算、独立工资扣款 |
@@ -245,7 +245,7 @@ Manager → EventBus（只发事实）
 | `UnitData.status`（ACTIVE/WOUNDED 等） | `UnitManager`（战斗结算时由 `BattleManager`） | 伤兵保留身份，治疗/结算走管理器接口 |
 | `UnitData.prisoner_owner_party_id` / `sold_to_settlement_id` | `PartyManager` / `PrisonerTradeManager` | 成员与俘虏互斥；售出单位退出玩家控制 |
 | `PartyData.prisoner_unit_ids` | `PartyManager` | 与 `UnitData.prisoner_owner_party_id` 双向一致 |
-| `PartyData.inventory_data`、`PlayerProfile` 金币/物品 | `PartyManager` / `PlayerProfile` / `MarketManager`（结算） | NPC 与玩家共用背包结构；交易由 `MarketManager` 原子结算 |
+| `PartyData.inventory_data`、`PlayerProfile` 金币/物品 | `PartyManager` / `PlayerProfile` / `MarketManager`（交易结算） / `FamilyEconomyManager`（日薪与税收结算） | NPC 与玩家共用背包结构；交易由 `MarketManager` 原子结算；野外日薪只写各自金币账户 |
 | 补给结算日、剩余补给 | `SupplyManager` | 只在 `WorldTime` 日边界结算 |
 | `healing_last_settled_hour` | `WoundedHealingManager` | 只在 `WorldTime` 整小时边界治疗 |
 | 村庄/城镇市场库存、市场马匹实例 | `MarketManager` | 地点与 UI 只读 |

@@ -763,6 +763,10 @@ func _test_camera_zoom_indicator() -> void:
 		"最大缩放为 1.4x，同时高于默认 1.2x 以保留放大余量"
 	)
 	_check(
+		is_equal_approx(indicator.get_zoom_min(), 0.35),
+		"最小缩放恢复为 0.35x"
+	)
+	_check(
 		indicator.get_indicator_alpha() <= 0.01,
 		"未操作滚轮时缩放指示条保持隐藏"
 	)

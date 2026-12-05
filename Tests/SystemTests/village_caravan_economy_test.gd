@@ -211,6 +211,93 @@ func _run() -> void:
 				"停留结束后开始返村"
 			)
 
+	_test_trade_patrol_cycle(caravans)
+
+
+## 贸易日/巡逻日按世界日期交替：连续 4 天应为 贸易-巡逻-贸易-巡逻，
+## 每个傍晚都返回所属村庄；巡逻日不装货、不交易。
+func _test_trade_patrol_cycle(caravans: Array[PartyData]) -> void:
+	if caravans.size() < 2:
+		_check(false, "存在用于巡逻周期测试的村民队伍")
+		return
+	var party: PartyData = caravans[1]
+	var village := _context.settlement_manager.get_settlement(party.village_id)
+	if village == null:
+		_check(false, "巡逻周期测试村庄存在")
+		return
+	var destination := _context.settlement_manager.get_settlement(
+		village.parent_settlement_id
+	)
+	if destination == null:
+		_check(false, "巡逻周期测试目的地存在")
+		return
+	# 从自家村庄的清晨开始，阶段与出发日按真实存档字段重置。
+	party.world_position = village.world_position
+	party.target_position = village.world_position
+	party.movement_state = PartyData.MovementState.IDLE
+	party.caravan_phase = PartyData.CaravanPhase.AT_VILLAGE
+	party.caravan_last_depart_day = -1
+	party.caravan_loaded = false
+	var hour_seconds: float = TimeManager.REAL_SECONDS_PER_GAME_HOUR
+	for cycle_day: int in range(4):
+		TimeManager.restore_world_time(
+			(float(cycle_day) * 24.0 + 8.0) * hour_seconds,
+			TimeManager.SPEED_PAUSED
+		)
+		var cargo_before: int = _cargo_count(party)
+		var traded_before: int = party.caravan_traded_day
+		_context.village_caravan_manager.call(
+			"_tick_at_village", party, cycle_day,
+			_context.economy_config.caravan_depart_hour
+		)
+		if cycle_day % 2 == 0:
+			_check(
+				party.caravan_phase == PartyData.CaravanPhase.TO_DESTINATION
+					and party.caravan_target_settlement_id
+						== destination.settlement_id,
+				"第 %d 天贸易日前往所属城镇/城堡" % (cycle_day + 1)
+			)
+		else:
+			_check(
+				party.caravan_phase == PartyData.CaravanPhase.PATROLLING,
+				"第 %d 天巡逻日在村庄附近巡逻" % (cycle_day + 1)
+			)
+			_check(
+				party.target_position.distance_to(
+					village.world_position
+				) <= _context.economy_config.caravan_patrol_radius + 200.0,
+				"第 %d 天巡逻点位于所属村庄附近" % (cycle_day + 1)
+			)
+			_check(
+				_cargo_count(party) == cargo_before,
+				"第 %d 天巡逻日不装货" % (cycle_day + 1)
+			)
+			_check(
+				party.caravan_traded_day == traded_before,
+				"第 %d 天巡逻日不交易" % (cycle_day + 1)
+			)
+			TimeManager.restore_world_time(
+				(float(cycle_day) * 24.0 + 18.0) * hour_seconds,
+				TimeManager.SPEED_PAUSED
+			)
+			_context.village_caravan_manager.call(
+				"_tick_patrolling", party, cycle_day, 18
+			)
+			_check(
+				party.caravan_phase == PartyData.CaravanPhase.RETURNING,
+				"第 %d 天巡逻日傍晚返村" % (cycle_day + 1)
+			)
+		# 模拟结束当日行程回到村庄：阶段回到 AT_VILLAGE，夜间在村内停留。
+		party.world_position = village.world_position
+		party.target_position = village.world_position
+		party.movement_state = PartyData.MovementState.IDLE
+		party.caravan_phase = PartyData.CaravanPhase.RETURNING
+		_context.village_caravan_manager.call("_tick_returning", party)
+		_check(
+			party.caravan_phase == PartyData.CaravanPhase.AT_VILLAGE,
+			"第 %d 天夜间在所属村庄停留" % (cycle_day + 1)
+		)
+
 
 func _find_caravans() -> Array[PartyData]:
 	return _find_caravans_of(_context)

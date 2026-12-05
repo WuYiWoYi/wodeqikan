@@ -203,6 +203,10 @@ func _test_alt_details_and_no_mutation() -> void:
 	# Alt 只额外展开总人数与逐兵种明细。
 	var default_text: String = str(_map.call("get_hover_panel_text"))
 	_check(default_text.contains("步兵（1）"), "默认悬浮显示步兵分类")
+	_check(
+		default_text.contains("移动速度："),
+		"普通悬浮仍显示最终移速"
+	)
 	_check(_detail_labels().is_empty(), "默认悬浮不显示 Alt 明细")
 	var before := _party_snapshot(_probe)
 	_map.call("set_alt_detail_active", true)
@@ -214,8 +218,19 @@ func _test_alt_details_and_no_mutation() -> void:
 		joined.contains("民兵"),
 		"Alt 详情显示真实兵种（实际：%s）" % joined
 	)
+	_check(
+		not joined.contains("基础移速")
+			and not joined.contains("最终部队移速")
+			and not joined.contains("部队规模")
+			and not joined.contains("部队中的骑兵"),
+		"其他部队 Alt 不再展示移速加成与计算明细"
+	)
 	_map.call("set_alt_detail_active", false)
 	_check(_detail_labels().is_empty(), "松开 Alt 后恢复简洁悬浮")
+	_check(
+		str(_map.call("get_hover_panel_text")).contains("移动速度："),
+		"松开 Alt 后普通悬浮仍显示最终移速"
+	)
 	_check(_party_snapshot(_probe) == before, "展开详情不修改部队运行时状态")
 
 

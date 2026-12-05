@@ -36,7 +36,7 @@
 
 新世界尺寸为 7780×6615（`WorldContext.DEFAULT_WORLD_SIZE`），由 `Data/WorldMap/world_map_definition.tres` 的参考尺寸 1556×1323 按 `reference_scale = 5` 推导。地图几何、地点参考坐标、道路与山脉全部保存在该 Resource 中；`WorldMapDefinition` 只做参考坐标 → 世界坐标换算，不保存运行时状态。旧存档的 `world_size`（如 5000×3000）继续按存档值读取，尺寸与定义不一致时不启用新地形，回退为矩形边界与直线移动（见第 20 节）。
 
-摄像机支持跟随、方向键/WASD 平移和滚轮缩放（0.4x–1.4x）；缩放只改变表现层，数据坐标不变。上下限统一由 `WorldMap.CAMERA_ZOOM_MIN/MAX` 维护，滚轮与右侧缩放指示条共用同一范围。1920×1080 下默认缩放为 1.2x；UI 位于 CanvasLayer，不受相机缩放影响。
+摄像机支持跟随、方向键/WASD 平移和滚轮缩放（0.35x–1.4x）；缩放只改变表现层，数据坐标不变。上下限统一由 `WorldMap.CAMERA_ZOOM_MIN/MAX` 维护，滚轮与右侧缩放指示条共用同一范围。1920×1080 下默认缩放为 1.2x；UI 位于 CanvasLayer，不受相机缩放影响。
 
 ## 3. 部队移动
 
@@ -68,7 +68,10 @@ AI 部队由 `AIManager` 调用同一接口设置目标，不直接改字段：
 - **数据**：`PartyData.village_id`、`caravan_phase`、`caravan_target_settlement_id`、`caravan_last_depart_day`、`caravan_loaded`、`caravan_arrive_seconds`、`caravan_trade_seconds`、`caravan_depart_seconds`、`caravan_traded_day` 随存档持久化；仍使用 `PartyManager` / `IdGenerator` 的稳定 ID。
 - **初始生成**：新世界创建时直接生成在所属村庄坐标（`village.world_position`），处于 `AT_VILLAGE` 待命阶段，因此按 §16.2 在地点名称下方显示村民通用驻留旗帜，不显示普通圆形图标。初始成员人数一次性随机 5–10（`caravan_member_min` / `caravan_member_max`），写入真实队员列表并随存档保存；刷新 UI、AI 决策或读档均不重新随机。旧存档已有队伍保持原位置与阶段，不重新散布；只有清晨按日程出发后才离开村庄。
 - **速度**：村民队伍与其他部队一样使用统一移速公式；`caravan_move_speed` 等旧专属基础速度不再参与实际移动。
-- **日循环**：清晨（默认 6:00）从村庄市场实际库存按 `caravan_load_ratio`（30%）补货到 `caravan_capacity`；目的地固定为村庄 `parent_settlement_id` 指向的城镇/城堡，绝不按距离改选。
+- **日循环（2026-12-05：贸易/巡逻两日循环）**：按世界总天数奇偶交替，偶数日为贸易日、奇数日为巡逻日；使用绝对游戏日，暂停/加速不改变周期，读档后无需额外持久化字段即可恢复。
+  - **贸易日**：清晨（默认 6:00）从村庄市场实际库存按 `caravan_load_ratio`（30%）补货到 `caravan_capacity`；目的地固定为村庄 `parent_settlement_id` 指向的城镇/城堡，绝不按距离改选；傍晚返村过夜。
+  - **巡逻日**：清晨不装货、不设定贸易目的地；在所属村庄附近 `caravan_patrol_radius`（默认 220 世界像素）的固定巡逻点之间循环，傍晚按返程耗时提前返回村庄过夜。巡逻复用 `VillageCaravanManager` 阶段机与 `WorldMapManager.set_party_target()`，不新建独立 AI；返村时不会结算出售，避免意外交易。
+  - 阶段 `PATROLLING` 持久化在 `caravan_phase`；旧存档读到 `AT_VILLAGE` 后按当日奇偶自然进入贸易或巡逻，不重置队伍、货物或交易记录。
 - **地点停留**：抵达后立即停止移动，先等待 `caravan_trade_delay_hours`（默认 2 游戏小时）再实际交易；交易完成后至少等待 `caravan_post_trade_stay_hours`（默认 1 游戏小时），且正常交易日不早于 `caravan_earliest_depart_hour`（15:00）离开。
 - **返程时间**：离开时刻 = `max(交易时刻 + 交易后停留, 当日 15:00, 当日 caravan_return_hour - 实际返程耗时)`；短途队伍接近 18:00 回村，长途队伍允许 15:00 后出发并晚归，绝不瞬移。`caravan_return_hour` 不再作为“未到达就放弃”的硬截止。
 - **到达交易**：粮食按 1:1 转入地点存粮（受容量限制）；城镇与城堡均通过现有 `MarketManager.execute_npc_trade()` 出售剩余商品，金币进入队伍，货物进入对应城镇/城堡的独立市场库存。
@@ -224,7 +227,7 @@ WorldSimulation 更新 PartyData.world_position
 - 图标不保存权威坐标；场景重载时从数据重建。
 - 图标节点是 `PartyData` 的展示载体，不是实体本身。
 - 当前实现中 `PartyIcon._process` 每帧把显示位置 lerp 到 `PartyData.world_position`。
-- 部队图标只显示当前人数，不再显示部队名称；人数变化时同步更新 `CountLabel`。
+- 部队图标只显示当前人数，不再显示部队名称；人数变化时同步更新 `CountLabel`。人数口径为当前具备战斗能力的成员数（与左上角 `PartySizeLabel` 共用同一入口），伤员/失去战斗资格者不计入，真实成员列表与存档不变。
 
 ### 4.1 鼠标悬浮信息
 
@@ -633,7 +636,9 @@ WorldSimulation 更新 PartyData.world_position
 - 所有部队（玩家、NPC 贵族、村民队伍、商队、强盗、家族骑士等）都经过 `update_party_movement()` 与同一个 `get_effective_movement_speed()`。
 - 统一公式：`V0 = 30 - S + C + H - P`；白天 `Round1(V0)`，夜间（19:00–24:00、00:00–05:00）`Round1(V0 × 0.75)`，最终不低于 `MIN_MAP_SPEED`（1.0）。
 - `S = max(0, 存活成员数 - 30) × 0.1`，`C = 骑兵数 × 0.2`，`H = min(背包马匹数, 未骑马步兵数) × 0.1`，`P = 俘虏数 × 0.1`。
-- 骑兵读取真实 `UnitConfig.unit_class`；背包马匹只统计独立马匹实例，已装备马不会重复计入空闲马。
+- 骑兵只按是否实际装备马匹统计（`UnitData.is_mounted` / `MOUNT` 装备槽，含玩家本人与步兵，不要求骑兵兵种）；未装备马匹的人员（包括骑兵兵种）不计入。背包马匹只统计独立马匹实例，已装备马不会重复计入空闲马。
+- 移速明细只在玩家自身部队与顶栏 ALT 提示中输出；其他部队悬浮按住 ALT 不再展示移速加成与计算过程，仅保留普通悬浮中的最终移速。
+- 玩家自身移速明细只输出当前实际生效的项目：`部队规模`、`骑兵`、`空闲的马`、`俘虏`、`夜间行军` 为零时整行隐藏；`基础移速` 与最终移速始终显示。
 - `PartyData.movement_speed` 仅为旧存档兼容字段，不再参与实际移动；旧的 0.08 内部换算不再向玩家展示。
 - 小地图/战斗中的 `UnitData.move_speed` 与 `StatCalculator` 不受影响。
 - 夜间切换由每个 world tick 实时读取世界时间，移动中的部队无需重设目标即可生效。
@@ -656,7 +661,7 @@ WorldSimulation 更新 PartyData.world_position
 
 ### 11.7 圆形几何一致性与图集 UV 陷阱（2026-11-27 修复）
 
-- 圆形主体、黑色描边、玩家外圈与悬浮白色描边全部在 `PartyIcon` 的局部坐标中用 `draw_circle` / `draw_arc` 绘制；相机缩放由 `_set_camera_zoom()` 始终设置 `Vector2(z, z)`，`WorldEntities` 与图标节点没有附加缩放，因此 0.4x / 1x / 1.4x 下均保持正圆且同心。
+- 圆形主体、黑色描边、玩家外圈与悬浮白色描边全部在 `PartyIcon` 的局部坐标中用 `draw_circle` / `draw_arc` 绘制；相机缩放由 `_set_camera_zoom()` 始终设置 `Vector2(z, z)`，`WorldEntities` 与图标节点没有附加缩放，因此 0.35x / 1x / 1.4x 下均保持正圆且同心。
 - 旗帜遮罩使用 `map_flag_circle.gdshader` 的 `use_local_circle` 模式：`vertex()` 通过 `varying vec2 local_position` 传入画布局部像素坐标，`fragment()` 按 `circle_center = (0, 0)` 与 `circle_radius = get_flag_clip_radius() / sprite.scale` 裁剪。遮罩与主体/描边共用同一圆心和半径基准，与旗帜宽高比、父节点缩放无关。
 - 根因：`TextureRegion.get_trimmed_texture()` 返回 `AtlasTexture`；canvas shader 的 `UV` 是**整张图集**坐标（实测旗帜图集归一化范围约 u=0.188–0.813、v=0.125–0.875），不是有效贴图的 0–1。旧实现直接按 `UV - 0.5` 计算圆形遮罩，把遮罩拉伸成椭圆并放大到约 52×43 世界像素，覆盖黑色描边并溢出圆形标记。修复后旗帜严格限制在半径 16.25 的正圆内。
 - shader 保留原 UV 模式（默认 `use_local_circle = false`）供地点家族徽章等既有调用；本次未修改建筑徽章（KI546）。
@@ -886,7 +891,7 @@ WorldSimulation 更新 PartyData.world_position
 
 - 金币每帧读取 `PlayerProfile.gold`；购买、征召、工资与税收变化后下一帧更新。
 - 移速每帧调用 `WorldMapManager.get_effective_movement_speed(party)`，与其他悬浮/移动结算共用同一入口。
-- 部队人数每帧统计玩家部队成员：`可战斗`（`UnitData.is_alive()`）+ `伤员`（`UnitData.is_wounded()`）；永久死亡与俘虏不计入。
+- 顶栏 `PartySizeLabel` 只显示当前可战斗人数（`UnitData.is_alive()`，即未死亡且生命值 > 0），与大地图部队标记人数共用 `UnitManager.get_combat_ready_member_count()`；伤员、永久死亡与俘虏不计入。悬浮提示仍分别列出 `可战斗人数`、`伤员` 与 `俘虏`。
 - 生命值每帧读取 `WorldContext.get_player_unit()` 的真实 `UnitData`，显示 `生命 <current>/<max>`；被俘恢复与逃脱后同一帧刷新，不读取 UI 缓存或占位值。
 - 声望每帧读取 `WorldContext.get_player_prestige()`（内部为 `PlayerProfile.prestige`）；家族税收/贡金或未来任何写入后下一帧立即更新，无需重开面板。
 - 使用图标：`UI_金币.png`、`UI_移速.png`、`UI_人数.png`、`UI_声望.png`、`UI_玩家角色生命值.png`，路径集中在 `world_map.gd` 顶部常量；新图标与顶栏图标同为 40×40、等比缩放与最近邻采样。
@@ -896,10 +901,10 @@ WorldSimulation 更新 PartyData.world_position
 
 - 悬浮事件挂在每个 `<标签名>Entry` 容器上，图标与数值子节点忽略鼠标；移入图标或数值任意位置都显示同一提示，移出条目关闭。
 - 普通悬浮金币提示即显示余额与 `预计每日收入：+…`、`预计每日支出：-…`、`预计净收支：±…`，数据来自 `WorldContext.get_daily_balance_preview()`；按住 ALT 追加分项明细。
-- `get_daily_balance_preview()` 复用现有规则：玩家封地的税收缓存与真实驻军工资，并按 `FamilyEconomyManager.preview_player_settlement_items()` 只展示玩家本人实际获得/承担的份额（例如 `埃克托尼亚的税收：+20`、`埃克托尼亚驻军待支付薪资：-5`），不直接展示封地税收总额；部队工资只统计、不自动扣除，因此不计入预计支出。
+- `get_daily_balance_preview()` 复用现有规则：玩家部队日薪、玩家封地的税收缓存与真实驻军工资，并按 `FamilyEconomyManager.preview_player_settlement_items()` 只展示玩家本人实际获得/承担的份额（例如 `玩家部队日薪：-28`、`埃克托尼亚的税收：+20`、`埃克托尼亚驻军待支付薪资：-5`），不直接展示封地税收总额。
 - 明细逐项使用 `标签 + 带符号金额`；收入为正、支出为负，净额允许显示负号；无项目时只保留汇总行。
-- 悬浮移速简述显示 `当前部队移速：%.1f`；ALT 明细来自 `WorldMapManager.get_movement_speed_breakdown(party)`，显示 `基础移速 +30`、`部队规模`、`部队中的骑兵`、`空闲的马`、`俘虏`（夜间追加 `夜间行军`）与 `最终部队移速`，最终值复用实际有效移速，不再显示内部大地图移动系数。
-- 所有部队悬浮面板按住 ALT 同样展开移速构成，与实际移动、顶栏共用同一份 breakdown。
+- 悬浮移速简述显示 `当前部队移速：%.1f`；玩家自身部队与顶栏的 ALT 明细来自 `WorldMapManager.get_movement_speed_breakdown(party)`，显示 `基础移速 +30`、`部队规模`、`部队中的骑兵`、`空闲的马`、`俘虏`（夜间追加 `夜间行军`）与 `最终部队移速`，最终值复用实际有效移速，不再显示内部大地图移动系数。
+- 其他部队悬浮面板按住 ALT 只展开兵力构成，不再重复展示移速加成与计算过程；普通悬浮中的最终移速保留。
 - 悬浮部队人数显示标题 `部队`，随后为 `可战斗人数`、`伤员`、`俘虏`；数据分别来自成员真实状态与 `PartyData.prisoner_unit_ids`，互不重复统计。
 - 所有支持 ALT 的顶部信息提示在普通状态最下方左对齐显示“按住 ALT 查看详细信息”，字号小于正文且使用弱化颜色；ALT 状态隐藏，松开后无需移动鼠标立即恢复。
 - ALT 松开立即恢复简述；鼠标移出关闭提示。ALT 处理集中在 `world_map._input()`，与地点悬浮 Alt 共用 `set_alt_detail_active()`。

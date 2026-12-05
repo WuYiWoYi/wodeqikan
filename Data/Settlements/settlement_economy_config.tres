@@ -57,6 +57,7 @@ caravan_load_ratio = 0.3
 caravan_capacity = 120
 caravan_depart_hour = 6
 caravan_return_hour = 18
+caravan_patrol_radius = 220.0
 caravan_trade_delay_hours = 2.0
 caravan_post_trade_stay_hours = 1.0
 caravan_earliest_depart_hour = 15

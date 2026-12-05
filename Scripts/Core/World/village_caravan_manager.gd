@@ -20,6 +20,8 @@ const UNIT_TIER_POWER: Dictionary = {1: 1.0, 2: 2.0, 3: 4.0}
 const FIELD_POWER_ADVANTAGE: float = 8.0
 ## 村民队伍重建扣除户数时使用的来源标签。
 const REBUILD_HOUSEHOLD_SOURCE: String = "村民队伍重建"
+## 巡逻日围绕村庄循环使用的巡逻点数量；只影响表现路线，不进入存档。
+const PATROL_POINT_COUNT: int = 4
 
 var _party_manager: PartyManager = null
 var _settlement_manager: SettlementManager = null
@@ -39,6 +41,9 @@ var _flee_threat: Dictionary = {}
 var _power_cache: Dictionary = {}
 ## party_id -> 村庄显示名；用于村民队伍被消灭时的日志文本。
 var _known_caravans: Dictionary = {}
+## party_id -> 当前巡逻点序号。仅运行时使用；读档后从 0 开始，
+## 贸易日/巡逻日由世界日期奇偶决定，不依赖该序号。
+var _patrol_index: Dictionary = {}
 
 
 func setup(
@@ -149,6 +154,8 @@ func _tick_caravan(party: PartyData, day: int, hour: int) -> void:
 			_tick_trading(party, day)
 		PartyData.CaravanPhase.RETURNING:
 			_tick_returning(party)
+		PartyData.CaravanPhase.PATROLLING:
+			_tick_patrolling(party, day, hour)
 		_:
 			party.caravan_phase = PartyData.CaravanPhase.AT_VILLAGE
 
@@ -161,8 +168,15 @@ func _tick_at_village(party: PartyData, day: int, hour: int) -> void:
 	if party.caravan_last_depart_day == day:
 		return
 	var village := _settlement_manager.get_settlement(party.village_id)
+	if village == null:
+		return
+	# 贸易日与巡逻日按世界日期交替：偶数日贸易，奇数日巡逻。
+	# 使用绝对游戏日而不是运行计时，暂停/加速不会改变周期。
+	if not is_trade_day(day):
+		_begin_patrol_day(party, village, day)
+		return
 	var destination := _destination_for(village)
-	if village == null or destination == null:
+	if destination == null:
 		return
 	# 每次出发前从村庄补货到容量上限；上次未卖完的货物继续保留，
 	# _load_from_village 按剩余空间取货，不会重复装满。
@@ -172,6 +186,86 @@ func _tick_at_village(party: PartyData, day: int, hour: int) -> void:
 	party.caravan_last_depart_day = day
 	party.caravan_phase = PartyData.CaravanPhase.TO_DESTINATION
 	_send_to(party, destination)
+
+
+## 贸易日与巡逻日按世界日期交替：第 0/2/4… 天贸易，第 1/3/5… 天巡逻。
+## 使用绝对游戏日，不依赖运行时长或帧率；读档后周期保持一致。
+func is_trade_day(day: int) -> bool:
+	return day % 2 == 0
+
+
+## 巡逻日开始：不装货、不设定贸易目的地，只在村庄附近活动。
+func _begin_patrol_day(
+	party: PartyData, village: SettlementData, day: int
+) -> void:
+	party.caravan_phase = PartyData.CaravanPhase.PATROLLING
+	party.caravan_last_depart_day = day
+	# 巡逻不是贸易行程：即使背包残留旧货物，也不在回村时结算出售。
+	party.caravan_loaded = false
+	_reset_stay(party)
+	_patrol_index[party.party_id] = 0
+	_send_to_patrol_point(party, village, 0)
+
+
+## 巡逻日移动：在村庄周围巡逻点之间循环，傍晚前按返程耗时回村。
+func _tick_patrolling(party: PartyData, day: int, hour: int) -> void:
+	var village := _village(party)
+	if village == null:
+		party.caravan_phase = PartyData.CaravanPhase.AT_VILLAGE
+		return
+	var now: float = TimeManager.world_elapsed_seconds
+	var hour_seconds: float = TimeManager.REAL_SECONDS_PER_GAME_HOUR
+	var return_deadline: float = _day_start_seconds(day) + float(
+		_config.caravan_return_hour
+	) * hour_seconds
+	var distance: float = party.world_position.distance_to(
+		village.world_position
+	)
+	var speed: float = 0.0
+	if _world_map_manager != null:
+		speed = _world_map_manager.get_effective_movement_speed(party)
+	var travel_seconds: float = distance / speed if speed > 0.0 else 0.0
+	# 到达返村截止时刻或需要提前出发时立即回村，夜间不在外巡逻。
+	if hour >= _config.caravan_return_hour \
+			or now + travel_seconds >= return_deadline:
+		party.caravan_phase = PartyData.CaravanPhase.RETURNING
+		_send_to(party, village)
+		return
+	# 抵达一个巡逻点后切换到下一个，复用现有巡逻点循环，不新建 AI。
+	if party.movement_state == PartyData.MovementState.IDLE:
+		var next_index: int = (
+			int(_patrol_index.get(party.party_id, 0)) + 1
+		) % PATROL_POINT_COUNT
+		_patrol_index[party.party_id] = next_index
+		_send_to_patrol_point(party, village, next_index)
+
+
+func _send_to_patrol_point(
+	party: PartyData, village: SettlementData, index: int
+) -> void:
+	if _world_map_manager == null or village == null:
+		return
+	_world_map_manager.set_party_target(
+		party.party_id, _patrol_point(village, party, index)
+	)
+
+
+## 巡逻点按村庄 ID 固定角度，避免读档后路线随机漂移；不可通行时回退最近可行点。
+func _patrol_point(
+	village: SettlementData, party: PartyData, index: int
+) -> Vector2:
+	var radius: float = maxf(0.0, _config.caravan_patrol_radius)
+	var base_angle: float = float(abs(hash(party.village_id)) % 360)
+	var angle: float = deg_to_rad(
+		base_angle + 360.0 * float(index) / float(PATROL_POINT_COUNT)
+	)
+	var candidate: Vector2 = village.world_position + Vector2(
+		cos(angle), sin(angle)
+	) * radius
+	if _world_map_manager != null \
+			and not _world_map_manager.is_passable_position(candidate):
+		candidate = _nearest_passable_point(candidate)
+	return candidate
 
 
 func _tick_to_destination(party: PartyData, day: int) -> void:
@@ -291,9 +385,12 @@ func _tick_returning(party: PartyData) -> void:
 	)
 	if distance <= WorldMapManager.PARTY_SETTLEMENT_RADIUS:
 		party.caravan_phase = PartyData.CaravanPhase.AT_VILLAGE
+		# 只有贸易行程返回时才结算剩余货物；巡逻返村不触发任何交易。
+		var was_trade_trip: bool = party.caravan_loaded
 		party.caravan_loaded = false
 		_world_map_manager.stop_party(party.party_id)
-		_sell_remaining_at_village(party, village)
+		if was_trade_trip:
+			_sell_remaining_at_village(party, village)
 		return
 	if party.movement_state == PartyData.MovementState.IDLE:
 		_send_to(party, village)
@@ -410,6 +507,13 @@ func _resume_phase_target(party: PartyData) -> void:
 			var village := _village(party)
 			if village != null:
 				_send_to(party, village)
+		PartyData.CaravanPhase.PATROLLING:
+			var village := _village(party)
+			if village != null:
+				_send_to_patrol_point(
+					party, village,
+					int(_patrol_index.get(party.party_id, 0))
+				)
 		_:
 			pass
 
@@ -876,6 +980,7 @@ func _cleanup_destroyed() -> void:
 		var village_id: String = str(info.get("village_id", ""))
 		_known_caravans.erase(party_id)
 		_flee_threat.erase(party_id)
+		_patrol_index.erase(party_id)
 		if _world_log_manager != null:
 			_world_log_manager.add_event(
 				WorldLogEntry.EventType.PARTY_ELIMINATED,

@@ -464,19 +464,21 @@ func _test_speed_display() -> void:
 		str(_map.call("get_hover_panel_text")).contains("移动速度："),
 		"停止时仍显示移速"
 	)
-	# ALT 详解展示统一移速构成，且不暴露旧版内部移动系数。
+	# 其他部队 ALT 详解不再展示移速加成与计算过程，
+	# 但普通悬浮的最终移速保留。
 	_map.call("set_alt_detail_active", true)
 	_map.call("apply_hover_for_test", _merchant.world_position)
 	var alt_text: String = str(_map.call("get_hover_panel_text"))
-	_check(alt_text.contains("基础移速"), "NPC ALT 详解显示基础移速 30")
-	_check(alt_text.contains("部队规模"), "NPC ALT 详解显示部队规模修正")
 	_check(
-		alt_text.contains("最终部队移速"),
-		"NPC ALT 详解显示与实际移动一致的最终移速"
+		not alt_text.contains("基础移速")
+			and not alt_text.contains("最终部队移速")
+			and not alt_text.contains("部队规模")
+			and not alt_text.contains("部队中的骑兵"),
+		"NPC ALT 详解不再展示移速加成与计算明细"
 	)
 	_check(
-		not alt_text.contains("大地图移动系数"),
-		"NPC ALT 详解不再暴露内部移动系数"
+		alt_text.contains("移动速度："),
+		"NPC ALT 状态仍保留普通悬浮最终移速"
 	)
 	_map.call("set_alt_detail_active", false)
 	_map.call("clear_hover_for_test")

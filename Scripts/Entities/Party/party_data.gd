@@ -74,11 +74,13 @@ enum CaravanTradeLeg {
 }
 
 ## 村民队伍的日循环阶段（持久化）。夜间回到村庄后停在 AT_VILLAGE。
+## 贸易日与巡逻日按世界日期交替；PATROLLING 只用于巡逻日在村庄附近活动。
 enum CaravanPhase {
 	AT_VILLAGE,
 	TO_DESTINATION,
 	TRADING,
 	RETURNING,
+	PATROLLING,
 }
 
 ## 大地图行动意图：供悬浮面板展示，由现有权威字段推导。
@@ -580,7 +582,7 @@ static func from_dict(data: Dictionary) -> PartyData:
 	party.caravan_phase = _read_enum(
 		data.get("caravan_phase", CaravanPhase.AT_VILLAGE),
 		CaravanPhase.AT_VILLAGE,
-		CaravanPhase.RETURNING
+		CaravanPhase.PATROLLING
 	) as CaravanPhase
 	party.caravan_last_depart_day = int(
 		data.get("caravan_last_depart_day", -1)

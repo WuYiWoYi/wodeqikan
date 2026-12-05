@@ -2,7 +2,7 @@
 
 **核心数据：** `Scripts/Entities/Item/inventory_data.gd`、`Scripts/Core/World/player_profile.gd`、`Scripts/Entities/Item/mount_instance_data.gd`
 **核心逻辑：** `Scripts/Core/World/unit_manager.gd`、`Scripts/Core/World/party_manager.gd`、`Scripts/Core/World/item_manager.gd`、`Scripts/Core/World/market_manager.gd`、`Scripts/Entities/Trade/trade_session.gd`
-**状态：** 统一背包、独立马匹/猪实例、小数金币、工资统计、三级兵种与晋升、封地税收缓存、招募费用、完整背包 UI、村庄/城镇双栏交易、村庄特产与动态库存/按库存比例定价/每日补货、牲畜宰杀与 NPC 补给采购已实现；工资扣除尚未执行
+**状态：** 统一背包、独立马匹/猪实例、小数金币、野外部队日薪实际扣除、三级兵种与晋升、封地税收缓存、招募费用、完整背包 UI、村庄/城镇双栏交易、村庄特产与动态库存/按库存比例定价/每日补货、牲畜宰杀与 NPC 补给采购已实现
 
 ---
 
@@ -114,7 +114,8 @@
 - 上下马不改变工资。
 - `PartyManager.get_total_wage(party_id)` 汇总当前所有成员的工资；无效成员引用被跳过。
 - 部队面板显示金币与部队每日工资总额；士兵详情显示单个士兵工资。
-- 本阶段不执行定期扣除，不因工资不足触发离队或士气变化。
+- 野外部队日薪按游戏日实际扣除：玩家部队从 `PlayerProfile.gold` 扣除，NPC 贵族部队从各自 `PartyData.gold` 扣除；城镇/城堡驻军工资仍由封地税收支付。
+- 同一天只结算一次；资金不足时最多扣到 0，不产生负数、负债或自动解散。
 
 ## 4. 晋升（消耗品）
 
@@ -145,7 +146,7 @@
 - 采邑征召：不消耗金币，消耗村庄 `fief_recruitment_stock` 1 组、人口、繁荣度；马匹由配置直接装备，不消耗玩家背包。
 - 采邑征召士兵的日薪按 tier 使用 UnitConfig：Tier1 / 2 / 3 = 1 / 3 / 7。
 - 新游戏玩家金币为 10000；只影响新游戏，旧存档不补发、不重复发放。
-- 工资仍只统计，不因征召或税收自动扣除。
+- 玩家/NPC 贵族野外部队日薪每日从各自个人金币账户扣除；封地税收不用于抵扣野外部队工资。
 
 ### 4.1.2 雇佣兵价格与工资
 
@@ -157,9 +158,9 @@
 ## 4.1.1 每日收支预览（阶段 13 后续）
 
 - `WorldContext.get_daily_balance_preview()` 提供只读预览，供顶栏金币悬浮直接显示（ALT 追加分项）。
-- 收入项来自玩家授权封地的 `SettlementData.tax_income_per_day` 缓存，并按当前家族成员分配规则只取玩家本人份额；支出项来自玩家本人实际承担的驻军工资缺口。
+- 收入项来自玩家授权封地的 `SettlementData.tax_income_per_day` 缓存，并按当前家族成员分配规则只取玩家本人份额；支出项来自玩家本人承担的驻军工资缺口与玩家部队日薪。
 - 返回 `income_total`、`expense_total`、`net` 与逐项 `items`（标签 + 带符号金额）。
-- 该接口只汇总现有缓存，不新增经济公式，也不结算金币；封地税收/驻军工资已由 `FamilyEconomyManager` 按日结算，部队工资仍只统计、不自动扣除，因此不计入预计支出。
+- 该接口只汇总现有缓存与 `PartyManager.get_total_wage()`，不新增经济公式，也不结算金币；实际扣款由 `FamilyEconomyManager` 按日完成。
 
 ## 4.2 玩家背包 UI（阶段 11 新增）
 
@@ -446,8 +447,8 @@
 | 三级兵种基础属性 | 已实现 |
 | 经验成长 | 已实现（沿用 `add_exp`） |
 | 消耗物品晋升 | 已实现（数据层 + 部队面板按钮） |
-| 士兵工资与部队总额 | 已实现（统计/显示，不扣除） |
-| 工资定期扣除 | 未实现 |
+| 士兵工资与部队总额 | 已实现（统计/显示） |
+| 野外部队日薪扣除 | 已实现（玩家扣 `PlayerProfile.gold`，NPC 贵族扣各自 `PartyData.gold`，同日幂等） |
 | 封地税收缓存 | 已实现（统一 `TaxCalculator`：繁荣度 × 0.1；`SettlementEconomyManager` 每日刷新，封地系统边界同步） |
 | 城镇/城堡存粮 | 已实现（容量 500；农户产出、商队到达、市场采购、驻军/繁荣度消耗、缺粮与盈余；明细入档） |
 | 户数/繁荣度每日动态 | 已实现（村庄自然增长/低繁荣流失；城镇/城堡繁荣度偏差叠加每日自然增长 +1；缺粮损失、盈余转繁荣度；围城停止增长） |

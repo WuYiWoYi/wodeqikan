@@ -179,6 +179,7 @@ Milestone 1 只做基础面板；阶段 6 起村庄面板增加进入小场景�
 - 建筑信息面板顶部的驻扎部队改为统一 96×96 正方形 Panel、80×80 等比图标，城堡驻军使用所属家族旗帜；普通悬浮显示名称/类型/人数，按住 ALT 显示步兵/远程/骑兵构成，鼠标离开或地点面板关闭时隐藏。
 - 玩家部队的人数上限当前未实现，`GarrisonManager.get_party_member_capacity()` 保留为未来容量系统的接入点。
 - 驻军每日工资由城堡/城镇当日税收先支付；税收不足时由家族金库先补差，再由家族有效经济成员平均承担，仍不足的部分写入世界日志。`GarrisonManager` 只提供真实工资查询，不再独立扣款。
+- 玩家/NPC 贵族野外部队日薪不在此结算，由 `FamilyEconomyManager.settle_party_wages()` 从各自个人金币账户扣除；封地税收不得用于抵扣野外部队工资。
 - 驻军管理界面与双向调动仍只对城堡开放（`can_manage_garrison()` 只接受 CASTLE）；城镇守军用于场景巡逻展示。
 - 城堡小场景的驻军外观按城堡**当前真实所有者家族**显示罩袍：`SettlementData.owner_house_id → HouseData.banner_id → FamilyRegistry` 解析家族配置，保留单位自身的主/副罩袍差异；仅通过 `UnitVisual.set_family_tabard_override()` 修改本次表现层，不写入 `UnitData.appearance` / `family_id`，不改变装备、属性、经验或驻军人数。所有者变化后重新进入城堡即跟随新家族；无主城堡保留单位自身外观，不借用其他家族罩袍。城镇/村庄场景不启用该覆盖。
 - 城堡攻防阶段再实现战斗与归属变更。

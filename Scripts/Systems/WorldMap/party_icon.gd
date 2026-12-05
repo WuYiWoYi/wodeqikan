@@ -23,6 +23,9 @@ var _flag_texture_path: String = ""
 var _flag_sprite: Sprite2D = null
 var _count_label: Label = null
 var _last_count: int = -1
+## 展示人数由外部统一口径提供（只读）；为空时回退到成员总数。
+## 标记不自行判断战斗资格，避免与左上角人数出现两套规则。
+var _count_provider: Callable = Callable()
 var _floating_label: Label = null
 var _floating_tween: Tween = null
 var _last_floating_text: String = ""
@@ -37,10 +40,12 @@ func setup(
 	player_owned: bool,
 	flag_texture: Texture2D = null,
 	marker_color: Color = Color(0.0, 0.0, 0.0, 0.0),
-	style: PartyMarkerStyle = null
+	style: PartyMarkerStyle = null,
+	count_provider: Callable = Callable()
 ) -> void:
 	party = data
 	is_player = player_owned
+	_count_provider = count_provider
 	_style = style if style != null else PartyMarkerStyle.create_default()
 	if marker_color.a > 0.0:
 		_marker_color = marker_color
@@ -142,10 +147,13 @@ func _draw() -> void:
 
 
 ## 部队人数徽标；人数变化时同步更新。
+## 计数口径由外部统一提供（当前为可战斗人数），标记本身不做资格判断。
 func _refresh_count() -> void:
 	if _count_label == null or party == null:
 		return
 	var count: int = party.member_unit_ids.size()
+	if _count_provider.is_valid():
+		count = int(_count_provider.call(party))
 	if count == _last_count:
 		return
 	_last_count = count

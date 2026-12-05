@@ -95,6 +95,7 @@ func initialize_new_world(day: int = 0) -> void:
 	_last_settled_day = day
 	if _family_economy != null:
 		_family_economy.initialize_last_day(day)
+		_family_economy.initialize_party_wage_day(day)
 	ensure_relations_for_kingdoms()
 
 
@@ -971,6 +972,10 @@ func to_dict() -> Dictionary:
 			_family_economy.last_settled_day
 			if _family_economy != null else _last_settled_day
 		),
+		"party_wage_last_settled_day": (
+			_family_economy.last_party_wage_settled_day
+			if _family_economy != null else _last_settled_day
+		),
 		"relations": relations,
 	}
 
@@ -990,8 +995,15 @@ func load_from_dict(payload: Dictionary, fallback_world_seconds: float = 0.0) ->
 	)
 	if tax_day < 0:
 		tax_day = fallback_day
+	# 旧存档没有部队日薪结算日：以税收结算日/存档日为起点，不追溯扣除历史日薪。
+	var wage_day: int = int(
+		payload.get("party_wage_last_settled_day", tax_day)
+	)
+	if wage_day < 0:
+		wage_day = fallback_day
 	if _family_economy != null:
 		_family_economy.initialize_last_day(tax_day)
+		_family_economy.initialize_party_wage_day(wage_day)
 	var relation_values: Variant = payload.get("relations", {})
 	if relation_values is Dictionary:
 		for key: Variant in relation_values:

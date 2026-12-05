@@ -10,10 +10,10 @@ config_version=5
 
 [application]
 
-config/name="我的骑砍"
+config/name="我附庸的附庸"
 run/main_scene="res://Scenes/MainMenu/main_menu.tscn"
 config/features=PackedStringArray("4.6", "Forward Plus")
-config/icon="res://icon.svg"
+config/icon="uid://bnaecwmh2qfby"
 
 [autoload]
 

@@ -26,6 +26,8 @@ var _mercenary_manager: MercenaryManager = null
 var _captivity_manager: CaptivityManager = null
 ## 家族税收、和平/战争指数、议和与贡金的统一每日入口。
 var _diplomacy_manager: DiplomacyManager = null
+## 野外部队日薪的每日入口；与封地税收/驻军工资分开结算。
+var _family_economy_manager: FamilyEconomyManager = null
 ## 城堡驻军工资的每日入口；只在游戏日边界结算一次。
 var _garrison_manager: GarrisonManager = null
 ## 城镇/城堡存粮、户数与繁荣度的每日结算。
@@ -58,7 +60,8 @@ func bind(
 	settlement_economy_manager = null,
 	village_caravan_manager = null,
 	deserter_manager = null,
-	town_caravan_manager = null
+	town_caravan_manager = null,
+	family_economy_manager: FamilyEconomyManager = null
 ) -> void:
 	_unit_manager = unit_manager
 	_party_manager = party_manager
@@ -80,6 +83,7 @@ func bind(
 	_village_caravan_manager = village_caravan_manager
 	_deserter_manager = deserter_manager
 	_town_caravan_manager = town_caravan_manager
+	_family_economy_manager = family_economy_manager
 
 
 func on_world_tick(fixed_delta: float) -> void:
@@ -129,6 +133,11 @@ func on_world_tick(fixed_delta: float) -> void:
 	# 存粮/户数/繁荣度日结算先于家族税收，保证税基使用当天最新繁荣度。
 	if _settlement_economy_manager != null:
 		_settlement_economy_manager.update_daily()
+
+	# 野外部队日薪先于家族税收：玩家从个人金币、NPC 贵族从各自部队资金扣除，
+	# 不使用封地税收抵扣。驻军工资仍留在封地税收结算中。
+	if _family_economy_manager != null:
+		_family_economy_manager.update_daily_party_wages()
 
 	# 每日世界模拟：家族税收（含驻军工资）→ 和平指数 → 自动宣战 → 议和 → 贡金。
 	# 驻军工资已并入 FamilyEconomyManager 的封地税收结算，不再单独扣款。

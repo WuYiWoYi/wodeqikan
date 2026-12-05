@@ -2,7 +2,7 @@
 
 **核心数据：** `Scripts/Entities/Party/party_data.gd`
 **核心逻辑：** `Scripts/Core/World/party_manager.gd`
-**状态：** 数据、统一控制类型/部队类型标识、成员管理（含转队与读档校验）、四方阵营初始部队、大地图移动/跟随、底部 NPC 遭遇对话、战斗锁定、AI 行为、部队管理面板（部队概况/士兵/俘虏三段式、士兵缩略信息血条、按经验/兵种等级排序、右侧详情、坐骑装备/卸下、士兵履历）、工资统计、士兵美术预览、采邑/冒险者/雇佣兵招募成员接入已实现
+**状态：** 数据、统一控制类型/部队类型标识、成员管理（含转队与读档校验）、四方阵营初始部队、大地图移动/跟随、底部 NPC 遭遇对话、战斗锁定、AI 行为、部队管理面板（部队概况/士兵/俘虏三段式、士兵缩略信息血条、按经验/兵种等级排序、右侧详情、坐骑装备/卸下、士兵履历）、工资统计与日薪扣除、士兵美术预览、采邑/冒险者/雇佣兵招募成员接入已实现
 
 ---
 
@@ -123,7 +123,7 @@ party.member_unit_ids.has(unit.unit_id)
 | `transfer_member(unit_id, target_party_id) -> bool` | 转队，内部复用 `add_member` |
 | `remove_member(party_id, unit_id) -> bool` | 移除成员并清空归属；单位保留 |
 | `get_member_ids(party_id)` / `get_units_of_party(party_id)` | 获取成员 ID / 数据 |
-| `get_total_wage(party_id) -> int` | 汇总成员每日工资；只统计与展示，不自动扣除 |
+| `get_total_wage(party_id) -> int` | 汇总成员每日工资；日薪扣除由 `FamilyEconomyManager` 按日结算 |
 | `validate_membership_consistency() -> Array[String]` | 双向归属校验（含俘虏冲突），空列表表示通过 |
 | `get_prisoner_ids(party_id)` / `get_prisoner_units(party_id)` | 获取俘虏 ID / 数据 |
 | `is_prisoner(unit_id)` / `get_prisoner_owner_party_id(unit_id)` | 查询俘虏归属 |
@@ -345,7 +345,7 @@ P  = 俘虏数 × 0.1
 | 创建部队 | 已实现 |
 | 初始玩家/NPC 部队 | 已实现 |
 | 大地图直线移动 | 已实现 |
-| 移动速度 | 已实现：所有部队统一公式 `30 - S + C + H - P`，夜间 ×0.75；ALT 明细与实际移动一致 |
+| 移动速度 | 已实现：所有部队统一公式 `30 - S + C + H - P`，夜间 ×0.75；玩家自身 ALT 明细与实际移动一致，其他部队仅保留普通悬浮最终移速 |
 | 转队与重复成员防护 | 已实现（D024） |
 | 重复部队 ID 防护 | 已实现（D024） |
 | 读档成员关系校验 | 已实现（D025） |
@@ -371,7 +371,7 @@ P  = 俘虏数 × 0.1
 | 装备管理 UI | 本面板已移除；数据层 `equip_item_from_holder/unequip_slot_to_holder` 与其他界面保留 |
 | 雇佣兵身份与限制 | 已实现：`UnitData.is_mercenary` 持久化，数据层仍拒绝雇佣兵换装；本面板不提供换装入口 |
 | 晋升 UI | 本面板已移除；数据层 `UnitManager.promote_tier` 与其他界面保留 |
-| 工资统计 | 已实现：单兵工资 + 部队每日总额；不自动扣除 |
+| 工资统计与扣除 | 已实现：单兵工资 + 部队每日总额；玩家/NPC 贵族野外部队按日从各自个人金币账户扣除 |
 | 编队 | TODO(阶段6) |
 | 拆分/合并 | TODO(阶段7) |
 
@@ -473,7 +473,7 @@ FiefRecruitmentManager / AdventurerRecruitmentManager / MercenaryManager
 - 雇佣兵额外写入 `is_mercenary = true`，之后所有装备/坐骑变更都会被 `UnitManager` 拒绝；详见 [Mercenary_System.md](Mercenary_System.md)。
 - 加入失败时招募管理器回滚已创建单位，保持 `UnitData` 与 `member_unit_ids` 双向一致。
 - 招募单位写入 `recruit_source`、`recruit_settlement_id`、`origin_faction_id`、`joined_at_game_time`，不改变部队 `control_type`、`ai_type` 或路线。
-- 部队人数上限目前不限制；工资仍只统计不扣除。
+- 部队人数上限目前不限制；玩家/NPC 贵族野外部队日薪每日从各自个人金币账户扣除。
 - 候选人本身不是部队成员，只有招募成功后才进入 `PartyManager`。
 
 ## 15. 贵族指挥与政治身份（阶段 8 新增）

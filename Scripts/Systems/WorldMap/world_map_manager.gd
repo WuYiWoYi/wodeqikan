@@ -434,16 +434,18 @@ func get_movement_speed_breakdown(party: PartyData) -> Dictionary:
 		night_penalty = _round_speed(effective - day_speed)
 	effective = maxf(MIN_MAP_SPEED, effective)
 
+	# 只展示当前实际生效的项目：数值为零的加成/惩罚不占一行。
+	# 基础移速与最终移速始终由 UI 展示，不受该过滤影响。
 	var items: Array[Dictionary] = [
 		_make_speed_item("基础移速", MAP_BASE_SPEED),
-		_make_speed_item("部队规模", -size_penalty),
-		_make_speed_item("部队中的骑兵", cavalry_bonus),
-		_make_speed_item("空闲的马", spare_horse_bonus),
-		_make_speed_item("俘虏", -prisoner_penalty),
 	]
+	_append_active_speed_item(items, "部队规模", -size_penalty)
+	_append_active_speed_item(items, "部队中的骑兵", cavalry_bonus)
+	_append_active_speed_item(items, "空闲的马", spare_horse_bonus)
+	_append_active_speed_item(items, "俘虏", -prisoner_penalty)
 	# 白天不显示夜间项；夜间显示实际 25% 惩罚值。
 	if is_night:
-		items.append(_make_speed_item("夜间行军", night_penalty))
+		_append_active_speed_item(items, "夜间行军", night_penalty)
 
 	return {
 		"effective": effective,
@@ -481,14 +483,11 @@ func _get_speed_stats(party: PartyData) -> Dictionary:
 			if unit == null or not unit.is_alive():
 				continue
 			member_count += 1
-			var config := _unit_manager.get_unit_config(unit.config_id)
-			var is_cavalry: bool = (
-				config != null
-				and config.unit_class == UnitConfig.UnitClass.CAVALRY
-			)
-			if is_cavalry:
+			# 骑兵判定只依据是否实际装备马匹，不依赖兵种类别：
+			# 步兵/玩家装备马匹同样计入；未装备马匹的骑兵兵种不计入。
+			if _unit_is_mounted(unit):
 				cavalry_count += 1
-			elif not unit.is_mounted:
+			else:
 				unmounted_foot_count += 1
 	else:
 		# 纯逻辑测试或旧装配：至少使用成员列表，避免移速变成 0。
@@ -510,6 +509,17 @@ func _get_speed_stats(party: PartyData) -> Dictionary:
 	}
 
 
+## 是否实际装备马匹。MOUNT 装备槽是权威数据，UnitData.is_mounted 是其派生状态；
+## 两者任一成立即视为骑兵，避免旧数据/测试夹具与装备槽不同步时漏算。
+static func _unit_is_mounted(unit: UnitData) -> bool:
+	if unit == null:
+		return false
+	if unit.is_mounted:
+		return true
+	var mount_slot: String = EquipmentConfig.SLOT_NAMES[EquipmentConfig.Slot.MOUNT]
+	return unit.equipment.has(mount_slot)
+
+
 ## 玩家背包权威在 PlayerProfile；NPC 部队使用自己的 PartyData 背包。
 func _get_inventory_holder(party: PartyData) -> Variant:
 	if party.is_player_controlled() and _player_profile != null:
@@ -519,6 +529,15 @@ func _get_inventory_holder(party: PartyData) -> Variant:
 
 static func _round_speed(value: float) -> float:
 	return roundf(value * 10.0) / 10.0
+
+
+## 只追加实际生效的移速项目；四舍五入后为零的项直接隐藏。
+static func _append_active_speed_item(
+	items: Array[Dictionary], label: String, value: float
+) -> void:
+	if is_zero_approx(_round_speed(value)):
+		return
+	items.append(_make_speed_item(label, value))
 
 
 ## ALT 明细统一格式：正数带 +，负数带 -，整数不显示 .0。

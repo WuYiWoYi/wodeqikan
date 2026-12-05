@@ -546,15 +546,29 @@ func _unit_class_composition(units: Array[UnitData]) -> Dictionary:
 	return counts
 
 
-## 下一游戏日的预计收支预览。只复用现有税收缓存、驻军工资与家族分配规则，
-## 不执行结算；玩家明细只显示本人实际会获得/承担的金额，不显示封地税收总额。
-## 当前日常结算中只有封地税收分配与家族成员承担的驻军工资缺口会改变
-## 玩家个人金币；部队工资仅统计、不自动扣除，因此不计入预计支出。
+## 下一游戏日的预计收支预览。只复用现有税收缓存、驻军工资、部队日薪与
+## 家族分配规则，不执行结算；玩家明细只显示本人实际会获得/承担的金额，
+## 不显示封地税收总额。
+## 当前日常结算中会改变玩家个人金币的项目：玩家部队日薪、封地税收分配
+## 与家族成员承担的驻军工资缺口。
 ## items 中收入为正、支出为负；顺序为支出在前、收入在后。
 func get_daily_balance_preview() -> Dictionary:
 	var items: Array[Dictionary] = []
 	var expense_total: float = 0.0
 	var income_total: float = 0.0
+
+	var player_party: PartyData = get_player_party()
+	if player_party != null and party_manager != null:
+		var party_wage: int = party_manager.get_total_wage(
+			player_party.party_id
+		)
+		if party_wage > 0:
+			items.append({
+				"settlement_id": "",
+				"label": "玩家部队日薪",
+				"amount": -float(party_wage),
+			})
+			expense_total += float(party_wage)
 
 	if family_economy_manager != null:
 		for settlement: SettlementData in get_player_owned_settlements():
@@ -1610,7 +1624,8 @@ func _wire_managers() -> void:
 		settlement_economy_manager,
 		village_caravan_manager,
 		deserter_manager,
-		town_caravan_manager
+		town_caravan_manager,
+		family_economy_manager
 	)
 	event_center.setup(self)
 	# 发现状态只读现有实体；对话管理器在成功开始对话时调用统一发现入口。

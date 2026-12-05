@@ -109,9 +109,9 @@ const BATTLE_SUMMARY_SEPARATOR: String = "────────────"
 const CAMERA_FOLLOW_SPEED: float = 8.0
 const CAMERA_PAN_SPEED: float = 650.0
 ## 缩放上下限同时约束滚轮缩放与右侧指示条，二者不得各自维护范围。
-## 缩放范围 0.4–1.4，默认 1.2；最大放大较原上限明显降低，
+## 缩放范围 0.35–1.4，默认 1.2；最大放大较原上限明显降低，
 ## 同时保留少量滚轮放大余量，避免建筑/部队被过度放大。
-const CAMERA_ZOOM_MIN: float = 0.4
+const CAMERA_ZOOM_MIN: float = 0.35
 const CAMERA_ZOOM_MAX: float = 1.4
 ## 1920×1080 下保持与旧 1152×648 接近的大地图视野/图标比例。
 const CAMERA_DEFAULT_ZOOM: float = 1.2
@@ -1047,7 +1047,8 @@ func _build_world_entities() -> void:
 			party.party_id == _context.player_party_id,
 			_load_texture(banner_path),
 			family.primary_color if family != null else Color(0.0, 0.0, 0.0, 0.0),
-			_get_party_marker_style()
+			_get_party_marker_style(),
+			_get_party_display_count_callable()
 		)
 		_party_icons[party.party_id] = party_icon
 		if party.party_id == _context.player_party_id:
@@ -4449,8 +4450,10 @@ func _rebuild_party_hover(party: PartyData) -> void:
 		if composition.is_empty():
 			composition.append("无成员")
 		lines.append_array(composition)
-		# ALT 详细移速构成：与实际移动、顶栏共用同一份 breakdown。
-		lines.append_array(_party_speed_detail_lines(party))
+		# 其他部队的 ALT 详情不再展示移速加成与计算过程；
+		# 玩家自身部队（与顶栏共用 breakdown）保持原有详细移速。
+		if _is_player_party(party):
+			lines.append_array(_party_speed_detail_lines(party))
 		for line: String in lines:
 			var label := _make_label(line, 14)
 			label.name = "PartyHoverDetail"
@@ -7217,6 +7220,18 @@ func _get_party_speed(party: PartyData) -> float:
 	return _context.world_map_manager.get_effective_movement_speed(party)
 
 
+## 判断悬浮目标是否为玩家自身部队；玩家部队保留 ALT 移速明细，
+## 其他部队只保留普通悬浮中的最终移速。
+func _is_player_party(party: PartyData) -> bool:
+	if party == null:
+		return false
+	if _player_party != null:
+		return party.party_id == _player_party.party_id
+	if _context != null and not _context.player_party_id.is_empty():
+		return party.party_id == _context.player_party_id
+	return party.is_player_controlled()
+
+
 ## 左侧被俘栏只展示状态：押送部队、玩家角色 HP 与恢复说明。
 ## 数据全部来自 CaptivityManager/UnitData，UI 不参与治疗或逃脱结算。
 func _update_captive_ui() -> void:
@@ -7345,9 +7360,10 @@ func _update_top_info() -> void:
 	_set_dynamic_value(
 		_vision_label, "VisionLabel", str(vision_radius), float(vision_radius)
 	)
-	var troops_total: int = int(_get_party_troop_counts()["total"])
+	# 顶栏人数展示当前具备战斗能力的成员；伤员与俘虏通过悬浮面板查看。
+	var combat_troops: int = int(_get_party_troop_counts()["combat"])
 	_set_dynamic_value(
-		_top_party_troop_label, "PartySizeLabel", str(troops_total), float(troops_total)
+		_top_party_troop_label, "PartySizeLabel", str(combat_troops), float(combat_troops)
 	)
 	# 玩家信息面板的生命值始终读取“当前玩家角色”的真实 UnitData；
 	# 被俘治疗与逃脱后都会在下一帧自动反映。图标已表达含义，不再显示“生命”文字。
@@ -7678,20 +7694,30 @@ func _top_info_speed_lines() -> Array[String]:
 	return lines
 
 
+## 部队标记与左上角人数共用的展示口径：当前具备战斗能力的成员数。
+## 只读取现有生命值/战斗资格，不改成员列表、真实总人数或存档。
+func _get_party_display_count(party: PartyData) -> int:
+	if party == null:
+		return 0
+	if _context == null or _context.unit_manager == null:
+		return party.member_unit_ids.size()
+	return _context.unit_manager.get_combat_ready_member_count(party)
+
+
+func _get_party_display_count_callable() -> Callable:
+	return Callable(self, "_get_party_display_count")
+
+
 ## 玩家部队人数统计：可战斗 / 伤员 / 俘虏互斥，不把伤兵或俘虏算作可战斗。
 ## 总人数 = 可战斗 + 伤员（已永久死亡的单位不属于当前部队）。
 func _get_party_troop_counts() -> Dictionary:
-	var combat: int = 0
+	var combat: int = _get_party_display_count(_player_party)
 	var wounded: int = 0
 	if _context != null and _player_party != null:
 		for unit_id: String in _player_party.member_unit_ids:
 			var unit := _context.unit_manager.get_unit(unit_id)
-			if unit == null:
-				continue
-			if unit.is_wounded():
+			if unit != null and unit.is_wounded() and not unit.is_alive():
 				wounded += 1
-			elif unit.is_alive():
-				combat += 1
 	var prisoners: int = (
 		_player_party.prisoner_unit_ids.size() if _player_party != null else 0
 	)

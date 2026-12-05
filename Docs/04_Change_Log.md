@@ -6,6 +6,25 @@
 
 ---
 
+## 2026-12-05 · 野外部队日薪实际扣款与部队 ALT 移速明细移除
+
+### 变更
+
+- **玩家部队日薪**：`FamilyEconomyManager.settle_party_wages()` 在游戏日边界按 `PartyManager.get_total_wage()` 汇总后，从 `PlayerProfile.gold` 实际扣除；不再只显示不扣款。
+- **NPC 贵族部队日薪**：有独立贵族领袖的 NPC 部队从各自 `PartyData.gold` 扣除；强盗、村民、商队、驻军等无贵族薪资主体的部队不进入该结算。
+- **封地税收隔离**：城镇/城堡驻军工资仍由 `FamilyEconomyManager.settle_day()` 在封地税收中先税后薪支付；野外部队日薪不读取或抵扣封地税收、家族金库。
+- **日结算幂等**：`last_party_wage_settled_day` 随 `diplomacy` 容器持久化；同一游戏日暂停、加速和重复调用只扣一次；旧存档缺失该字段时沿用税收结算日，避免追溯扣款。资金不足时最多扣到 0，不新增破产/解散/负债规则。
+- **每日收支预览**：`WorldContext.get_daily_balance_preview()` 重新计入玩家部队日薪（`玩家部队日薪：-N`）。
+- **部队 ALT 详情**：其他部队悬浮按住 ALT 不再输出整段移速加成与计算过程（基础移速、规模、骑兵、空闲马、俘虏、夜间、最终移速明细）；普通悬浮的最终移速保留。玩家自身部队与顶栏 ALT 移速明细不变。
+
+### 验证
+
+- 新增 `party_wage_settlement_test`（玩家扣款、NPC 贵族分别扣款、封地税收隔离、同日幂等、存档恢复结算日）。
+- 更新 `party_intent_hover_test`（其他部队 ALT 无移速明细、普通悬浮保留最终移速）、`stage13_world_map_ui_test`（NPC ALT 不再显示移速构成）、`fief_tax_wage_settlement_test`（预览测试夹具清零玩家部队工资）。
+- 实际运行并通过：`party_wage_settlement_test`、`party_intent_hover_test`、`stage13_world_map_ui_test`、`fief_tax_wage_settlement_test`、`main_map_info_test`、`player_political_economy_test`、`party_economy_ui_test`、`world_map_speed_test`、`save_persistence_test`；`diplomacy_war_test` 仍在既有“存在可用于测试的接壤王国对”准备检查处失败，未进入本次相关断言。
+
+---
+
 ## 2026-12-05 · 统一大地图实际移速、夜间惩罚、金币悬浮收支与马匹草料拆分
 
 ### 变更

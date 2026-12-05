@@ -640,8 +640,14 @@ func _test_troop_display_and_tooltip() -> void:
 		return
 	var counts: Dictionary = _expected_party_counts()
 	_check(
-		troop_label.text == str(int(counts["total"])),
-		"部队人数显示实际成员数（%s）" % troop_label.text
+		troop_label.text == str(int(counts["combat"])),
+		"部队人数显示当前可战斗成员数（%s）" % troop_label.text
+	)
+	var player_icon := _map.call("get_party_icon", _party.party_id) as PartyIcon
+	_check(
+		player_icon != null
+			and player_icon.get_count_text() == str(int(counts["combat"])),
+		"地图部队标记人数与顶栏使用同一可战斗口径"
 	)
 	_check(
 		_map.find_child("PartySizeLabelIcon", true, false) != null,
@@ -679,7 +685,7 @@ func _test_troop_display_and_tooltip() -> void:
 		"部队提示显示俘虏"
 	)
 
-	# 伤兵：总人数不变，可战斗与伤员按真实状态分别统计。
+	# 伤兵：真实成员列表不变，但顶栏展示人数按可战斗口径减少。
 	var wounded_unit: UnitData = null
 	for unit_id: String in _party.member_unit_ids:
 		var unit := _context.unit_manager.get_unit(unit_id)
@@ -691,8 +697,13 @@ func _test_troop_display_and_tooltip() -> void:
 		await get_tree().process_frame
 		counts = _expected_party_counts()
 		_check(
-			troop_label.text == str(int(counts["total"])),
-			"出现伤员后部队总人数保持正确"
+			troop_label.text == str(int(counts["combat"])),
+			"出现伤员后顶栏展示人数减少"
+		)
+		_check(
+			player_icon != null
+				and player_icon.get_count_text() == str(int(counts["combat"])),
+			"出现伤员后地图标记人数同步减少"
 		)
 		tooltip = str(_map.call("get_top_info_tooltip_text"))
 		_check(
@@ -735,8 +746,8 @@ func _test_troop_display_and_tooltip() -> void:
 			"俘虏数量来自真实俘虏列表"
 		)
 		_check(
-			troop_label.text == str(int(counts["total"])),
-			"俘虏不计入部队成员人数"
+			troop_label.text == str(int(counts["combat"])),
+			"俘虏不计入顶栏展示人数"
 		)
 		_context.party_manager.remove_prisoner(_party.party_id, prisoner.unit_id)
 
@@ -748,8 +759,8 @@ func _test_troop_display_and_tooltip() -> void:
 	_map.call("set_top_info_hover_for_test", "PartySizeLabel", false)
 	_check(not bool(_map.call("is_top_info_tooltip_visible")), "移出部队人数后关闭提示")
 	_check(
-		troop_label.text == str(int(_expected_party_counts()["total"])),
-		"恢复后部队人数显示正确"
+		troop_label.text == str(int(_expected_party_counts()["combat"])),
+		"恢复后部队人数显示可战斗成员数"
 	)
 
 
@@ -760,10 +771,10 @@ func _expected_party_counts() -> Dictionary:
 		var unit := _context.unit_manager.get_unit(unit_id)
 		if unit == null:
 			continue
-		if unit.is_wounded():
-			wounded += 1
-		elif unit.is_alive():
+		if unit.is_alive():
 			combat += 1
+		elif unit.is_wounded():
+			wounded += 1
 	return {
 		"combat": combat,
 		"wounded": wounded,

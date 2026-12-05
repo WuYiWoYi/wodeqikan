@@ -270,8 +270,9 @@ Schema v5 新增：
 
 ### 14.2 每日结算顺序
 
-`WorldSimulation.on_world_tick()` 在游戏日变化时调用 `DiplomacyManager.update_daily()`；倍率变化、暂停/恢复与重复读档不会增加结算次数。`settle_day(day)` 的顺序固定为：
+`WorldSimulation.on_world_tick()` 在游戏日变化时先调用 `FamilyEconomyManager.update_daily_party_wages()`，再调用 `DiplomacyManager.update_daily()`；倍率变化、暂停/恢复与重复读档不会增加结算次数。`settle_day(day)` 的顺序固定为：
 
+0. 野外部队日薪（`FamilyEconomyManager.settle_party_wages()`）：玩家从 `PlayerProfile.gold`、NPC 贵族从各自 `PartyData.gold` 扣除；与封地税收/驻军工资分开，同日幂等。
 1. 家族税收（`FamilyEconomyManager.settle_day()`）：逐封地先用税收支付真实驻军工资，净额再分配给有效经济成员与家族金库；不足时金库先补、成员再摊。
 2. 接壤王国和平指数各方向下降 1–3。
 3. 任一方向和平指数 <10 → 自动宣战，双方战争指数重置为 100、和平指数重置为初始值。

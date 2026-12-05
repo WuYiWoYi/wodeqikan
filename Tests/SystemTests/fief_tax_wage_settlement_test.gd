@@ -208,6 +208,15 @@ func _prepare_scenario(
 	_set_garrison_wage(wage_total)
 	_house.treasury_gold = treasury_gold
 	_context.player_profile.gold = member_gold
+	# 本测试只验证封地税收/驻军工资；玩家部队日薪已由专项测试覆盖，
+	# 清零后避免每日收支预览额外计入部队工资。
+	var player_party := _context.get_player_party()
+	if player_party != null:
+		for unit: UnitData in _context.party_manager.get_units_of_party(
+			player_party.party_id
+		):
+			if unit != null:
+				unit.wage = 0
 	for noble: NobleData in _npc_lords:
 		var party := _context.party_manager.get_party(noble.party_id)
 		if party != null:

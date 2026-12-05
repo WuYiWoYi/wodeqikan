@@ -111,6 +111,8 @@ extends Resource
 @export var caravan_depart_hour: int = 6
 ## 目标返村小时；短途队伍据此倒推离开时间，尽量接近该时刻回村。
 @export var caravan_return_hour: int = 18
+## 巡逻日围绕所属村庄活动的半径（世界像素）；巡逻点必须位于可通行区域。
+@export var caravan_patrol_radius: float = 220.0
 ## 抵达目标地点后到开始交易的最短停留（游戏小时）。
 @export var caravan_trade_delay_hours: float = 2.0
 ## 交易完成后到允许离开目标地点的最短停留（游戏小时），避免交易完立刻走。
@@ -238,6 +240,7 @@ func sanitize() -> void:
 	caravan_capacity = maxi(0, caravan_capacity)
 	caravan_depart_hour = clampi(caravan_depart_hour, 0, 23)
 	caravan_return_hour = clampi(caravan_return_hour, 0, 23)
+	caravan_patrol_radius = maxf(0.0, caravan_patrol_radius)
 	caravan_trade_delay_hours = maxf(0.0, caravan_trade_delay_hours)
 	caravan_post_trade_stay_hours = maxf(0.0, caravan_post_trade_stay_hours)
 	caravan_earliest_depart_hour = clampi(caravan_earliest_depart_hour, 0, 23)
