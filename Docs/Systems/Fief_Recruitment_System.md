@@ -97,7 +97,7 @@ interval = refill_base_interval
 - 地点面板显示的人口是 `households`，因此每次成功征召后户数立即减少 2；失败或取消不扣除。
 - 税收统一由 `TaxCalculator.compute_daily_tax(households, rate_per_household)` 计算，默认每户每日 0.1 金币，结果缓存到 `tax_income_per_day`（浮点，两位小数）；村庄、城镇、城堡同一税率。
 - UI 不得自行拼公式，只读取缓存值或调用 `FiefRecruitmentManager.get_tax_income()`。
-- 每日由 `FamilyEconomyManager` 汇总家族封地税收并结算给家族成员或家族金库，地点本身不扣除金币；规则见 [Inventory_Economy_System.md](Inventory_Economy_System.md) 第 4.5 节。
+- 每日由 `FamilyEconomyManager` 逐封地先用税收支付真实驻军工资，再把净额分配给家族成员与家族金库；地点本身不扣除金币；规则见 [Inventory_Economy_System.md](Inventory_Economy_System.md) 第 4.5 节。
 
 ## 7. 玩家入口
 

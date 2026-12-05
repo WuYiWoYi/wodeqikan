@@ -8,6 +8,9 @@ extends Resource
 
 @export var dialogue_id: String = ""
 @export var speaker_name: String = ""
+## 说话人的稳定人物 ID（可选）。成功开始对话时由 DialogueManager 统一触发
+## 百科人物发现；静态配置留空表示不是百科收录人物（如冒险者、市民）。
+@export var speaker_person_id: String = ""
 @export var start_node_id: String = "start"
 @export var nodes: Dictionary = {}
 

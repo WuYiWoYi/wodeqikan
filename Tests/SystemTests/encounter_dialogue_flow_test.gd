@@ -234,6 +234,12 @@ func _test_bandit_flows() -> void:
 
 
 func _test_lord_greetings_and_farewells() -> void:
+	var discovery = _context.character_discovery_manager
+	var log_count_before: int = _context.world_log_manager.get_entry_count()
+	_check(
+		not discovery.is_discovered(_target.lord_id),
+		"大地图领主对话前尚未被发现"
+	)
 	var tiers: Array = [
 		[-100, "SEVERE_HOSTILE"],
 		[-29, "UNFRIENDLY"],
@@ -278,6 +284,18 @@ func _test_lord_greetings_and_farewells() -> void:
 		_controller.advance()
 		_check(_controller.is_closed(), "告别任意键后关闭对话")
 		_check(_controller.take_battle_request().is_empty(), "告别不会启动战斗")
+	_check(discovery.is_discovered(_target.lord_id), "大地图领主对话后发现人物")
+	_check(
+		_context.world_log_manager.get_entry_count() == log_count_before + 1,
+		"多次领主对话只写入一条发现日志"
+	)
+	var found_log: bool = false
+	for entry: WorldLogEntry in _context.world_log_manager.get_entries():
+		if entry.text.contains("你新结识了") \
+				and entry.text.contains(_target.display_name):
+			found_log = true
+			break
+	_check(found_log, "大地图发现写入身份日志")
 
 
 # ---------------------------------------------------------------------------

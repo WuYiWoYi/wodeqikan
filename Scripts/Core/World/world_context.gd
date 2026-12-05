@@ -99,9 +99,14 @@ const SettlementEconomyManagerScript = preload(
 const VillageCaravanManagerScript = preload(
 	"res://Scripts/Core/World/village_caravan_manager.gd"
 )
+const TownCaravanManagerScript = preload(
+	"res://Scripts/Core/World/town_caravan_manager.gd"
+)
 var settlement_economy_manager = SettlementEconomyManagerScript.new()
 ## 每村一支村民队伍的日循环状态机。
 var village_caravan_manager = VillageCaravanManagerScript.new()
+## 城镇要人商队的生成、生存逃离与跨城镇/城堡贸易 AI。
+var town_caravan_manager = TownCaravanManagerScript.new()
 ## 俘虏恢复与玩家被俘/逃脱：世界 tick 驱动的唯一结算入口。
 var captivity_manager: CaptivityManager = CaptivityManager.new()
 var vision_manager: VisionManager = VisionManager.new()
@@ -116,6 +121,12 @@ const DeserterManagerScript = preload(
 )
 var deserter_manager = DeserterManagerScript.new()
 var dialogue_manager: DialogueManager = DialogueManager.new()
+## 百科人物发现进度：只属于当前存档，统一写日志与屏幕提示，不改人物数据。
+## 新类名可能尚未进入编辑器缓存，使用 preload 与既有管理者保持一致。
+const CharacterDiscoveryManagerScript = preload(
+	"res://Scripts/Core/World/character_discovery_manager.gd"
+)
+var character_discovery_manager = CharacterDiscoveryManagerScript.new()
 ## 事件中心是只读聚合层：事件由现有系统状态实时推导，不保存独立副本。
 var event_center = EventCenterScript.new()
 var world_simulation: WorldSimulation = WorldSimulation.new()
@@ -535,34 +546,41 @@ func _unit_class_composition(units: Array[UnitData]) -> Dictionary:
 	return counts
 
 
-## 下一游戏日的预计收支预览。只复用现有税收缓存与工资统计，不执行结算。
+## 下一游戏日的预计收支预览。只复用现有税收缓存、驻军工资与家族分配规则，
+## 不执行结算；玩家明细只显示本人实际会获得/承担的金额，不显示封地税收总额。
+## 当前日常结算中只有封地税收分配与家族成员承担的驻军工资缺口会改变
+## 玩家个人金币；部队工资仅统计、不自动扣除，因此不计入预计支出。
 ## items 中收入为正、支出为负；顺序为支出在前、收入在后。
 func get_daily_balance_preview() -> Dictionary:
 	var items: Array[Dictionary] = []
 	var expense_total: float = 0.0
 	var income_total: float = 0.0
 
-	var wage: int = party_manager.get_total_wage(player_party_id) \
-		if not player_party_id.is_empty() else 0
-	if wage > 0:
-		items.append({"label": "部队工资", "amount": -float(wage)})
-		expense_total += float(wage)
-
-	for settlement: SettlementData in get_player_owned_settlements():
-		if settlement.tax_income_per_day <= 0.0:
-			continue
-		items.append({
-			"label": "%s税收" % settlement.display_name,
-			"amount": settlement.tax_income_per_day,
-		})
-		income_total += settlement.tax_income_per_day
+	if family_economy_manager != null:
+		for settlement: SettlementData in get_player_owned_settlements():
+			var settlement_items: Array[Dictionary] = \
+				family_economy_manager.preview_player_settlement_items(
+					settlement
+				)
+			for item: Dictionary in settlement_items:
+				items.append(item.duplicate(true))
+				var amount: float = float(item.get("amount", 0.0))
+				if amount >= 0.0:
+					income_total += amount
+				else:
+					expense_total += -amount
 
 	return {
-		"income_total": income_total,
-		"expense_total": expense_total,
-		"net": income_total - expense_total,
+		"income_total": GoldUtils.normalize(income_total),
+		"expense_total": GoldUtils.normalize(expense_total),
+		"net": _normalize_signed_balance(income_total - expense_total),
 		"items": items,
 	}
+
+
+## 收支预览的净额允许为负；GoldUtils.normalize 会钳制到 0，因此单独保留符号。
+static func _normalize_signed_balance(amount: float) -> float:
+	return float(roundi(amount * 100.0)) / 100.0
 
 
 func is_valid_world() -> bool:
@@ -647,6 +665,7 @@ func to_save_data() -> SaveData:
 	save.world_state = {}
 	save.scene_state = {}
 	save.world_log = world_log_manager.to_dict()
+	save.discovered_characters = character_discovery_manager.get_discovered_ids()
 	save.units = unit_manager.to_dict()
 	save.parties = party_manager.to_dict()
 	save.settlements = settlement_manager.to_dict()
@@ -951,6 +970,8 @@ func load_from_save_data(save: SaveData) -> bool:
 	# v10 之前没有该字段：视为玩家没有个人宣战记录，保持空表。
 	faction_manager.load_from_dict(save.factions)
 	world_log_manager.load_from_dict(save.world_log)
+	# v20：旧存档没有发现记录时为空集合，全部人物按未发现处理。
+	character_discovery_manager.load_from_dict(save.discovered_characters)
 	# 新地图尺寸装配真实地形；旧存档尺寸回退到矩形边界与直线移动。
 	setup_world_terrain(world_size)
 
@@ -1031,6 +1052,8 @@ func load_from_save_data(save: SaveData) -> bool:
 	settlement_economy_manager.ensure_initialized()
 	# 旧存档没有村民队伍时按村庄补建；已有队伍保留阶段、位置与停留时间。
 	village_caravan_manager.ensure_caravans()
+	# 旧存档没有城镇要人商队时按要人补建；已有商队保留资金、货物与贸易状态。
+	town_caravan_manager.ensure_caravans()
 
 	# 读档以当前静态配置、持久化等级与装备为准重算最终属性；
 	# 无效装备引用会在 UnitManager 中报告并清理，不会静默生成错误属性。
@@ -1385,6 +1408,8 @@ func _wire_managers() -> void:
 	)
 	vision_manager.setup(party_manager, faction_manager, unit_manager)
 	world_map_manager.setup(party_manager, vision_manager)
+	world_map_manager.bind_unit_manager(unit_manager)
+	world_map_manager.bind_player_profile(player_profile)
 	world_map_manager.bind_settlement_manager(settlement_manager)
 	battle_manager.setup(
 		unit_manager, party_manager, id_generator, faction_manager, player_profile
@@ -1468,6 +1493,9 @@ func _wire_managers() -> void:
 		family_economy_manager,
 		world_log_manager
 	)
+	# 驻军工资查询与封地税收结算必须使用同一个日结算入口。
+	family_economy_manager.set_garrison_manager(garrison_manager)
+	family_economy_manager.set_world_log_manager(world_log_manager)
 	# 存粮/户数/繁荣度结算只写 SettlementData；商队状态只写 PartyData。
 	settlement_economy_manager.setup(
 		settlement_manager,
@@ -1488,6 +1516,17 @@ func _wire_managers() -> void:
 		appearance_config
 	)
 	village_caravan_manager.set_world_log_manager(world_log_manager)
+	town_caravan_manager.setup(
+		party_manager,
+		settlement_manager,
+		market_manager,
+		world_map_manager,
+		vision_manager,
+		unit_manager,
+		economy_config,
+		appearance_config,
+		faction_manager
+	)
 	diplomacy_manager.setup(
 		kingdom_manager,
 		house_manager,
@@ -1570,6 +1609,12 @@ func _wire_managers() -> void:
 		garrison_manager,
 		settlement_economy_manager,
 		village_caravan_manager,
-		deserter_manager
+		deserter_manager,
+		town_caravan_manager
 	)
 	event_center.setup(self)
+	# 发现状态只读现有实体；对话管理器在成功开始对话时调用统一发现入口。
+	character_discovery_manager.setup(self)
+	dialogue_manager.set_character_discovery_manager(
+		character_discovery_manager
+	)

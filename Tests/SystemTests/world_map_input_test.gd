@@ -195,8 +195,8 @@ func _test_party_dialogue_blocks_input() -> void:
 		await get_tree().process_frame
 	_check(not panel.visible, "离开后关闭部队对话")
 	_check(
-		is_equal_approx(TimeManager.get_effective_world_scale(), TimeManager.SPEED_NORMAL),
-		"离开对话后恢复原基础倍率"
+		is_zero_approx(TimeManager.get_effective_world_scale()),
+		"离开对话后保持暂停，等待玩家下一步主动操作"
 	)
 
 	TimeManager.set_base_world_speed(TimeManager.SPEED_PAUSED)
@@ -217,11 +217,11 @@ func _test_follow_party() -> void:
 	_player.current_order = PartyData.OrderType.NONE
 	_player.current_target_id = ""
 	_enemy.world_position = Vector2(1000.0, 1200.0)
-	_enemy.target_position = Vector2(1400.0, 1200.0)
+	# 统一移速公式不再读取 movement_speed；把目标点设为当前位置以固定目标，
+	# 单独验证跟随方读取目标的实际最新坐标。
+	_enemy.target_position = _enemy.world_position
 	_enemy.movement_state = PartyData.MovementState.MOVING
 	_enemy.battle_state = PartyData.BattleState.AVAILABLE
-	# 关闭目标自身移动，单独验证跟随目标读取其最新坐标。
-	_enemy.movement_speed = 0.0
 
 	_check(
 		bool(_map.call("request_player_follow", _enemy.party_id)),

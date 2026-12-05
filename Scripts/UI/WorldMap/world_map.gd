@@ -411,6 +411,7 @@ var _scan_frame_id: int = 0
 var _party_find_cache_frame: int = -1
 var _party_find_cache_position: Vector2 = Vector2.INF
 var _party_find_cache_radius: float = -1.0
+var _party_find_cache_skip_stationed: bool = false
 var _party_find_cache_result: PartyData = null
 var _settlement_find_cache_frame: int = -1
 var _settlement_find_cache_position: Vector2 = Vector2.INF
@@ -984,13 +985,16 @@ func _find_settlement_at(world_position: Vector2) -> SettlementData:
 	return nearest
 
 
-func _find_party_within(world_position: Vector2, radius: float) -> PartyData:
+func _find_party_within(
+	world_position: Vector2, radius: float, skip_stationed: bool = false
+) -> PartyData:
 	if _context == null or radius <= 0.0:
 		return null
 	# 悬浮面板与描边共用同一帧、同一坐标与半径的命中结果。
 	if _party_find_cache_frame == _scan_frame_id \
 			and _party_find_cache_position == world_position \
-			and is_equal_approx(_party_find_cache_radius, radius):
+			and is_equal_approx(_party_find_cache_radius, radius) \
+			and _party_find_cache_skip_stationed == skip_stationed:
 		return _party_find_cache_result
 	var nearest: PartyData = null
 	var nearest_distance: float = radius
@@ -1001,7 +1005,9 @@ func _find_party_within(world_position: Vector2, radius: float) -> PartyData:
 		# 玩家部队与 DEBUG 全图视野由 _is_party_in_observation 统一放行。
 		if not _is_party_in_observation(party.party_id):
 			continue
-		# 停留部队由 _stationed_party_ids 在调用方统一过滤；
+		# 悬浮/描边直接跳过停留部队，避免村内村民挡住同坐标的玩家或建筑。
+		if skip_stationed and _stationed_party_ids.has(party.party_id):
+			continue
 		# 村民在野地休息时也与普通 NPC 一样可以悬浮/点击。
 		var distance := party.world_position.distance_to(world_position)
 		if distance <= nearest_distance:
@@ -1010,6 +1016,7 @@ func _find_party_within(world_position: Vector2, radius: float) -> PartyData:
 	_party_find_cache_frame = _scan_frame_id
 	_party_find_cache_position = world_position
 	_party_find_cache_radius = radius
+	_party_find_cache_skip_stationed = skip_stationed
 	_party_find_cache_result = nearest
 	return nearest
 
@@ -1118,6 +1125,8 @@ func _resolve_party_family_config(party: PartyData) -> FamilyConfig:
 		return null
 	if party.party_kind == PartyData.PartyKind.VILLAGER:
 		return _get_villager_family_config(party)
+	if party.party_kind == PartyData.PartyKind.CARAVAN:
+		return _get_caravan_family_config(party)
 	return _get_family_config(party.family_id)
 
 
@@ -1140,6 +1149,19 @@ func _get_villager_family_config(party: PartyData) -> FamilyConfig:
 	if village == null:
 		return null
 	return _get_family_config(village.family_id)
+
+
+## 城镇要人商队 → 所属城镇 → 当前视觉家族；城镇易主后自动跟随。
+func _get_caravan_family_config(party: PartyData) -> FamilyConfig:
+	if _context == null or party == null \
+			or party.caravan_home_settlement_id.is_empty():
+		return null
+	var town := _context.settlement_manager.get_settlement(
+		party.caravan_home_settlement_id
+	)
+	if town == null:
+		return null
+	return _get_family_config(town.family_id)
 
 
 func _load_texture(path: String) -> Texture2D:
@@ -1768,6 +1790,14 @@ func _stationed_entry_signature(party: PartyData) -> String:
 		var village := _context.settlement_manager.get_settlement(party.village_id)
 		if village != null:
 			family_key = village.family_id
+	elif party.party_kind == PartyData.PartyKind.CARAVAN \
+			and not party.caravan_home_settlement_id.is_empty() \
+			and _context != null:
+		var town := _context.settlement_manager.get_settlement(
+			party.caravan_home_settlement_id
+		)
+		if town != null:
+			family_key = town.family_id
 	return "%s|%s|%s|%s" % [
 		party.party_name,
 		party.banner_texture_path,
@@ -3263,7 +3293,7 @@ func _on_player_encounter_requested(
 	_update_time_ui()
 
 
-## 清理异常关闭的遭遇对话；不改变基础世界倍率。
+## 清理异常关闭的遭遇对话；释放本次暂停后保持暂停，等待玩家下一步主动操作。
 func cancel_player_encounter() -> void:
 	if _encounter_panel != null:
 		_encounter_panel.visible = false
@@ -3277,6 +3307,7 @@ func cancel_player_encounter() -> void:
 	_encounter_dialogue_source = ""
 	_overlays.release_pause("encounter")
 	_overlays.release_pause("encounter_dialogue")
+	_hold_pause_after_dialogue()
 	if _context != null:
 		_context.encounter_manager.clear_pending_player_encounter()
 	_encounter_id = ""
@@ -3413,7 +3444,7 @@ func _apply_encounter_dialogue_action() -> void:
 	_refresh_encounter_dialogue()
 
 
-## 关闭对话并清理暂停；放行劫匪时恢复其拦截前的行动目标。
+## 关闭对话并清理本次暂停；时间保持暂停，放行劫匪时恢复其拦截前的行动目标。
 func _finish_encounter_dialogue() -> void:
 	var source: String = _encounter_dialogue_source
 	var close_action: String = _encounter_dialogue_controller.get_close_action() \
@@ -3441,6 +3472,7 @@ func _finish_encounter_dialogue() -> void:
 		_encounter_dialogue_controller = null
 	_encounter_dialogue_source = ""
 	_encounter_id = ""
+	_hold_pause_after_dialogue()
 	_refresh_time_buttons()
 	_update_time_ui()
 
@@ -3558,8 +3590,8 @@ func _on_encounter_fight_pressed() -> void:
 	_overlays.release_pause("encounter")
 
 
-## 玩家选择撤退：清理待处理遭遇与暂停，记录拒绝触发范围；
-## 双方保持当前停止位置，世界恢复原基础倍率，AI 可在下一次决策继续行动。
+## 玩家选择撤退：清理待处理遭遇与本次暂停，记录拒绝触发范围；
+## 双方保持当前停止位置，时间继续保持暂停，直到玩家下一步主动点击。
 ## 敌对追击拦截（ENEMY_PURSUIT）不允许直接离开，即使按钮被程序化触发也会被拒绝。
 func _on_encounter_leave_pressed() -> void:
 	if _context == null or _encounter_panel == null or not _encounter_panel.visible:
@@ -3571,6 +3603,7 @@ func _on_encounter_leave_pressed() -> void:
 	_encounter_panel.visible = false
 	_encounter_id = ""
 	_overlays.release_pause("encounter")
+	_hold_pause_after_dialogue()
 	_context.encounter_manager.decline_player_encounter(attacker_id)
 	_refresh_time_buttons()
 	_update_time_ui()
@@ -4098,8 +4131,8 @@ func _update_party_hover() -> void:
 
 ## 供输入与自动化测试共用：在给定世界坐标上显示对应部队的悬浮面板。
 func _apply_party_hover(world_position: Vector2) -> void:
-	var party := _find_party_within(world_position, PARTY_HOVER_RADIUS)
-	if party == null or _stationed_party_ids.has(party.party_id):
+	var party := _find_party_within(world_position, PARTY_HOVER_RADIUS, true)
+	if party == null:
 		_hide_party_hover()
 		return
 	# 参战部队已经合并到战斗标记，不再显示原图标悬浮信息。
@@ -4137,8 +4170,8 @@ func _update_hover_outline() -> void:
 
 
 func _apply_hover_outline_at(world_position: Vector2) -> void:
-	var party := _find_party_within(world_position, PARTY_HOVER_RADIUS)
-	if party != null and not _stationed_party_ids.has(party.party_id) \
+	var party := _find_party_within(world_position, PARTY_HOVER_RADIUS, true)
+	if party != null \
 			and _context.battle_manager.get_battle_for_party(party.party_id) == null:
 		_set_hover_outline(party.party_id, "")
 		return
@@ -4205,13 +4238,23 @@ func is_alt_detail_active() -> bool:
 ## 成员构成与行动意图变化时刷新悬浮面板；只比较兵种/骑乘/身份和意图文本。
 ## 模式前缀保证按住/松开 Alt 时无需移动鼠标也会重建面板。
 func _party_composition_signature(party: PartyData) -> String:
+	# 移速构成（人数/骑兵/空闲马/俘虏/昼夜）变化时同样刷新悬浮面板。
+	var speed_breakdown: Dictionary = _context.world_map_manager.get_movement_speed_breakdown(
+		party
+	) if _context != null else {}
 	var parts: Array[String] = [
 		"D" if _alt_detail_active else "S",
 		_party_activity_text(party),
 		party.leader_noble_id,
 		party.family_id,
-		# 速度变化（例如换乘/配置调整）时也刷新悬浮面板。
-		"%.1f" % _get_party_speed(party),
+		"%.1f|%d|%d|%d|%d|%s" % [
+			float(speed_breakdown.get("effective", 0.0)),
+			int(speed_breakdown.get("member_count", 0)),
+			int(speed_breakdown.get("cavalry_count", 0)),
+			int(speed_breakdown.get("backpack_mount_count", 0)),
+			int(speed_breakdown.get("prisoner_count", 0)),
+			"night" if bool(speed_breakdown.get("is_night", false)) else "day",
+		],
 		# 俘虏数量变化时同步刷新。
 		"p%d" % party.prisoner_unit_ids.size(),
 	]
@@ -4406,6 +4449,8 @@ func _rebuild_party_hover(party: PartyData) -> void:
 		if composition.is_empty():
 			composition.append("无成员")
 		lines.append_array(composition)
+		# ALT 详细移速构成：与实际移动、顶栏共用同一份 breakdown。
+		lines.append_array(_party_speed_detail_lines(party))
 		for line: String in lines:
 			var label := _make_label(line, 14)
 			label.name = "PartyHoverDetail"
@@ -4488,6 +4533,30 @@ func _party_composition_lines(party: PartyData) -> Array[String]:
 		lines.append("• %s（%d）" % [key, int(groups[key])])
 	if player_count > 0:
 		lines.append("• 玩家角色（%d）" % player_count)
+	return lines
+
+
+## ALT 部队详解中的移速构成：只读取 WorldMapManager 的统一结果。
+func _party_speed_detail_lines(party: PartyData) -> Array[String]:
+	var lines: Array[String] = []
+	if _context == null or _context.world_map_manager == null:
+		return lines
+	var breakdown: Dictionary = _context.world_map_manager.get_movement_speed_breakdown(
+		party
+	)
+	var effective: float = float(breakdown.get("effective", 0.0))
+	lines.append("────────")
+	lines.append("部队移速：%.1f" % effective)
+	lines.append("────────")
+	for item_value: Variant in breakdown.get("items", []):
+		if not item_value is Dictionary:
+			continue
+		var item: Dictionary = item_value
+		lines.append("%s %s" % [
+			str(item.get("label", "未知因素")),
+			str(item.get("display", "0")),
+		])
+	lines.append("最终部队移速：%.1f" % effective)
 	return lines
 
 
@@ -5165,15 +5234,23 @@ func _open_settlement(settlement: SettlementData) -> void:
 	var is_town: bool = (
 		settlement.settlement_type == SettlementData.SettlementType.TOWN
 	)
+	var is_castle: bool = (
+		settlement.settlement_type == SettlementData.SettlementType.CASTLE
+	)
 	# 三种建筑都拥有独立小场景；入口按钮按建筑类型显示对应文字。
 	_settlement_enter_button.visible = true
 	_settlement_enter_button.disabled = false
 	_settlement_enter_button.text = _settlement_enter_text(settlement.settlement_type)
-	# 村庄入口是“购买补给”，城镇入口是“交易市场”；城堡没有市场。
-	var has_market: bool = is_village or is_town
+	# 村庄/城镇/城堡都提供实际市场；城堡入口文案为与驻军交易。
+	var has_market: bool = is_village or is_town or is_castle
 	_settlement_market_button.visible = has_market
 	_settlement_market_button.disabled = not has_market
-	_settlement_market_button.text = "购买补给" if is_village else "交易市场"
+	if is_village:
+		_settlement_market_button.text = "购买补给"
+	elif is_town:
+		_settlement_market_button.text = "交易市场"
+	else:
+		_settlement_market_button.text = "和城堡驻军进行交易"
 	# 酒馆只存在于城镇。
 	_settlement_tavern_button.visible = is_town
 	_settlement_tavern_button.disabled = not is_town
@@ -5213,6 +5290,9 @@ func _refresh_settlement_info(settlement: SettlementData) -> void:
 	var is_town: bool = (
 		settlement.settlement_type == SettlementData.SettlementType.TOWN
 	)
+	var is_castle: bool = (
+		settlement.settlement_type == SettlementData.SettlementType.CASTLE
+	)
 	if _settlement_food_row != null:
 		_settlement_food_row.visible = not is_village
 	if _settlement_food_label != null:
@@ -5228,21 +5308,24 @@ func _refresh_settlement_info(settlement: SettlementData) -> void:
 	)
 	# 数据刷新时关闭可能仍指向旧数值的悬浮提示，重新悬浮会读取最新数据。
 	_hide_settlement_stat_tooltip()
-	# 市场只通过地点类型判断：村庄只卖补给，城镇另有马匹；城堡没有市场。
-	var has_market: bool = is_village or is_town
+	# 市场只通过地点类型判断：村庄只卖补给，城镇/城堡拥有完整市场。
+	var has_market: bool = is_village or is_town or is_castle
 	_settlement_market_button.visible = has_market
 	_settlement_market_button.disabled = not has_market
-	_settlement_market_button.text = "购买补给" if is_village else "交易市场"
-	# 城镇/村庄不再单独展示采邑储备行；村庄储备数据与征召按钮保持不变，
-	# 城堡沿用原有的“不适用”展示，不在本次范围内重做。
-	_settlement_fief_label.visible = not (is_village or is_town)
+	if is_village:
+		_settlement_market_button.text = "购买补给"
+	elif is_town:
+		_settlement_market_button.text = "交易市场"
+	else:
+		_settlement_market_button.text = "和城堡驻军进行交易"
+	# 城镇/村庄/城堡均不单独展示采邑储备行：城堡没有采邑储备，
+	# 不再显示无意义的“不适用”；村庄储备数据与征召按钮保持不变。
+	_settlement_fief_label.visible = false
 	if is_village:
 		_settlement_fief_label.text = "采邑储备：%d / %d 组" % [
 			settlement.fief_recruitment_stock,
 			settlement.fief_recruitment_capacity,
 		]
-	else:
-		_settlement_fief_label.text = "采邑储备：不适用"
 
 	var player_lord: LordData = _context.get_player_lord()
 	# 授权完全复用封地管理器的家族所有权判断，UI 不复制规则。
@@ -6652,6 +6735,7 @@ func _close_party_dialogue() -> void:
 	if _party_portrait != null:
 		_party_portrait.clear()
 	_overlays.release_pause("party_dialogue")
+	_hold_pause_after_dialogue()
 
 
 ## 目标部队所在战斗无法加入时返回原因；空字符串表示可以正常开始/加入。
@@ -6900,6 +6984,14 @@ func _enter_battle_after_confirmed_attack(session: BattleSession) -> void:
 		_party_status_label.text = "战斗场景加载失败"
 		_set_time_buttons_enabled(false)
 		_update_time_ui()
+
+
+## 对话/部队交互面板关闭后保持暂停。
+## 覆盖层暂停释放后不会自动恢复对话前的 1x/2x 基线倍率；
+## 这里把基础倍率落到暂停，玩家下一次主动点击再由现有地图交互规则
+## （移动/跟随切 1x、双击切 2x、打开地点面板保持暂停）决定时间状态。
+func _hold_pause_after_dialogue() -> void:
+	TimeManager.set_base_world_speed(TimeManager.SPEED_PAUSED)
 
 
 func _set_world_speed(speed: float) -> void:
@@ -7409,24 +7501,28 @@ func _refresh_top_info_tooltip() -> void:
 
 
 ## 金币提示只读取玩家唯一金币账户与既有每日收支预览。
-## 普通悬浮显示余额；按住 ALT 追加收入、支出、净额与明细。
+## 普通悬浮即显示余额与预计每日收入/支出/净收支；按住 ALT 追加分项明细。
 func _top_info_money_lines() -> Array[String]:
 	var lines: Array[String] = []
 	if _context == null:
 		return lines
 	var gold: float = float(_context.player_profile.gold)
 	lines.append("金币：%s" % GoldUtils.format(gold))
+
+	var preview: Dictionary = _context.get_daily_balance_preview()
+	var income: float = float(preview.get("income_total", 0.0))
+	var expense: float = float(preview.get("expense_total", 0.0))
+	var net: float = float(preview.get("net", 0.0))
+	lines.append("────────────────")
+	lines.append("预计每日收入：+%s" % GoldUtils.format(income))
+	lines.append("预计每日支出：-%s" % GoldUtils.format(expense))
+	lines.append("预计净收支：%s%s" % [
+		"+" if net >= 0.0 else "-",
+		GoldUtils.format(absf(net)),
+	])
 	if not _alt_detail_active:
 		return lines
 
-	var preview: Dictionary = _context.get_daily_balance_preview()
-	var income: int = int(preview.get("income_total", 0))
-	var expense: int = int(preview.get("expense_total", 0))
-	var net: int = int(preview.get("net", 0))
-	lines.append("────────────────")
-	lines.append("预计每日收入：+%d" % income)
-	lines.append("预计每日支出：-%d" % expense)
-	lines.append("预计净收支：%s%d" % ["+" if net >= 0 else "", net])
 	var items: Array = preview.get("items", []) as Array
 	if not items.is_empty():
 		lines.append("────────────────")
@@ -7434,11 +7530,11 @@ func _top_info_money_lines() -> Array[String]:
 			if not value is Dictionary:
 				continue
 			var item: Dictionary = value
-			var amount: int = int(item.get("amount", 0))
-			lines.append("%s：%s%d" % [
+			var amount: float = float(item.get("amount", 0.0))
+			lines.append("%s：%s%s" % [
 				str(item.get("label", "项目")),
-				"+" if amount >= 0 else "",
-				amount,
+				"+" if amount >= 0.0 else "-",
+				GoldUtils.format(absf(amount)),
 			])
 	return lines
 
@@ -7574,11 +7670,11 @@ func _top_info_speed_lines() -> Array[String]:
 		if not item_value is Dictionary:
 			continue
 		var item: Dictionary = item_value
-		lines.append("%s：%s" % [
+		lines.append("%s %s" % [
 			str(item.get("label", "未知因素")),
 			str(item.get("display", "0")),
 		])
-	lines.append("最终移速：%.1f" % effective)
+	lines.append("最终部队移速：%.1f" % effective)
 	return lines
 
 

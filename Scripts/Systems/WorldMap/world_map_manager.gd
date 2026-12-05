@@ -6,14 +6,28 @@ extends RefCounted
 ## 视觉节点读取数据并在 _process 中插值。
 
 const ARRIVAL_RADIUS: float = 2.0
-## 大地图实际移动速度倍率。所有部队都经过 update_party_movement 的统一入口，
-## 因此只在这里乘一次；PartyData.movement_speed 仍保存原始基础速度，
-## 小地图/战斗移动完全不受影响。
-##
-## 0.08 来自地图时间标定：参考图中最近的两个地点相距 86.2 像素，
-## 换算为世界坐标 431 像素；玩家基础速度 150，6 游戏小时 = 36 世界秒，
-## 因此 150 × 36 × scale ≈ 431 → scale ≈ 0.08。
-const WORLD_MAP_SPEED_SCALE: float = 0.08
+## ---------------------------------------------------------------------------
+## 大地图统一实际移速（所有玩家/NPC/村民/商队共用）
+## ---------------------------------------------------------------------------
+## V0 = 30 - S + C + H - P
+## 夜间再乘以 0.75。结果四舍五入保留一位小数，并保证不低于 MIN_MAP_SPEED。
+## 旧版“基础速度 × 0.08”的换算只保留在存档兼容字段中，不再参与实际移动。
+const MAP_BASE_SPEED: float = 30.0
+## 部队人数超过该值后，每多 1 人移速 -0.1。
+const SPEED_SIZE_THRESHOLD: int = 30
+const SPEED_SIZE_PENALTY_PER_UNIT: float = 0.1
+## 每名骑兵 +0.2 移速。
+const SPEED_CAVALRY_BONUS_PER_UNIT: float = 0.2
+## 每匹空闲背包马 +0.1，但最多按未骑马步兵人数计算。
+const SPEED_SPARE_HORSE_BONUS_PER_UNIT: float = 0.1
+## 每名俘虏 -0.1 移速。
+const SPEED_PRISONER_PENALTY_PER_UNIT: float = 0.1
+## 夜间（19:00–24:00、00:00–05:00）整体移速乘以该系数。
+const NIGHT_SPEED_MULTIPLIER: float = 0.75
+const NIGHT_START_HOUR: int = 19
+const NIGHT_END_HOUR: int = 5
+## 最终安全下限：任何修正都不会让部队获得 0 或负移速。
+const MIN_MAP_SPEED: float = 1.0
 ## 跟随目标位置的刷新间隔（世界秒），避免每个 tick 都重新寻路。
 const FOLLOW_REFRESH_INTERVAL: float = 0.5
 ## 与跟随目标距离小于该值视为追上，结束跟随。
@@ -30,6 +44,10 @@ var terrain: WorldTerrain = null
 var _party_manager: PartyManager = null
 var _vision_manager: VisionManager = null
 var _settlement_manager: SettlementManager = null
+## 移速公式需要读取真实兵种构成与骑乘状态；未绑定时退回成员数量。
+var _unit_manager: UnitManager = null
+## 玩家背包马匹由 PlayerProfile 持有，NPC 使用 PartyData 背包。
+var _player_profile: PlayerProfile = null
 var _follow_timer: float = 0.0
 ## party_id → {points: PackedVector2Array, index: int, goal: Vector2}
 ## 路径是移动过程的临时状态，不写入 PartyData，也不进入存档。
@@ -47,6 +65,15 @@ const SETTLEMENT_INDEX_CELL_SIZE: float = PARTY_SETTLEMENT_RADIUS
 func setup(party_manager: PartyManager, vision_manager: VisionManager = null) -> void:
 	_party_manager = party_manager
 	_vision_manager = vision_manager
+
+
+## 统一移速所需的只读依赖；未绑定（纯逻辑测试）时使用安全回退值。
+func bind_unit_manager(unit_manager: UnitManager) -> void:
+	_unit_manager = unit_manager
+
+
+func bind_player_profile(player_profile: PlayerProfile) -> void:
+	_player_profile = player_profile
 
 
 func bind_vision(vision_manager: VisionManager) -> void:
@@ -212,11 +239,14 @@ func update_party_movement(fixed_delta: float) -> void:
 			continue
 		if party.movement_state != PartyData.MovementState.MOVING:
 			continue
-		if party.movement_speed <= 0.0:
+		# 每个 tick 只计算一次统一实际移速；夜间 19:00/05:00 切换后
+		# 正在移动的部队会在下一个 tick 立即使用新速度，无需重设目标。
+		var effective_speed: float = get_effective_movement_speed(party)
+		if effective_speed <= 0.0:
 			continue
 
 		if terrain != null:
-			_update_party_with_terrain(party, fixed_delta)
+			_update_party_with_terrain(party, fixed_delta, effective_speed)
 			continue
 
 		var to_target: Vector2 = party.target_position - party.world_position
@@ -236,9 +266,7 @@ func update_party_movement(fixed_delta: float) -> void:
 			EventBus.party_arrived.emit(party.party_id)
 			continue
 
-		var step_distance: float = minf(
-			get_effective_movement_speed(party) * fixed_delta, distance
-		)
+		var step_distance: float = minf(effective_speed * fixed_delta, distance)
 		var next_position := party.world_position + to_target.normalized() * step_distance
 		party.world_position = _clamp_to_world(next_position)
 		EventBus.party_position_changed.emit(party.party_id)
@@ -246,7 +274,9 @@ func update_party_movement(fixed_delta: float) -> void:
 
 ## 地形模式：沿 A* 折线逐段移动；直线可通行时折线只有首尾两点，
 ## 与旧版直线移动完全一致，避免为无障碍路段引入额外抖动。
-func _update_party_with_terrain(party: PartyData, fixed_delta: float) -> void:
+func _update_party_with_terrain(
+	party: PartyData, fixed_delta: float, effective_speed: float
+) -> void:
 	var goal: Vector2 = party.target_position
 	var entry_value: Variant = _party_paths.get(party.party_id)
 	var needs_path: bool = not (entry_value is Dictionary)
@@ -275,7 +305,7 @@ func _update_party_with_terrain(party: PartyData, fixed_delta: float) -> void:
 		return
 	var points: PackedVector2Array = entry.get("points", PackedVector2Array())
 	var index: int = int(entry.get("index", 0))
-	var remaining: float = get_effective_movement_speed(party) * fixed_delta
+	var remaining: float = effective_speed * fixed_delta
 	var moved: bool = false
 	while remaining > 0.0 and index < points.size():
 		var waypoint: Vector2 = points[index]
@@ -336,40 +366,173 @@ func _finish_terrain_arrival(party: PartyData) -> void:
 	EventBus.party_arrived.emit(party.party_id)
 
 
-## 大地图实际速度（含统一倍率）。仅用于移动计算与测试展示；
-## 不改写 PartyData.movement_speed，避免重复乘系数。
+## 大地图实际速度的唯一计算入口。玩家、NPC、村民、商队等所有部队共用；
+## 移动、顶栏、悬浮与 ALT 明细都读取该结果，不存在第二套公式。
+## PartyData.movement_speed 仅为旧存档兼容字段，不再参与实际移速。
 func get_effective_movement_speed(party: PartyData) -> float:
-	if party == null:
-		return 0.0
-	return party.movement_speed * WORLD_MAP_SPEED_SCALE
+	return float(get_movement_speed_breakdown(party).get("effective", 0.0))
 
 
-## 当前速度的统一构成明细，供顶部信息栏与悬浮提示直接展示。
-## 不实现第二套速度公式：最终值必须等于 get_effective_movement_speed()。
+## 完整的统一移速构成；UI 只读取这里的结果，不自行重算。
+## 白天：V = Round1(30 - S + C + H - P)
+## 夜间：V = Round1((30 - S + C + H - P) × 0.75)
 func get_movement_speed_breakdown(party: PartyData) -> Dictionary:
+	var empty_items: Array[Dictionary] = []
 	if party == null:
 		return {
 			"effective": 0.0,
-			"base": 0.0,
-			"scale": WORLD_MAP_SPEED_SCALE,
-			"items": [] as Array[Dictionary],
+			"base": MAP_BASE_SPEED,
+			"day_speed": 0.0,
+			"size_penalty": 0.0,
+			"cavalry_bonus": 0.0,
+			"spare_horse_bonus": 0.0,
+			"prisoner_penalty": 0.0,
+			"night_penalty": 0.0,
+			"is_night": false,
+			"member_count": 0,
+			"cavalry_count": 0,
+			"unmounted_foot_count": 0,
+			"backpack_mount_count": 0,
+			"prisoner_count": 0,
+			"items": empty_items,
 		}
-	var base: float = maxf(0.0, party.movement_speed)
-	var effective: float = get_effective_movement_speed(party)
+
+	var stats: Dictionary = _get_speed_stats(party)
+	var member_count: int = int(stats.get("member_count", 0))
+	var cavalry_count: int = int(stats.get("cavalry_count", 0))
+	var foot_count: int = int(stats.get("unmounted_foot_count", 0))
+	var backpack_mounts: int = int(stats.get("backpack_mount_count", 0))
+	var prisoner_count: int = int(stats.get("prisoner_count", 0))
+
+	var size_penalty: float = (
+		float(maxi(0, member_count - SPEED_SIZE_THRESHOLD))
+		* SPEED_SIZE_PENALTY_PER_UNIT
+	)
+	var cavalry_bonus: float = (
+		float(cavalry_count) * SPEED_CAVALRY_BONUS_PER_UNIT
+	)
+	# 空闲马最多按未骑马步兵人数加成，避免倒卖马匹无限加速。
+	var spare_horses: int = mini(
+		maxi(0, backpack_mounts), maxi(0, foot_count)
+	)
+	var spare_horse_bonus: float = (
+		float(spare_horses) * SPEED_SPARE_HORSE_BONUS_PER_UNIT
+	)
+	var prisoner_penalty: float = (
+		float(prisoner_count) * SPEED_PRISONER_PENALTY_PER_UNIT
+	)
+
+	var day_speed: float = _round_speed(
+		MAP_BASE_SPEED - size_penalty + cavalry_bonus
+		+ spare_horse_bonus - prisoner_penalty
+	)
+	var is_night: bool = is_night_time()
+	var effective: float = day_speed
+	var night_penalty: float = 0.0
+	if is_night:
+		effective = _round_speed(day_speed * NIGHT_SPEED_MULTIPLIER)
+		night_penalty = _round_speed(effective - day_speed)
+	effective = maxf(MIN_MAP_SPEED, effective)
+
 	var items: Array[Dictionary] = [
-		{"label": "基础移速", "value": base, "display": "%.1f" % base},
-		{
-			"label": "大地图移动系数",
-			"value": WORLD_MAP_SPEED_SCALE,
-			"display": "×%.2f" % WORLD_MAP_SPEED_SCALE,
-		},
+		_make_speed_item("基础移速", MAP_BASE_SPEED),
+		_make_speed_item("部队规模", -size_penalty),
+		_make_speed_item("部队中的骑兵", cavalry_bonus),
+		_make_speed_item("空闲的马", spare_horse_bonus),
+		_make_speed_item("俘虏", -prisoner_penalty),
 	]
+	# 白天不显示夜间项；夜间显示实际 25% 惩罚值。
+	if is_night:
+		items.append(_make_speed_item("夜间行军", night_penalty))
+
 	return {
 		"effective": effective,
-		"base": base,
-		"scale": WORLD_MAP_SPEED_SCALE,
+		"base": MAP_BASE_SPEED,
+		"day_speed": day_speed,
+		"size_penalty": size_penalty,
+		"cavalry_bonus": cavalry_bonus,
+		"spare_horse_bonus": spare_horse_bonus,
+		"prisoner_penalty": prisoner_penalty,
+		"night_penalty": night_penalty,
+		"is_night": is_night,
+		"member_count": member_count,
+		"cavalry_count": cavalry_count,
+		"unmounted_foot_count": foot_count,
+		"backpack_mount_count": backpack_mounts,
+		"prisoner_count": prisoner_count,
 		"items": items,
 	}
+
+
+## 夜间行军：19:00–24:00 与 00:00–05:00，按游戏世界时间判断。
+func is_night_time() -> bool:
+	var hour: int = int(TimeManager.get_date_parts()["hour"])
+	return hour >= NIGHT_START_HOUR or hour < NIGHT_END_HOUR
+
+
+## 统计移速公式所需的真实部队数据；不修改任何实体字段。
+func _get_speed_stats(party: PartyData) -> Dictionary:
+	var member_count: int = 0
+	var cavalry_count: int = 0
+	var unmounted_foot_count: int = 0
+	if _unit_manager != null:
+		for unit_id: String in party.member_unit_ids:
+			var unit := _unit_manager.get_unit(unit_id)
+			if unit == null or not unit.is_alive():
+				continue
+			member_count += 1
+			var config := _unit_manager.get_unit_config(unit.config_id)
+			var is_cavalry: bool = (
+				config != null
+				and config.unit_class == UnitConfig.UnitClass.CAVALRY
+			)
+			if is_cavalry:
+				cavalry_count += 1
+			elif not unit.is_mounted:
+				unmounted_foot_count += 1
+	else:
+		# 纯逻辑测试或旧装配：至少使用成员列表，避免移速变成 0。
+		member_count = party.member_unit_ids.size()
+
+	# 背包马匹只统计独立马匹实例；已装备马匹在 UnitData.equipment 中，
+	# 不会出现在背包持有者里，因此两类马天然互不重复。
+	var holder: Variant = _get_inventory_holder(party)
+	var backpack_mount_count: int = 0
+	if holder != null and holder.has_method("get_mount_count"):
+		backpack_mount_count = int(holder.get_mount_count(""))
+
+	return {
+		"member_count": member_count,
+		"cavalry_count": cavalry_count,
+		"unmounted_foot_count": unmounted_foot_count,
+		"backpack_mount_count": backpack_mount_count,
+		"prisoner_count": party.prisoner_unit_ids.size(),
+	}
+
+
+## 玩家背包权威在 PlayerProfile；NPC 部队使用自己的 PartyData 背包。
+func _get_inventory_holder(party: PartyData) -> Variant:
+	if party.is_player_controlled() and _player_profile != null:
+		return _player_profile
+	return party
+
+
+static func _round_speed(value: float) -> float:
+	return roundf(value * 10.0) / 10.0
+
+
+## ALT 明细统一格式：正数带 +，负数带 -，整数不显示 .0。
+static func _make_speed_item(label: String, value: float) -> Dictionary:
+	var signed: float = _round_speed(value)
+	var display: String = "0"
+	if not is_zero_approx(signed):
+		var magnitude: float = absf(signed)
+		var sign_text: String = "+" if signed > 0.0 else "-"
+		if is_equal_approx(magnitude, roundf(magnitude)):
+			display = "%s%d" % [sign_text, int(roundf(magnitude))]
+		else:
+			display = "%s%.1f" % [sign_text, magnitude]
+	return {"label": label, "value": signed, "display": display}
 
 
 func stop_party(party_id: String) -> bool:

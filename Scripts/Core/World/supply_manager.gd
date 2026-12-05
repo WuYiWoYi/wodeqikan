@@ -13,8 +13,10 @@ const BREAD_ID: String = "bread"
 const FODDER_ID: String = "fodder"
 ## 现有每日消耗规则：每名存活士兵 1 面包。
 const BREAD_PER_SOLDIER: int = 1
-## 现有每日消耗规则：每匹部队马匹（骑乘 + 背包）1 草料。
-const FODDER_PER_MOUNT: int = 1
+## 草料按马匹是否实际编入部队分开计价：被士兵骑乘的马每日 2 草料，
+## 背包中尚未使用的独立马匹每日 1 草料。两类马互不重叠。
+const FODDER_PER_EQUIPPED_MOUNT: int = 2
+const FODDER_PER_BACKPACK_MOUNT: int = 1
 ## 参与每日食物消耗的物品。当前结算规则只消耗面包；
 ## 新增食物种类时必须同时接入 settle_party，UI 不得自行扩展。
 const FOOD_ITEM_IDS: Array = [BREAD_ID]
@@ -135,13 +137,20 @@ func get_fodder_breakdown(party: PartyData) -> Dictionary:
 	var equipped: int = get_equipped_mount_count(party)
 	var total_mounts: int = get_total_mount_count(party)
 	var backpack: int = maxi(0, total_mounts - equipped)
+	var equipped_daily: int = equipped * FODDER_PER_EQUIPPED_MOUNT
+	var backpack_daily: int = backpack * FODDER_PER_BACKPACK_MOUNT
 	return {
 		"equipped_count": equipped,
 		"backpack_count": backpack,
-		"equipped_daily_consumption": equipped * FODDER_PER_MOUNT,
-		"backpack_daily_consumption": backpack * FODDER_PER_MOUNT,
-		"total_daily_consumption": total_mounts * FODDER_PER_MOUNT,
+		"equipped_daily_consumption": equipped_daily,
+		"backpack_daily_consumption": backpack_daily,
+		"total_daily_consumption": equipped_daily + backpack_daily,
 	}
+
+
+## 每日草料需求；所有部队（玩家/NPC/村民/商队）共用同一拆分规则。
+func get_daily_fodder_consumption(party: PartyData) -> int:
+	return int(get_fodder_breakdown(party).get("total_daily_consumption", 0))
 
 
 ## 有效成员数：仍在部队且未阵亡的士兵。
@@ -189,7 +198,7 @@ func get_status(party: PartyData) -> Dictionary:
 	# 可用食物取统一合计值，避免只检查某一种食物而漏算其他有效食物。
 	var food_count: int = get_food_total(party)
 	var daily_bread: int = get_member_count(party) * BREAD_PER_SOLDIER
-	var daily_fodder: int = get_total_mount_count(party) * FODDER_PER_MOUNT
+	var daily_fodder: int = get_daily_fodder_consumption(party)
 	var food_days: float = (
 		float(food_count) / float(daily_bread)
 		if daily_bread > 0 else NO_CONSUMPTION_DAYS
@@ -268,10 +277,30 @@ func _settle_all_parties() -> void:
 	for party: PartyData in _party_manager.get_all_parties():
 		if party == null or party.member_unit_ids.is_empty():
 			continue
-		# 村民队伍背包里的是待交付货物，不是部队口粮；不参与每日补给消耗。
+		# 村民队伍背包里的是待交付货物，不是部队口粮；保持不消耗人员食物，
+		# 但马匹草料仍按统一规则结算（骑乘马 2、背包马 1）。
 		if party.party_kind == PartyData.PartyKind.VILLAGER:
+			settle_fodder(party)
 			continue
 		settle_party(party)
+
+
+## 只结算草料：供村民队伍等“不消耗人员口粮”的特殊部队使用。
+## 与 settle_party 共用同一草料拆分，绝不重复扣除。
+func settle_fodder(party: PartyData) -> Dictionary:
+	var result: Dictionary = {"fodder_consumed": 0, "fodder_shortage": 0}
+	var holder: Variant = get_holder(party)
+	if holder == null or party == null:
+		return result
+	var fodder_need: int = get_daily_fodder_consumption(party)
+	var fodder_available: int = int(holder.get_item_count(FODDER_ID))
+	var fodder_consumed: int = mini(fodder_need, fodder_available)
+	if fodder_consumed > 0:
+		holder.remove_item(FODDER_ID, fodder_consumed)
+	party.supply_fodder_shortage = maxi(0, fodder_need - fodder_consumed)
+	result["fodder_consumed"] = fodder_consumed
+	result["fodder_shortage"] = party.supply_fodder_shortage
+	return result
 
 
 ## 单支部队每日结算；返回实际消耗与缺口。数量永远不会变成负数。
@@ -287,7 +316,7 @@ func settle_party(party: PartyData) -> Dictionary:
 		return result
 
 	var bread_need: int = get_member_count(party) * BREAD_PER_SOLDIER
-	var fodder_need: int = get_total_mount_count(party) * FODDER_PER_MOUNT
+	var fodder_need: int = get_daily_fodder_consumption(party)
 	var fodder_available: int = int(holder.get_item_count(FODDER_ID))
 	# 食物按统一列表依次扣除，扣除量与实际消耗量一致。
 	var bread_consumed: int = _consume_food(holder, bread_need)

@@ -9,6 +9,12 @@ var active_dialogue_id: String = ""
 var current_node_id: String = ""
 
 var _data: DialogueData = null
+## 人物发现统一入口；由 WorldContext 注入，未注入时对话行为保持不变。
+var _character_discovery_manager = null
+
+
+func set_character_discovery_manager(manager) -> void:
+	_character_discovery_manager = manager
 
 
 ## 开始一段对话。data 为 null 或起始节点不存在时返回 false。
@@ -27,6 +33,10 @@ func start_dialogue(
 	_data = data
 	active_dialogue_id = data.dialogue_id
 	current_node_id = node_id
+	# 只有对话真正开始时才解锁人物；配置校验或节点缺失已在上面返回 false。
+	if _character_discovery_manager != null \
+			and not data.speaker_person_id.is_empty():
+		_character_discovery_manager.discover_character(data.speaker_person_id)
 	return true
 
 

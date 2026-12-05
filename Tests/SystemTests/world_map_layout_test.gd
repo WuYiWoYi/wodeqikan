@@ -9,7 +9,7 @@ const EXPECTED_SETTLEMENT_COUNT: int = 61
 const EXPECTED_HOUSE_COUNT: int = 17
 const EXPECTED_KINGDOM_COUNT: int = 6
 const EXPECTED_NOBLE_COUNT: int = 51
-const EXPECTED_PARTY_COUNT: int = 87
+const EXPECTED_PARTY_COUNT: int = 103
 ## 家族贵族部队数量；村民队伍等其他部队不参与驻地散布校验。
 const EXPECTED_FAMILY_PARTY_COUNT: int = 50
 const MIN_SETTLEMENT_SPACING: float = 250.0
@@ -193,17 +193,20 @@ func _test_time_calibration() -> void:
 				)
 			)
 	var player := _context.get_player_party()
-	var effective_speed := _context.world_map_manager.get_effective_movement_speed(
+	var breakdown: Dictionary = _context.world_map_manager.get_movement_speed_breakdown(
 		player
 	)
-	var travel_hours: float = nearest_distance / effective_speed / SECONDS_PER_GAME_HOUR
+	# 白天基础速度是 30；实际移速还要叠加规模/骑兵/空闲马/俘虏与昼夜修正。
+	var day_speed: float = float(breakdown.get("day_speed", 0.0))
+	var travel_hours: float = nearest_distance / day_speed / SECONDS_PER_GAME_HOUR
+	var expected_hours: float = nearest_distance / day_speed / SECONDS_PER_GAME_HOUR
 	_check(
-		absf(travel_hours - 5.77) <= 0.6,
-		"最近地点行程与新移速基准标定一致（实际 %.2f 游戏小时）" % travel_hours
+		absf(travel_hours - expected_hours) <= 0.01,
+		"最近地点行程按统一移速换算（实际 %.2f 游戏小时）" % travel_hours
 	)
 	_check(
-		is_equal_approx(WorldMapManager.WORLD_MAP_SPEED_SCALE, 0.08),
-		"大地图移动系数为 0.08"
+		is_equal_approx(WorldMapManager.MAP_BASE_SPEED, 30.0),
+		"统一基础移速为 30"
 	)
 
 

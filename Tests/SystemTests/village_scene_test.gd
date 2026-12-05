@@ -61,6 +61,10 @@ func _run() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
+	var event_banner := _village.find_child(
+		"ImportantEventBanner", true, false
+	) as ImportantEventBanner
+	_check(event_banner != null, "村庄场景挂载重要事件 TIPS")
 	_check(_village.get_village_name() == village.display_name, "村庄名称来自地点数据")
 	var name_label := _village.find_child("VillageNameLabel", true, false) as Label
 	_check(name_label != null and name_label.text.contains(village.display_name),
@@ -174,9 +178,38 @@ func _test_dialogue_and_movement() -> void:
 	# 本段先验证“玩家家族不统治该村”的普通招呼，最后再验证统治家族招呼。
 	var saved_house_id: String = _context.player_house_id
 	_context.player_house_id = ""
+	var dialogue_village := _find_village()
+	var elder := dialogue_village.village_elder if dialogue_village != null else null
+	_check(elder != null, "找到村庄头人数据")
+	if elder != null:
+		_check(
+			not _context.character_discovery_manager.is_discovered(
+				elder.elder_id
+			),
+			"对话前头人尚未被发现"
+		)
 	_village.set_player_position(_village.get_elder_position() + Vector2(-80.0, 40.0))
 	_check(_village.try_interact_with_elder(), "靠近后可以打开对话")
 	_check(_village.is_dialogue_open(), "对话界面打开")
+	if elder != null:
+		_check(
+			_context.character_discovery_manager.is_discovered(elder.elder_id),
+			"成功对话后发现头人"
+		)
+		var banner := _village.find_child(
+			"ImportantEventBanner", true, false
+		) as ImportantEventBanner
+		_check(
+			banner != null and banner.get_display_text() == "发现新人物！",
+			"首次对话在村庄场景显示发现 TIPS"
+		)
+		_check(
+			_log_has_text(
+				"你新结识了%s的头人%s"
+					% [dialogue_village.display_name, elder.display_name]
+			),
+			"首次发现写入头人身份日志"
+		)
 
 	var speaker := _village.find_child(
 		"VillageDialogueSpeakerLabel", true, false
@@ -316,6 +349,15 @@ func _test_exit_countdown() -> void:
 
 func _on_village_exit_requested() -> void:
 	_exit_signal_received = true
+
+
+func _log_has_text(needle: String) -> bool:
+	if _context == null:
+		return false
+	for entry: WorldLogEntry in _context.world_log_manager.get_entries():
+		if entry != null and entry.text.contains(needle):
+			return true
+	return false
 
 
 func _find_village() -> SettlementData:

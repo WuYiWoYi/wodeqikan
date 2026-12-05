@@ -3,7 +3,9 @@ extends RefCounted
 ## 家族领地税收与王国贡金分配的每日经济结算入口。
 ##
 ## 唯一规则：
-## - 家族税收先汇总全部有效封地，再平均分配给该家族的有效经济成员；
+## - 每个封地每日先以税收支付真实驻军工资，再把净收入分配给该家族的有效经济成员；
+## - 每名有效经济成员获得一份，家族金库另获得等额一份；
+## - 税收不足时先由家族金库补差额，再由成员平均承担；成员不足只扣到 0 并记录缺口；
 ## - 贡金支付方按有效经济成员平均分摊，接收方按有效经济成员平均发放；
 ## - 玩家若属于该家族/王国，与 AI 贵族使用同一成员查询和平均规则；
 ## - 玩家金币始终写入 PlayerProfile.gold，NPC 写入 PartyData.gold；
@@ -21,14 +23,27 @@ var _noble_manager: NobleManager = null
 var _player_profile: PlayerProfile = null
 var _config: DiplomacyConfig = null
 var _player_party_id: String = ""
+## 驻军工资的唯一数据来源；FamilyEconomyManager 在封地税收结算中读取真实工资。
+var _garrison_manager: GarrisonManager = null
+## 仅用于工资不足时记录事实；没有注入时静默跳过，不影响金币结算。
+var _world_log_manager: WorldLogManager = null
 
 ## 家族金库记录上限：超过后丢弃最早记录，避免存档无限增长。
 const MAX_TREASURY_RECORDS: int = 500
 
 ## 上一次完成税收结算的游戏日；-1 表示尚未初始化。
 var last_settled_day: int = -1
-## 只读统计：最近一次税收结算实际发放总额，供测试/调试使用。
+## 只读统计：最近一次税收结算实际发放到成员个人金币的总额，供测试/调试使用。
 var last_tax_distributed: float = 0.0
+## 只读统计：最近一次结算实际支付的驻军工资与仍未支付的工资缺口。
+var last_wage_paid: float = 0.0
+var last_wage_shortfall: float = 0.0
+## 只读统计：最近一次结算因四舍五入产生的差额合计（不补发、不追扣）。
+var last_rounding_difference: float = 0.0
+## 最近一次日结算中每个封地的完整结果，供测试/调试读取。
+var last_settlement_results: Array[Dictionary] = []
+## 最近一次日结算中玩家实际获得/承担的金币明细。
+var last_player_settlement_items: Array[Dictionary] = []
 
 
 func setup(
@@ -51,6 +66,16 @@ func set_config(config: DiplomacyConfig) -> void:
 	_config = config
 
 
+## 注入驻军工资查询入口；税收与工资必须在同一个日结算中完成。
+func set_garrison_manager(garrison_manager: GarrisonManager) -> void:
+	_garrison_manager = garrison_manager
+
+
+## 注入世界日志；只在工资仍有缺口时记录事实。
+func set_world_log_manager(world_log_manager: WorldLogManager) -> void:
+	_world_log_manager = world_log_manager
+
+
 func set_player_party_id(party_id: String) -> void:
 	_player_party_id = party_id
 
@@ -60,62 +85,349 @@ func initialize_last_day(day: int) -> void:
 
 
 ## 每日税收结算；同一天重复调用不会重复发放。
+## 每个封地一次完成：税收 → 驻军工资 → 净收入在家族成员与金库之间分配。
 func settle_day(day: int) -> void:
 	if day <= last_settled_day:
 		return
 	last_tax_distributed = 0.0
+	last_wage_paid = 0.0
+	last_wage_shortfall = 0.0
+	last_rounding_difference = 0.0
+	last_settlement_results.clear()
+	last_player_settlement_items.clear()
+	if _house_manager == null:
+		last_settled_day = day
+		return
 	for house: HouseData in _house_manager.get_all_houses():
 		_settle_house_tax(house, day)
 	last_settled_day = day
 
 
-## 单一家族税收结算：
-## - 先汇总该家族全部有效封地的实际税收；
-## - 有符合条件 NPC 贵族时，按经济成员（NPC + 同家族玩家）平均分配；
-## - 没有任何有效 NPC 贵族时，全部进入家族金库，绝不只发给玩家；
-## - 分配失败产生的余额同样进入金库。每个家族每日只结算一次。
+## 单一家族税收结算：逐个封地结算，每个家族每日只结算一次。
+## 每个封地的顺序固定为：
+## 1. 税收先支付当天真实驻军工资；
+## 2. 有净收入时，每名有效经济成员获得一份，家族金库另获得等额一份；
+## 3. 税收不足时，先由家族金库补差额，再由家族成员平均承担；
+## 4. 成员金币不足时只扣到 0，并记录仍未支付的工资余额。
 func _settle_house_tax(house: HouseData, day: int) -> void:
-	if house == null or day <= house.last_tax_settled_day:
+	if house == null or day <= house.last_tax_settled_day \
+			or _house_manager == null:
 		return
-	house.last_tax_settled_day = day
-	var total_tax: float = 0.0
+	var lords: Array[NobleData] = get_valid_economic_lords_of_house(
+		house.house_id
+	)
 	for settlement: SettlementData in _house_manager.get_house_settlements(
 		house.house_id
 	):
 		if settlement == null or settlement.is_destroyed():
 			continue
-		total_tax += maxf(0.0, settlement.tax_income_per_day)
-	total_tax = GoldUtils.normalize(total_tax)
-	if total_tax <= 0.0:
-		return
+		if settlement.owner_house_id != house.house_id:
+			continue
+		_settle_settlement(house, settlement, lords, day)
+	house.last_tax_settled_day = day
 
-	var npc_lords: Array[NobleData] = get_valid_ai_lords_of_house(house.house_id)
-	var distributed: float = 0.0
-	if npc_lords.is_empty():
-		add_house_treasury(
-			house.house_id,
-			total_tax,
-			"封地税收（无可用 NPC 贵族）",
-			"tax",
-			day
+
+## 单个封地的税收 + 驻军工资结算；金库和成员金币只在本函数内变化一次。
+func _settle_settlement(
+	house: HouseData,
+	settlement: SettlementData,
+	lords: Array[NobleData],
+	day: int
+) -> void:
+	var tax: float = GoldUtils.normalize(
+		maxf(0.0, settlement.tax_income_per_day)
+	)
+	var wage: int = _garrison_wage(settlement.settlement_id)
+	if tax <= 0.0 and wage <= 0:
+		return
+	var result: Dictionary = {
+		"settlement_id": settlement.settlement_id,
+		"display_name": settlement.display_name,
+		"owner_house_id": house.house_id,
+		"tax": tax,
+		"wage": float(wage),
+		"member_count": lords.size(),
+		"member_income": 0.0,
+		"treasury_income": 0.0,
+		"treasury_paid": 0.0,
+		"member_cost": 0.0,
+		"member_paid": 0.0,
+		"wage_paid": 0.0,
+		"wage_shortfall": 0.0,
+		"rounding_difference": 0.0,
+	}
+	if lords.is_empty():
+		_settle_settlement_without_members(
+			house, settlement, tax, wage, day, result
 		)
 	else:
-		var lords: Array[NobleData] = get_valid_economic_lords_of_house(
-			house.house_id
+		var plan: Dictionary = compute_settlement_plan(
+			tax, wage, lords.size(), house.treasury_gold
 		)
-		distributed = _distribute_float_amount_to_lords(lords, total_tax)
-		var remainder: float = GoldUtils.normalize(total_tax - distributed)
-		if remainder > 0.0:
+		if tax >= float(wage):
+			_settle_settlement_surplus(
+				house, settlement, lords, plan, day, result
+			)
+		else:
+			_settle_settlement_deficit(
+				house, settlement, lords, plan, day, result
+			)
+	last_settlement_results.append(result)
+
+
+## 无有效经济成员：税收进入家族金库，工资只能由金库支付，绝不发给玩家。
+func _settle_settlement_without_members(
+	house: HouseData,
+	settlement: SettlementData,
+	tax: float,
+	wage: int,
+	day: int,
+	result: Dictionary
+) -> void:
+	if tax >= float(wage):
+		var net_income: float = GoldUtils.normalize(tax - float(wage))
+		if net_income > 0.0:
 			add_house_treasury(
 				house.house_id,
-				remainder,
-				"封地税收余额（成员发放失败）",
+				net_income,
+				"%s税收（无有效经济成员）" % settlement.display_name,
 				"tax",
 				day
 			)
+		result["treasury_income"] = net_income
+		result["wage_paid"] = float(wage)
+		last_wage_paid = GoldUtils.normalize(last_wage_paid + float(wage))
+		return
+
+	var deficit: float = GoldUtils.normalize(float(wage) - tax)
+	var available: float = GoldUtils.normalize(maxf(0.0, house.treasury_gold))
+	var treasury_paid: float = GoldUtils.normalize(minf(available, deficit))
+	if treasury_paid > 0.0 and not spend_house_treasury(
+		house.house_id,
+		treasury_paid,
+		"%s驻军工资" % settlement.display_name,
+		day
+	):
+		treasury_paid = 0.0
+	var paid_total: float = GoldUtils.normalize(tax + treasury_paid)
+	var shortfall: float = GoldUtils.normalize(
+		maxf(0.0, float(wage) - paid_total)
+	)
+	result["treasury_paid"] = treasury_paid
+	result["wage_paid"] = paid_total
+	result["wage_shortfall"] = shortfall
+	last_wage_paid = GoldUtils.normalize(last_wage_paid + paid_total)
+	last_wage_shortfall = GoldUtils.normalize(
+		last_wage_shortfall + shortfall
+	)
+	if shortfall > 0.0:
+		_log_wage_shortfall(settlement, paid_total, shortfall)
+
+
+## 税收足够：税收先支付驻军工资；净收入由每名成员与家族金库各得一份。
+func _settle_settlement_surplus(
+	house: HouseData,
+	settlement: SettlementData,
+	lords: Array[NobleData],
+	plan: Dictionary,
+	day: int,
+	result: Dictionary
+) -> void:
+	var member_income: float = float(plan.get("member_income", 0.0))
+	var treasury_income: float = float(plan.get("treasury_income", 0.0))
+	var distributed: float = 0.0
+	var failed_count: int = 0
+	var player_income: float = 0.0
+	for noble: NobleData in lords:
+		if member_income <= 0.0:
+			break
+		if _add_gold_to_lord(noble, member_income):
+			distributed += member_income
+			if noble.is_player_lord:
+				player_income += member_income
+		else:
+			failed_count += 1
+	if treasury_income > 0.0:
+		add_house_treasury(
+			house.house_id,
+			treasury_income,
+			"%s税收（家族金库份额）" % settlement.display_name,
+			"tax",
+			day
+		)
+	if failed_count > 0 and member_income > 0.0:
+		add_house_treasury(
+			house.house_id,
+			GoldUtils.normalize(member_income * float(failed_count)),
+			"%s税收（成员发放失败）" % settlement.display_name,
+			"tax",
+			day
+		)
+	var net_income: float = float(plan.get("net_income", 0.0))
+	var rounding: float = _round_signed(
+		net_income - GoldUtils.normalize(
+			member_income * float(lords.size() + 1)
+		)
+	)
+	result["member_income"] = member_income
+	result["treasury_income"] = treasury_income
+	result["wage_paid"] = float(plan.get("wage", 0.0))
+	result["rounding_difference"] = rounding
 	last_tax_distributed = GoldUtils.normalize(
 		last_tax_distributed + distributed
 	)
+	last_wage_paid = GoldUtils.normalize(
+		last_wage_paid + float(plan.get("wage", 0.0))
+	)
+	last_rounding_difference = _round_signed(
+		last_rounding_difference + rounding
+	)
+	if player_income > 0.0:
+		last_player_settlement_items.append({
+			"settlement_id": settlement.settlement_id,
+			"label": "%s的税收" % settlement.display_name,
+			"amount": player_income,
+		})
+
+
+## 税收不足：税收全部用于工资；差额先由金库支付，再由成员平均承担。
+func _settle_settlement_deficit(
+	house: HouseData,
+	settlement: SettlementData,
+	lords: Array[NobleData],
+	plan: Dictionary,
+	day: int,
+	result: Dictionary
+) -> void:
+	var tax: float = float(plan.get("tax", 0.0))
+	var wage: float = float(plan.get("wage", 0.0))
+	var treasury_paid: float = 0.0
+	var planned_treasury: float = float(plan.get("treasury_paid", 0.0))
+	if planned_treasury > 0.0 and spend_house_treasury(
+		house.house_id,
+		planned_treasury,
+		"%s驻军工资" % settlement.display_name,
+		day
+	):
+		treasury_paid = planned_treasury
+	var member_cost: float = float(plan.get("member_cost", 0.0))
+	var member_paid: float = 0.0
+	var player_cost: float = 0.0
+	for noble: NobleData in lords:
+		if member_cost <= 0.0:
+			break
+		var paid: float = _take_gold_from_lord_amount(noble, member_cost)
+		member_paid += paid
+		if noble.is_player_lord:
+			player_cost += paid
+	var paid_total: float = GoldUtils.normalize(
+		tax + treasury_paid + member_paid
+	)
+	var shortfall: float = GoldUtils.normalize(
+		maxf(0.0, wage - paid_total)
+	)
+	var member_cost_total: float = float(plan.get("member_cost_total", 0.0))
+	var rounding: float = _round_signed(member_paid - member_cost_total)
+	result["treasury_paid"] = treasury_paid
+	result["member_cost"] = member_cost
+	result["member_paid"] = member_paid
+	result["wage_paid"] = paid_total
+	result["wage_shortfall"] = shortfall
+	result["rounding_difference"] = rounding
+	last_wage_paid = GoldUtils.normalize(last_wage_paid + paid_total)
+	last_wage_shortfall = GoldUtils.normalize(
+		last_wage_shortfall + shortfall
+	)
+	last_rounding_difference = _round_signed(
+		last_rounding_difference + rounding
+	)
+	if shortfall > 0.0:
+		_log_wage_shortfall(settlement, paid_total, shortfall)
+	if player_cost > 0.0:
+		last_player_settlement_items.append({
+			"settlement_id": settlement.settlement_id,
+			"label": "%s的税收" % settlement.display_name,
+			"amount": 0.0,
+		})
+		last_player_settlement_items.append({
+			"settlement_id": settlement.settlement_id,
+			"label": "%s驻军待支付薪资" % settlement.display_name,
+			"amount": -player_cost,
+		})
+
+
+## 计算单个封地的日结算计划；实际结算与金币明细预览共用同一公式。
+## treasury_gold 是结算前的家族金库余额，只在税收不足时作为第一层兜底。
+static func compute_settlement_plan(
+	tax: float, wage: int, member_count: int, treasury_gold: float
+) -> Dictionary:
+	var normalized_tax: float = GoldUtils.normalize(maxf(0.0, tax))
+	var normalized_wage: float = float(maxi(0, wage))
+	var plan: Dictionary = {
+		"tax": normalized_tax,
+		"wage": normalized_wage,
+		"member_count": maxi(0, member_count),
+		"net_income": 0.0,
+		"member_income": 0.0,
+		"treasury_income": 0.0,
+		"wage_deficit": 0.0,
+		"treasury_paid": 0.0,
+		"member_cost": 0.0,
+		"member_cost_total": 0.0,
+		"rounding_difference": 0.0,
+	}
+	if member_count <= 0:
+		return plan
+	if normalized_tax >= normalized_wage:
+		var net_income: float = GoldUtils.normalize(
+			normalized_tax - normalized_wage
+		)
+		# 每名成员一份、家族金库等额一份，因此净收入均分为 member_count + 1 份。
+		var share: float = _round_cents(net_income, member_count + 1)
+		plan["net_income"] = net_income
+		plan["member_income"] = share
+		plan["treasury_income"] = share
+		plan["rounding_difference"] = _round_signed(
+			net_income - GoldUtils.normalize(
+				share * float(member_count + 1)
+			)
+		)
+	else:
+		var deficit: float = GoldUtils.normalize(
+			normalized_wage - normalized_tax
+		)
+		var treasury_paid: float = GoldUtils.normalize(minf(
+			GoldUtils.normalize(maxf(0.0, treasury_gold)),
+			deficit
+		))
+		var member_total: float = GoldUtils.normalize(
+			deficit - treasury_paid
+		)
+		var member_cost: float = _round_cents(member_total, member_count)
+		plan["wage_deficit"] = deficit
+		plan["treasury_paid"] = treasury_paid
+		plan["member_cost_total"] = member_total
+		plan["member_cost"] = member_cost
+		plan["rounding_difference"] = _round_signed(
+			GoldUtils.normalize(
+				member_cost * float(member_count)
+			) - member_total
+		)
+	return plan
+
+
+## 把金额按“分”四舍五入后平均分成 divisor 份，返回每份金额。
+static func _round_cents(amount: float, divisor: int) -> float:
+	if divisor <= 0:
+		return 0.0
+	return GoldUtils.from_cents(
+		roundi(float(GoldUtils.to_cents(amount)) / float(divisor))
+	)
+
+
+## 保留正负号的两位小数舍入；只用于记录舍入差额，不参与金币发放。
+static func _round_signed(amount: float) -> float:
+	return float(roundi(amount * 100.0)) / 100.0
 
 
 ## 家族税收平均分配。返回实际写入成员个人金币的总额。
@@ -124,6 +436,69 @@ func distribute_to_house_lords(house_id: String, total: float) -> float:
 		return 0.0
 	var lords: Array[NobleData] = get_valid_economic_lords_of_house(house_id)
 	return _distribute_float_amount_to_lords(lords, total)
+
+
+## 预测指定封地下一次日结算对玩家个人的金币影响。
+## 与真实结算共用 compute_settlement_plan；只返回玩家本人会获得/承担的明细。
+## 玩家不属于该封地所属家族时返回空数组，不把家族税收误显示为玩家收入。
+func preview_player_settlement_items(
+	settlement: SettlementData
+) -> Array[Dictionary]:
+	var items: Array[Dictionary] = []
+	if settlement == null or settlement.is_destroyed() \
+			or _house_manager == null or settlement.owner_house_id.is_empty():
+		return items
+	var house := _house_manager.get_house(settlement.owner_house_id)
+	if house == null:
+		return items
+	var lords: Array[NobleData] = get_valid_economic_lords_of_house(
+		house.house_id
+	)
+	if not _contains_player_lord(lords):
+		return items
+	var tax: float = GoldUtils.normalize(
+		maxf(0.0, settlement.tax_income_per_day)
+	)
+	var wage: int = _garrison_wage(settlement.settlement_id)
+	var plan: Dictionary = compute_settlement_plan(
+		tax, wage, lords.size(), house.treasury_gold
+	)
+	var income: float = float(plan.get("member_income", 0.0))
+	var cost: float = float(plan.get("member_cost", 0.0))
+	if tax >= float(wage):
+		if income > 0.0:
+			items.append({
+				"settlement_id": settlement.settlement_id,
+				"label": "%s的税收" % settlement.display_name,
+				"amount": income,
+			})
+	elif cost > 0.0:
+		items.append({
+			"settlement_id": settlement.settlement_id,
+			"label": "%s的税收" % settlement.display_name,
+			"amount": 0.0,
+		})
+		items.append({
+			"settlement_id": settlement.settlement_id,
+			"label": "%s驻军待支付薪资" % settlement.display_name,
+			"amount": -cost,
+		})
+	return items
+
+
+func get_last_settlement_results() -> Array[Dictionary]:
+	return last_settlement_results.duplicate(true)
+
+
+func get_last_player_settlement_items() -> Array[Dictionary]:
+	return last_player_settlement_items.duplicate(true)
+
+
+func _contains_player_lord(lords: Array[NobleData]) -> bool:
+	for noble: NobleData in lords:
+		if noble != null and noble.is_player_lord:
+			return true
+	return false
 
 
 # ---------------------------------------------------------------------------
@@ -496,6 +871,60 @@ func _take_gold_from_lord(noble: NobleData, amount: int) -> int:
 	if take > 0 and party.spend_gold(float(take)):
 		return take
 	return 0
+
+
+## 小数金额扣除：不足时最多扣到 0，返回实际扣除额；绝不产生负数或扣物品。
+func _take_gold_from_lord_amount(noble: NobleData, amount: float) -> float:
+	if noble == null or amount <= 0.0:
+		return 0.0
+	if noble.is_player_lord:
+		if _player_profile == null:
+			return 0.0
+		var player_available: float = GoldUtils.normalize(
+			maxf(0.0, _player_profile.gold)
+		)
+		var player_take: float = GoldUtils.normalize(
+			minf(amount, player_available)
+		)
+		if player_take > 0.0 and _player_profile.spend_gold(player_take):
+			return player_take
+		return 0.0
+	if _party_manager == null:
+		return 0.0
+	var party := _party_manager.get_party(noble.party_id)
+	if party == null:
+		return 0.0
+	var available: float = GoldUtils.normalize(maxf(0.0, party.gold))
+	var take: float = GoldUtils.normalize(minf(amount, available))
+	if take > 0.0 and party.spend_gold(take):
+		return take
+	return 0.0
+
+
+## 读取封地真实驻军工资；没有注入驻军管理器或非城镇/城堡时返回 0。
+func _garrison_wage(settlement_id: String) -> int:
+	if _garrison_manager == null:
+		return 0
+	return maxi(0, _garrison_manager.get_garrison_wage(settlement_id))
+
+
+## 工资仍有缺口时记录事实；日志按家族过滤，不会给其他家族刷屏。
+func _log_wage_shortfall(
+	settlement: SettlementData, paid: float, shortfall: float
+) -> void:
+	if _world_log_manager == null or settlement == null:
+		return
+	_world_log_manager.add_event(
+		WorldLogEntry.EventType.OTHER,
+		"%s驻军工资短缺 %s 金币（已支付 %s）" % [
+			settlement.display_name,
+			GoldUtils.format(shortfall),
+			GoldUtils.format(paid),
+		],
+		{"house_id": settlement.owner_house_id},
+		int(WorldLogEntry.Category.FAMILY),
+		int(WorldLogEntry.Tone.NEGATIVE)
+	)
 
 
 @warning_ignore("integer_division")

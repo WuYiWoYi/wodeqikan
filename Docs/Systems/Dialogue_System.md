@@ -2,7 +2,7 @@
 
 **核心逻辑：** `Scripts/Systems/Dialogue/dialogue_manager.gd`
 **数据配置：** `Scripts/Systems/Dialogue/dialogue_data.gd`、`Data/Dialogues/*.tres`
-**状态：** 数据驱动单节点对话、村庄对话框、大地图劫匪/领主通用交互对话与选项跳转已实现；条件/效果命令表与复杂对话树未实现
+**状态：** 数据驱动单节点对话、村庄对话框、大地图劫匪/领主通用交互对话与选项跳转、首次对话人物发现接入已实现；条件/效果命令表与复杂对话树未实现
 
 ---
 
@@ -25,6 +25,7 @@
 DialogueData (Resource)
 ├── dialogue_id
 ├── speaker_name
+├── speaker_person_id（可选：说话 NPC 的稳定人物 ID）
 ├── start_node_id
 └── nodes: { node_id: { "text": String, "choices": Array[Dictionary] } }
 ```
@@ -74,7 +75,7 @@ DialogueData (Resource)
 
 | 方法/字段 | 说明 |
 |---|---|
-| `start_dialogue(data: DialogueData, start_node_id = "")` | 开始会话；校验资源与起始节点 |
+| `start_dialogue(data: DialogueData, start_node_id = "")` | 开始会话；校验资源与起始节点。成功开始后若 `data.speaker_person_id` 非空，调用 `CharacterDiscoveryManager.discover_character()` 统一触发百科人物首次发现；失败或取消不触发 |
 | `get_speaker_name()` / `get_current_text()` / `get_choices()` | 供 UI 读取当前节点 |
 | `choose(index) -> bool` | 选择选项；返回 true 表示仍在对话，false 表示结束或无效 |
 | `end_dialogue()` | 结束会话并清空当前节点 |
@@ -118,6 +119,9 @@ DialogueData (Resource)
 - 村庄 `DialogueManager` 对话仍可显示条件不满足的原因；大地图部队交互对话对不可执行选项直接隐藏，不生成禁用按钮（见第 10 节）。
 - 键盘和鼠标都可操作。
 - 对话 UI 不直接执行效果，只把选择交给 `DialogueManager` 或控制器。
+- 城镇/城堡共用 `SettlementSceneBase.show_dialogue(..., speaker_person_id)`；
+  面板成功显示并压入暂停后才调用发现入口，距离不足、面板已占用等失败路径不触发。
+  村庄头人通过 `DialogueData.speaker_person_id` 走 `DialogueManager` 同一入口。
 
 ## 8. 实现状态
 
@@ -160,6 +164,8 @@ DialogueData (Resource)
 
 规则：
 
+- 进入领主交互对话时，控制器以 `NobleData.lord_id` 调用 `CharacterDiscoveryManager.discover_character()`；
+  劫匪对话没有百科人物词条，不触发发现。
 - 状态：问候/选项、二次确认、位置列表、结果、开战确认、结束；关闭时清空状态。
 - 关系度 -100..100，默认 0，五级互斥：严重敌视/不友好/中立/友好/非常友好。
 - 领主对话快照包含 `personal_relation_text` / `personal_relation_value` / `personal_relation_tier`，面板显示“与玩家的关系：+30（非常友好）”；数值来自 `RelationshipManager.get_relationship(noble.lord_id)`，不使用家族关系代替。

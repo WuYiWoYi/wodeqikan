@@ -214,8 +214,11 @@ func _test_panel_content_unchanged() -> void:
 
 	_prepare_player_far(_castle, Vector2(20.0, 0.0))
 	_click(_castle)
-	_check(enter_button != null and not enter_button.visible,
-		"城堡面板仍不提供进入入口")
+	_check(
+		enter_button != null and enter_button.visible
+			and enter_button.text == "进入城堡",
+		"城堡面板提供进入城堡入口"
+	)
 	_check(recruit_button != null and not recruit_button.visible,
 		"城堡面板不提供采邑入口")
 	_close_panel()

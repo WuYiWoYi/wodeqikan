@@ -64,6 +64,21 @@ func _run() -> void:
 	# 本测试在清空敌方后立即检查结果面板；关闭胜利展示延迟。
 	_battle_scene.set_result_delay_enabled(false)
 
+	var event_banner := _battle_scene.find_child(
+		"ImportantEventBanner", true, false
+	) as ImportantEventBanner
+	_check(event_banner != null, "战斗场景挂载重要事件 TIPS")
+	EventBus.kingdom_war_declared.emit(
+		WorldInitializer.KINGDOM_BURKNANIA_ID,
+		WorldInitializer.KINGDOM_FRANI_ID
+	)
+	_check(
+		event_banner != null
+			and event_banner.get_display_text()
+				== "你的王国与%s爆发战争！" % WorldInitializer.FRANI_KINGDOM_NAME,
+		"战斗场景正常显示王国宣战 TIPS"
+	)
+
 	var characters := _battle_scene.get_node("World/Characters") as Node2D
 	var actors := characters.get_children()
 	var expected_actor_count: int = (

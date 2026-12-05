@@ -44,6 +44,8 @@ enum EventType {
 	PLAYER_WAR_DECLARED,
 	## 玩家家族或玩家所属王国的领地遭到敌对势力攻击。
 	PLAYER_SETTLEMENT_UNDER_ATTACK,
+	## 玩家首次与某位 NPC 成功对话并解锁其百科信息。
+	CHARACTER_DISCOVERED,
 }
 
 ## 日志分类决定“是否与玩家相关”，由产生事实的系统按玩家身份判定；
@@ -62,7 +64,7 @@ enum Tone {
 	NEGATIVE,
 }
 
-const MAX_EVENT_TYPE: int = EventType.PLAYER_SETTLEMENT_UNDER_ATTACK
+const MAX_EVENT_TYPE: int = EventType.CHARACTER_DISCOVERED
 
 var event_type: EventType = EventType.OTHER
 var category: Category = Category.PUBLIC
@@ -82,7 +84,7 @@ static func default_category_for(type_value: EventType) -> Category:
 		EventType.FIEF_RECRUITED, EventType.ADVENTURER_RECRUITED, \
 		EventType.PLAYER_TRADE, EventType.PLAYER_SUPPLY_LOW, \
 		EventType.PLAYER_CAPTURED, EventType.PLAYER_ESCAPED, \
-		EventType.PLAYER_WAR_DECLARED:
+		EventType.PLAYER_WAR_DECLARED, EventType.CHARACTER_DISCOVERED:
 			return Category.PLAYER
 		EventType.PLAYER_SETTLEMENT_UNDER_ATTACK:
 			return Category.FAMILY

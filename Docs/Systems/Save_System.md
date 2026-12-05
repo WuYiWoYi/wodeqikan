@@ -1,7 +1,7 @@
 # 存档系统
 
 **核心脚本：** `Scripts/Autoload/save_manager.gd`、`Scripts/Core/Save/save_data.gd`
-**状态：** 保存/读取闭环、成员关系校验、士兵五级战斗经验/等级折算/HP 成长、装备/骑乘/工资恢复、伤兵与俘虏归属、玩家档案与小数金币、地点场景路径、AI/跟随字段兼容、领主/封地/采邑/冒险者、贵族/家族/王国、村庄/城镇市场库存、马匹与猪实例、NPC 背包与金币、补给结算日与治疗结算小时、NPC 领主赎回/关押期赎买记录、雇佣兵池/雇佣兵身份/外观快照、玩家被俘与逃脱保护期、村庄特产/户数/经济状态/每日补货日期、王国外交双边指数/议和/贡金与家族税收结算日、玩家与 AI 贵族个人声望持久化、城堡人口/驻军初始化标记、村庄头人人物与独立个人关系、士兵履历战斗统计、全地点户数初始化标记、家族金库记录与家族税收结算日、地点存粮/户数与繁荣度日变化明细、村民队伍阶段与目的地、领主战死后待生成逃兵记录与村民队伍重建排期已实现；Schema v19
+**状态：** 保存/读取闭环、成员关系校验、士兵五级战斗经验/等级折算/HP 成长、装备/骑乘/工资恢复、伤兵与俘虏归属、玩家档案与小数金币、地点场景路径、AI/跟随字段兼容、领主/封地/采邑/冒险者、贵族/家族/王国、村庄/城镇市场库存、马匹与猪实例、NPC 背包与金币、补给结算日与治疗结算小时、NPC 领主赎回/关押期赎买记录、雇佣兵池/雇佣兵身份/外观快照、玩家被俘与逃脱保护期、村庄特产/户数/经济状态/每日补货日期、王国外交双边指数/议和/贡金与家族税收结算日、玩家与 AI 贵族个人声望持久化、城堡人口/驻军初始化标记、村庄头人人物与独立个人关系、士兵履历战斗统计、全地点户数初始化标记、家族金库记录与家族税收结算日、地点存粮/户数与繁荣度日变化明细、村民队伍阶段与目的地、领主战死后待生成逃兵记录与村民队伍重建排期、百科人物发现进度已实现；Schema v20
 
 ---
 
@@ -21,11 +21,11 @@ user://saves/<slot>.json
 
 Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录内。
 
-## 3. 当前 Schema 结构（v19）
+## 3. 当前 Schema 结构（v20）
 
 ```json
 {
-  "schema_version": 19,
+  "schema_version": 20,
   "project_version": "0.2.0",
   "saved_at": "2026-11-22T22:30:00",
   "world": {
@@ -162,6 +162,7 @@ Windows 下实际路径为 Godot 的 `user://` 目录，不在项目资源目录
 | `world_state` | 世界级标记（预留） |
 | `scene_state` | 局部状态（初期不使用） |
 | `world_log` | 最近 20 条世界日志；缺失时为空历史，超过 20 条时读档立即裁剪 |
+| `discovered_characters` | 百科已发现人物稳定 ID 数组；v20 新增。缺失或旧存档为空数组，全部 NPC 按未发现处理；玩家本人不写入数组，由 `CharacterDiscoveryManager` 直接视为已发现 |
 | `markets` | 村庄/城镇市场 `{ settlement_id: { settlement_id, stock, mount_instances, item_instances, initialized_items, daily_production_day } }`；缺失时按商品配置初始化，已有库存/实例不重置 |
 | `ransoms` | NPC 领主赎买/赎回记录 `{ ransom_id: { source, noble_id, noble_unit_id, house_id, sold_settlement_id, sold_world_seconds, captured_world_seconds, due_world_seconds, ransom_gold, status, ... } }`；v8 新增，已结算/已失效/已拒绝记录不生成事件；`source` 缺失时按 `SOLD` 兼容 |
 | `mercenaries` | 全局雇佣兵池 `{ initialized, growth_elapsed, flow_elapsed, npc_recruit_elapsed, records }`；v9 新增。`records` 每项含 `mercenary_id`、`config_id`、`tier`、`level`、`exp`、`mounted`、`state`、`settlement_id`、`destination_settlement_id`、`travel_remaining`、`spawned_at`、`appearance`；已招募雇佣兵只存在于 `units`，不回到池中 |
@@ -393,7 +394,7 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 
 | 项 | 状态 |
 |---|---|
-| `SaveData` Schema v19 | 已实现 |
+| `SaveData` Schema v20 | 已实现 |
 | JSON 写入/读取 | 已实现 |
 | 临时文件 + 备份替换 | 已实现 |
 | 槽位列表/删除 | 已实现 |
@@ -834,15 +835,15 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 | 位置 | 字段 | 默认值 / 旧存档处理 |
 |---|---|---|
 | `settlements[settlement_id]` | `population_initialized` | 城堡人口是否已完成一次性初始化；缺失时按 `population > 0` 推断 |
-| `settlements[settlement_id]` | `garrison_initialized` | 城堡驻军是否已完成一次性初始化；缺失时按 `garrison_unit_ids` 是否非空推断 |
+| `settlements[settlement_id]` | `garrison_initialized` | 城堡/城镇驻军是否已完成一次性初始化；缺失时按 `garrison_unit_ids` 是否非空推断 |
 | `settlements[settlement_id]` | `garrison_unit_ids` | 驻军成员 ID；驻军单位仍在 `units` 表中，`current_party_id` 为空 |
 
 ### 28.2 迁移规则
 
 1. 读取 v13 及更早存档时缺少两个初始化标记；当前读取范围见第 9 节。
 2. 标记缺失时只做推断，不立即生成数据；`WorldContext.load_from_save_data()` 在政治与地点数据装配完成后调用 `GarrisonManager.initialize_for_world()`。
-3. 未初始化城堡补一次 80–120 人口与 15–25 名驻军，并写入标记；已有标记的城堡不重复随机、不重复创建单位。
-4. 读取已升级存档时，`last_settled_day` 同步为当前游戏日，避免读档当天重复扣驻军工资。
+3. 未初始化城堡补一次 80–120 人口与 15–25 名驻军；未初始化城镇补一次 50–100 名驻军，并写入标记；已有标记的地点不重复随机、不重复创建单位。
+4. 驻军工资已并入家族封地税收日结算；读取已升级存档时恢复 `last_tax_settled_day` 与家族税收结算日，避免读档当天重复发放税收或重复扣工资。
 5. 旧存档中被清空但已标记初始化的驻军保持为空，不会被误判为缺失数据。
 
 ### 28.3 不持久化
@@ -965,3 +966,40 @@ Continue 与 Load Game 调用同一个 `GameManager.load_game(slot)`，没有第
 - 无头环境 `apply()` 返回 `false`，不伪造窗口设置成功。
 - 首次启动无配置文件时，桌面足够大使用 `1920×1080`，否则取能完整放入桌面的最大常规分辨率。
 - Godot 4 桌面端独占全屏使用显示器原生分辨率；若所选分辨率无法在全屏应用，设置界面显示实际窗口尺寸并提示，不假装切换成功。
+
+## 35. Schema v20：百科人物发现进度（2026-12-05）
+
+### 35.1 结构变化
+
+| 位置 | 字段 | 默认值 / 旧存档处理 |
+|---|---|---|
+| 顶层 | `discovered_characters` | `Array[String]`，保存已发现 NPC 的稳定人物 ID（贵族 `lord_id`、头人 `elder_id`、要人 `notable_id`）；v20 新增。缺失或非数组时为空数组，旧存档全部按未发现处理，不自动解锁任何人物 |
+
+### 35.2 写入与迁移规则
+
+1. `CharacterDiscoveryManager` 是发现集合的唯一写入者；`WorldContext.to_save_data()` 调用其 `get_discovered_ids()`，读档调用 `load_from_dict()`，百科 UI 与对话入口只读取/触发统一入口。
+2. 玩家本人不写入 `discovered_characters`：`is_discovered()` 对 `player_lord_id` 直接返回 true，平民开局玩家没有贵族 ID，不产生玩家词条。
+3. 发现 ID 只使用稳定人物 ID，不使用节点名、数组下标或显示名；同一存档内重复发现幂等，读档不会重新触发首次发现日志或 TIPS。
+4. 不同存档的发现集合相互独立；读取另一份存档时先清空再载入，不沿用上一存档的解锁进度。
+5. 旧档迁移只把 `schema_version` 提升到 20，不补造发现记录；缺失字段读取为空数组，保存后写出空数组。
+
+## 36. 城镇要人商队与城堡驻军市场（2026-12-05，Schema 仍为 v20）
+
+### 36.1 结构变化
+
+| 位置 | 字段 | 默认值 / 旧存档处理 |
+|---|---|---|
+| `parties[party_id]` | `party_kind = CARAVAN` | 旧存档无商队时不生成，读档后由 `TownCaravanManager.ensure_caravans()` 为每名存活城镇要人补建 |
+| 同上 | `caravan_type` / `caravan_owner_notable_id` / `caravan_home_settlement_id` | 缺失时为 `TOWN_NOTABLE` / 空 / 空；按要人 ID 幂等关联，不重复生成 |
+| 同上 | `caravan_target_item_id` / `caravan_trade_leg` / `caravan_trip_cost` / `caravan_trade_amount` | 缺失时为空 / `BUY` / 0 / 0；只恢复商队自身贸易状态 |
+| 同上 | `caravan_total_purchase_cost` / `caravan_total_sales_revenue` / `caravan_trade_profit` | 缺失时为 0 / 0 / 0；累计贸易账目只记录，不发放给要人 |
+| 同上 | `caravan_initial_gold` / `caravan_owner_family_id` | 缺失时为 0 / 空；家族商队字段仅预留，不创建家族商队 |
+| `markets[settlement_id]` | 城堡市场库存 | 旧存档缺失城堡市场时由 `ensure_markets()` 按配置补入初始库存；已有库存不被重置 |
+
+### 36.2 写入与迁移规则
+
+1. `TownCaravanManager` 是商队生成、贸易阶段、目标、成本与累计利润的唯一写入者；资金只修改商队自身 `PartyData.gold`，不写要人、家族金库或玩家金币。
+2. `PartyData.to_dict()` / `from_dict()` 持久化上述字段；读档缺失时使用安全默认值，不重建商队成员、不重掷姓名与资金。
+3. 新世界与读档共用 `ensure_caravans()`：按 `caravan_owner_notable_id` 查找已有商队，已存在则保留位置、资金、货物、目标与利润；只有缺失时才补建，因此反复读档不会重复生成。
+4. 城堡市场沿用通用 `MarketManager` / `MarketData` 存档结构，每座城堡独立库存；旧存档没有城堡市场数据时安全补建，城镇市场行为不变。
+5. 家族商队仅预留 `CaravanType.FAMILY` 与 `caravan_owner_family_id`，本次不创建、不结算、不写入收益分配。

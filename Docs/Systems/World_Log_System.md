@@ -3,7 +3,7 @@
 **核心数据：** `Scripts/Entities/Log/world_log_entry.gd`
 **核心管理：** `Scripts/Core/World/world_log_manager.gd`
 **UI：** `Scripts/UI/WorldMap/world_log_panel.gd`（大地图与村庄/城镇/城堡左下角共用）
-**状态：** 数据生成、事件类型、时间、数量上限（20 条）、共享面板、滚动、自动刷新、大地图默认折叠/点击展开、村庄/城镇/城堡只读日志、村庄/城镇玩家交易日志、玩家相关性过滤、事件性质字体颜色与存档恢复已实现；2026-12-04 新增王国宣战、无王国玩家被宣战、玩家领地受攻/失守日志，并与屏幕重要事件提示共用同一组 `EventBus` 事实；NPC 补给采购只显示部队浮字，不写日志
+**状态：** 数据生成、事件类型、时间、数量上限（20 条）、共享面板、滚动、自动刷新、大地图默认折叠/点击展开、村庄/城镇/城堡只读日志、村庄/城镇玩家交易日志、玩家相关性过滤、事件性质字体颜色与存档恢复已实现；2026-12-04 新增王国宣战、无王国玩家被宣战、玩家领地受攻/失守日志，并与屏幕重要事件提示共用同一组 `EventBus` 事实；2026-12-05 新增人物首次发现日志；NPC 补给采购只显示部队浮字，不写日志
 
 ---
 
@@ -28,7 +28,7 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 
 | 字段 | 说明 |
 |---|---|
-| `event_type` | `OTHER` / `BATTLE_STARTED` / `BATTLE_FINISHED` / `PARTY_ELIMINATED` / `PLAYER_ENCOUNTER` / `SETTLEMENT_ENTERED` / `SETTLEMENT_EXITED` / `FIEF_RECRUITED` / `ADVENTURER_RECRUITED` / `NOBLE_DIED` / `HOUSE_LEADER_CHANGED` / `KINGDOM_PENDING` / `PLAYER_TRADE` / 外交系列 / `PLAYER_SUPPLY_LOW` / `PLAYER_CAPTURED` / `PLAYER_ESCAPED` / `KINGDOM_POLICY_CHANGED` / `KINGDOM_SETTLEMENT_CAPTURED` / `PLAYER_WAR_DECLARED` / `PLAYER_SETTLEMENT_UNDER_ATTACK`（新类型只追加在枚举末尾，保持旧存档整数映射） |
+| `event_type` | `OTHER` / `BATTLE_STARTED` / `BATTLE_FINISHED` / `PARTY_ELIMINATED` / `PLAYER_ENCOUNTER` / `SETTLEMENT_ENTERED` / `SETTLEMENT_EXITED` / `FIEF_RECRUITED` / `ADVENTURER_RECRUITED` / `NOBLE_DIED` / `HOUSE_LEADER_CHANGED` / `KINGDOM_PENDING` / `PLAYER_TRADE` / 外交系列 / `PLAYER_SUPPLY_LOW` / `PLAYER_CAPTURED` / `PLAYER_ESCAPED` / `KINGDOM_POLICY_CHANGED` / `KINGDOM_SETTLEMENT_CAPTURED` / `PLAYER_WAR_DECLARED` / `PLAYER_SETTLEMENT_UNDER_ATTACK` / `CHARACTER_DISCOVERED`（新类型只追加在枚举末尾，保持旧存档整数映射） |
 | `category` | `PUBLIC`（公共重大事件）/ `PLAYER`（玩家个人）/ `FAMILY`（玩家家族）/ `KINGDOM`（玩家所属王国） |
 | `tone` | `NEUTRAL`（中性，米白）/ `POSITIVE`（有利，绿色）/ `NEGATIVE`（不利，红色） |
 | `world_time_seconds` | 事件发生时的世界累计秒数 |
@@ -70,6 +70,7 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 | `EventBus.player_war_declared` | `PLAYER_WAR_DECLARED` | 「弗拉尼王国向你的家族宣战。」／「弗拉尼王国向你宣战。」 |
 | `EventBus.settlement_under_attack` | `PLAYER_SETTLEMENT_UNDER_ATTACK` | 「你的家族领地埃克托村正在遭受攻击。」／「你的王国领地……正在遭受攻击。」 |
 | `EventBus.settlement_ownership_changed` | `KINGDOM_SETTLEMENT_CAPTURED` / `DIPLOMACY_SETTLEMENT_LOST` | 「你的王国攻占了……」／「你的王国失去了……」／「你的家族失去了……」 |
+| `CharacterDiscoveryManager.discover_character()` | `CHARACTER_DISCOVERED` | 「你新结识了伯克纳王国的国王阿尔斯兰。」「……的封臣……」「……家族的领袖……」「……家族的成员……」「……村的头人……」「……城的商人……」「……城的铁匠……」 |
 | `EventBus.npc_supply_purchased` | 不写日志 | 大地图在部队图标上方显示「补给 面包+X 草料+Y」 |
 | `WorldLogManager.add_event()` | `OTHER` 或扩展类型 | 预留任务、经济、外交等事件 |
 
@@ -83,6 +84,10 @@ WorldMap / Village WorldLogPanel（只读展示、滚动）
 - 玩家在村庄购买面包/草料与在城镇交易市场买卖使用同一条 `PLAYER_TRADE` 日志路径，文本按地点与商品生成。
 - 交易来源由 `MarketManager.TradeSource` 区分：`PLAYER` 写入本日志；`NPC` 交易不写入世界日志。阶段 12 起 NPC 补给采购成功后只广播 `EventBus.npc_supply_purchased`，由大地图在对应部队图标上方显示一次浮字。
 - 王国宣战、无王国玩家被宣战、玩家领地受攻/失守由 `EventBus` 既成事实生成日志；`ImportantEventBanner` 订阅同一组信号显示屏幕上方短提示，二者不各自判定事件。
+- 人物首次发现由 `CharacterDiscoveryManager.discover_character()` 统一写入：仅在玩家首次成功进入 NPC 对话时触发，
+  先更新发现状态，再写一条 `PLAYER` 类别日志并广播 `EventBus.character_discovered`；
+  重复对话、玩家本人、未知人物与未存活 NPC 不写日志，也不显示屏幕提示。
+  身份文本按当前贵族/家族/王国或村庄头人/城镇要人数据动态生成，不维护静态人物描述副本。
 
 ### 3.1 玩家相关性过滤与事件性质
 

@@ -261,8 +261,8 @@ func _test_noble_parties() -> void:
 			)
 	_check(_context.noble_manager.get_all_nobles().size() == 51,
 		"世界中存在 51 名贵族（50 NPC + 玩家）")
-	_check(_context.party_manager.get_all_parties().size() == 91,
-		"测试世界共 91 支部队（含显式生成的商队与强盗）")
+	_check(_context.party_manager.get_all_parties().size() == 107,
+		"测试世界共 107 支部队（含显式生成的商队与强盗）")
 
 	# 上下级关系不能自我引用或形成循环。
 	for noble: NobleData in _context.noble_manager.get_all_nobles():

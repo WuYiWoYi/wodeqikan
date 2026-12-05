@@ -27,9 +27,10 @@ extends RefCounted
 ## 旧档缺存粮时城镇/城堡按满库存迁移，商队由读档流程按村庄补建。
 ## v19 增加领主战死后待生成的逃兵队伍记录与村民队伍重建排期；
 ## 旧档缺失时为空/未排期，不伪造战死或重建历史。
-## 读取时保留 v1 → v19 的浅迁移入口，缺失字段按安全默认值恢复。
+## v20 增加玩家已发现的百科人物 ID 集合；旧档缺失时为空，全部按未发现处理。
+## 读取时保留 v1 → v20 的浅迁移入口，缺失字段按安全默认值恢复。
 
-const CURRENT_SCHEMA_VERSION: int = 19
+const CURRENT_SCHEMA_VERSION: int = 20
 ## 战斗经验等级上限；与 CombatExperience.MAX_LEVEL 保持一致。
 const MAX_COMBAT_LEVEL: int = 5
 
@@ -88,6 +89,8 @@ var captivity: Dictionary = {}
 var deserters: Dictionary = {}
 var factions: Dictionary = {}
 var quests: Dictionary = {}
+## 玩家当前存档已发现的百科人物稳定 ID；旧存档缺失时为空（全部未发现）。
+var discovered_characters: Array = []
 
 
 func to_dict() -> Dictionary:
@@ -129,6 +132,7 @@ func to_dict() -> Dictionary:
 		"deserters": deserters.duplicate(true),
 		"factions": factions.duplicate(true),
 		"quests": quests.duplicate(true),
+		"discovered_characters": discovered_characters.duplicate(true),
 	}
 
 
@@ -183,6 +187,9 @@ static func from_dict(payload: Dictionary) -> SaveData:
 	save.deserters = _as_dict(payload.get("deserters", {}))
 	save.factions = _as_dict(payload.get("factions", {}))
 	save.quests = _as_dict(payload.get("quests", {}))
+	save.discovered_characters = _as_array(
+		payload.get("discovered_characters", [])
+	)
 
 	# Schema v1 -> v2 迁移：旧存档缺少 world 字段，保留原始 player 数据。
 	if save.schema_version < 2:
@@ -241,6 +248,10 @@ static func from_dict(payload: Dictionary) -> SaveData:
 	# 空记录/默认未排期即可安全加载，不补造历史战死或重建。
 	if save.schema_version < 19:
 		save.schema_version = 19
+	# v19 -> v20：旧存档没有百科人物发现记录；保持空集合，全部按未发现处理，
+	# 不推测、也不自动把任何 NPC 标记为已发现。
+	if save.schema_version < 20:
+		save.schema_version = 20
 	# v4 -> v5：旧存档只有 lords，没有独立 nobles/houses/kingdoms；
 	# 具体政治数据由 WorldContext 在加载后迁移，不在这里伪造实体。
 	return save
@@ -267,6 +278,12 @@ static func _as_dict(value: Variant) -> Dictionary:
 	if value is Dictionary:
 		return (value as Dictionary).duplicate(true)
 	return {}
+
+
+static func _as_array(value: Variant) -> Array:
+	if value is Array:
+		return (value as Array).duplicate(true)
+	return []
 
 
 static func _read_vector2(value: Variant, fallback: Vector2) -> Vector2:

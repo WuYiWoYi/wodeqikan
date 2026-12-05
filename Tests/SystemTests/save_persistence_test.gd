@@ -36,8 +36,8 @@ func _run() -> void:
 	if not context.is_valid_world():
 		return
 	_check(
-		SaveData.CURRENT_SCHEMA_VERSION == 19,
-		"存档 Schema 版本为 19"
+		SaveData.CURRENT_SCHEMA_VERSION == 20,
+		"存档 Schema 版本为 20"
 	)
 
 	# 大地图新游戏不再自动生成商队/强盗；本测试显式生成仅用于存档清理验证与战斗目标。

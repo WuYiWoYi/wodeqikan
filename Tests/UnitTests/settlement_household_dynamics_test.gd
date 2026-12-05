@@ -103,7 +103,9 @@ func _test_zero_households_guard() -> void:
 	var delta: int = int(manager.call(
 		"_apply_household_dynamics", clamp_settlement, 0.0, report, 0
 	))
-	_check(delta == -3, "户数 1 / 繁荣度 0 按 -3 档流失")
+	# 城堡保留繁荣度偏差 -3，同时叠加自然增长 +1。
+	_check(delta == -2, "户数 1 / 繁荣度 0：繁荣度 -3 与自然增长 +1，净 -2")
+	_check(int(report.get("natural_growth", 0)) == 1, "自然增长来源记录为 +1")
 	_check(clamp_settlement.households == 0, "户数最低保持为 0，不出现负数")
 
 
@@ -123,7 +125,10 @@ func _test_village_rule_unchanged() -> void:
 	var town_delta: int = int(manager.call(
 		"_apply_household_dynamics", town, 0.0, town_report, 0
 	))
-	_check(town_delta == 5, "城镇 100 户 / 201 繁荣度当日 +5")
+	# 繁荣度偏差 +5 保持，再叠加每日自然增长 +1。
+	_check(town_delta == 6, "城镇 100 户 / 201 繁荣度当日 +6（繁荣度 +5、自然增长 +1）")
+	_check(int(town_report.get("natural_growth", 0)) == 1, "城镇记录自然增长 +1")
+	_check(int(town_report.get("prosperity_dynamic", 0)) == 5, "城镇保留繁荣度偏差 +5")
 
 	var village := SettlementData.new()
 	village.settlement_type = SettlementData.SettlementType.VILLAGE
@@ -143,41 +148,80 @@ func _test_daily_entry() -> void:
 	if _context == null or not _context.is_valid_world():
 		return
 	var castle := _find_castle()
+	var town := _find_town()
 	_check(castle != null, "找到用于每日结算的城堡")
-	if castle == null:
+	_check(town != null, "找到用于每日结算的城镇")
+	if castle == null or town == null:
 		return
 	var config := _context.settlement_economy_manager.get_config()
 	if config == null:
 		return
 
+	# 繁荣度与户数相等时偏差为 0，可单独验证城镇/城堡的每日自然增长 +1。
 	castle.households = 100
-	castle.prosperity = 110.0
+	castle.prosperity = 100.0
 	castle.last_food_settled_day = -1
+	town.households = 100
+	town.prosperity = 100.0
+	town.last_food_settled_day = -1
 	_prepare_food(castle, config)
+	_prepare_food(town, config)
 	_context.settlement_economy_manager.update_daily()
-	_check(castle.households == 101, "跨日后城堡按规则 +1，且只结算一次")
+	_check(castle.households == 101, "跨日后城堡实际增加 1 户")
+	_check(town.households == 101, "跨日后城镇实际增加 1 户")
+	_check(
+		int(castle.household_report.get("natural_growth", 0)) == 1,
+		"城堡户数记录自然增长 +1"
+	)
+	_check(
+		int(town.household_report.get("natural_growth", 0)) == 1,
+		"城镇户数记录自然增长 +1"
+	)
 
-	var day_households: int = castle.households
+	var castle_day_households: int = castle.households
+	var town_day_households: int = town.households
 	_context.settlement_economy_manager.update_daily()
 	_check(
-		castle.households == day_households,
-		"同一游戏日重复调用不会再次改变户数"
+		castle.households == castle_day_households,
+		"城堡同一游戏日重复调用不会再次改变户数"
+	)
+	_check(
+		town.households == town_day_households,
+		"城镇同一游戏日重复调用不会再次改变户数"
 	)
 
 	# 暂停与倍率只影响世界时间推进，不改变“按日去重”的结果。
 	TimeManager.push_pause(&"household_test")
 	_context.settlement_economy_manager.update_daily()
-	_check(castle.households == day_households, "暂停状态下不会重复结算户数")
+	_check(
+		castle.households == castle_day_households
+			and town.households == town_day_households,
+		"暂停状态下不会重复结算户数"
+	)
 	TimeManager.pop_pause(&"household_test")
 	TimeManager.set_base_world_speed(TimeManager.SPEED_DOUBLE)
 	_context.settlement_economy_manager.update_daily()
-	_check(castle.households == day_households, "倍率变化不会重复结算户数")
+	_check(
+		castle.households == castle_day_households
+			and town.households == town_day_households,
+		"倍率变化不会重复结算户数"
+	)
 
-	# 下一游戏日：繁荣度 110 / 户数 101 → 偏差约 8.9%，继续 +1。
+	# 下一游戏日：保持繁荣度与户数相等，继续只按自然增长 +1 结算。
+	castle.prosperity = float(castle.households)
+	town.prosperity = float(town.households)
 	TimeManager.world_elapsed_seconds += DAY_SECONDS
 	_prepare_food(castle, config)
+	_prepare_food(town, config)
 	_context.settlement_economy_manager.update_daily()
-	_check(castle.households == 102, "下一游戏日再次按规则结算一次")
+	_check(
+		castle.households == castle_day_households + 1,
+		"城堡下一游戏日再次自然增长 1 户"
+	)
+	_check(
+		town.households == town_day_households + 1,
+		"城镇下一游戏日再次自然增长 1 户"
+	)
 
 	# 读档发生在同一游戏日：恢复“已结算日”，不得重复结算。
 	var save := _context.to_save_data()
@@ -218,6 +262,14 @@ func _find_castle() -> SettlementData:
 	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
 		if settlement != null \
 				and settlement.settlement_type == SettlementData.SettlementType.CASTLE:
+			return settlement
+	return null
+
+
+func _find_town() -> SettlementData:
+	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
+		if settlement != null \
+				and settlement.settlement_type == SettlementData.SettlementType.TOWN:
 			return settlement
 	return null
 

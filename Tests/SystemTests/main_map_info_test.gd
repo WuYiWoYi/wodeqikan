@@ -531,10 +531,13 @@ func _test_money_display_and_tooltip() -> void:
 	_context.player_profile.gold = gold
 	await get_tree().process_frame
 
-	# 普通悬浮显示当前金币；ALT 切换为每日收支明细。
+	# 普通悬浮即显示余额与预计每日收入/支出/净收支；ALT 追加分项明细。
 	_map.call("set_top_info_hover_for_test", "MoneyLabel", true)
 	var normal_text := str(_map.call("get_top_info_tooltip_text"))
 	_check(normal_text.contains("金币："), "金币悬浮显示当前余额")
+	_check(normal_text.contains("预计每日收入"), "金币悬浮显示每日收入")
+	_check(normal_text.contains("预计每日支出"), "金币悬浮显示每日支出")
+	_check(normal_text.contains("预计净收支"), "金币悬浮显示净收支")
 	_check(
 		normal_text.contains("按住 ALT 查看详细信息"),
 		"金币普通提示显示 ALT 操作说明"
@@ -555,8 +558,8 @@ func _test_money_display_and_tooltip() -> void:
 	var restored_text := str(_map.call("get_top_info_tooltip_text"))
 	_check(
 		restored_text.contains("金币：")
-		and not restored_text.contains("预计每日收入"),
-		"松开 ALT 立即恢复普通金币提示"
+		and restored_text.contains("预计每日收入"),
+		"松开 ALT 仍保留金币收支概览"
 	)
 	_map.call("set_top_info_hover_for_test", "MoneyLabel", false)
 	_check(not bool(_map.call("is_top_info_tooltip_visible")), "移出金币后关闭提示")
@@ -582,12 +585,12 @@ func _test_speed_display_and_tooltip() -> void:
 		"移速图标与数值属于同一悬浮条目"
 	)
 
+	# 旧字段 movement_speed 不再参与实际移速，修改它不应改变显示。
 	_party.movement_speed += 10.0
 	await get_tree().process_frame
-	var changed: float = _context.world_map_manager.get_effective_movement_speed(_party)
 	_check(
-		speed_label.text == "%.1f" % changed,
-		"移速随部队速度变化实时更新"
+		speed_label.text == "%.1f" % effective,
+		"旧基础速度字段不再改变实际移速"
 	)
 	_party.movement_speed -= 10.0
 	await get_tree().process_frame
@@ -602,8 +605,14 @@ func _test_speed_display_and_tooltip() -> void:
 	await get_tree().process_frame
 	var alt_text := str(_map.call("get_top_info_tooltip_text"))
 	_check(alt_text.contains("基础移速"), "ALT 显示基础移速")
-	_check(alt_text.contains("大地图移动系数"), "ALT 显示移动系数")
-	_check(alt_text.contains("最终移速：%.1f" % effective), "ALT 最终移速与移动结算一致")
+	_check(
+		not alt_text.contains("大地图移动系数"),
+		"ALT 不再暴露内部大地图移动系数"
+	)
+	_check(
+		alt_text.contains("最终部队移速：%.1f" % effective),
+		"ALT 最终移速与移动结算一致"
+	)
 	var breakdown: Dictionary = _context.world_map_manager.get_movement_speed_breakdown(
 		_party
 	)
@@ -1143,6 +1152,17 @@ func _test_building_panel_ui_permissions() -> void:
 		_check(_settlement_panel.visible, "%s 建筑面板打开" % settlement.display_name)
 		if not _settlement_panel.visible:
 			continue
+		var fief_label := _settlement_panel.find_child(
+			"SettlementFiefLabel", true, false
+		) as Label
+		_check(
+			fief_label != null and not fief_label.visible,
+			"%s 不显示采邑储备行" % settlement.display_name
+		)
+		_check(
+			fief_label == null or not fief_label.text.contains("采邑储备：不适用"),
+			"%s 不显示“采邑储备：不适用”" % settlement.display_name
+		)
 		_check(_time_buttons_disabled(), "建筑面板打开时时间控制禁用")
 		_check(
 			is_zero_approx(TimeManager.get_effective_world_scale()),

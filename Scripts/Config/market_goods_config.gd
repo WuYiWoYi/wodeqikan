@@ -6,7 +6,7 @@ extends Resource
 ## 城镇价格仍使用 buy_price / sell_price；村庄价格由库存比例在配置区间内插值。
 ## 所有价格字段允许小数；金币精度统一由 GoldUtils 处理。
 
-## 商品可出现的市场类型。城堡永远没有市场。
+## 商品可出现的市场类型。城堡市场沿用城镇的零售范围。
 enum MarketScope {
 	TOWN_ONLY,
 	VILLAGE_AND_TOWN,
@@ -104,9 +104,8 @@ func can_sell() -> bool:
 
 
 ## 城镇/城堡的静态范围判断；村庄是否提供商品还需结合特产由 MarketManager 判断。
+## 城堡驻军交易沿用城镇的零售范围，不单独维护一套商品表。
 func is_available_at(settlement_type: int) -> bool:
-	if settlement_type == SettlementData.SettlementType.CASTLE:
-		return false
 	if settlement_type == SettlementData.SettlementType.VILLAGE:
 		return scope != MarketScope.TOWN_ONLY
 	return scope != MarketScope.VILLAGE_ONLY

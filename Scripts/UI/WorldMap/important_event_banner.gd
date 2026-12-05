@@ -49,6 +49,17 @@ func setup(context: WorldContext) -> void:
 		_connect_signals()
 
 
+## 在各游戏场景的 UI 根节点挂载同一提示组件；小场景与大地图共用队列、动画与去重。
+static func mount(
+	parent: Node, context: WorldContext, node_name: String = "ImportantEventBanner"
+) -> ImportantEventBanner:
+	var banner := ImportantEventBanner.new()
+	banner.name = node_name
+	parent.add_child(banner)
+	banner.setup(context)
+	return banner
+
+
 ## 当前正在显示的提示文本；无提示时为空。
 func get_display_text() -> String:
 	return _label.text if _label != null and _active else ""
@@ -158,6 +169,8 @@ func _connect_signals() -> void:
 		EventBus.settlement_ownership_changed.connect(
 			_on_settlement_ownership_changed
 		)
+	if not EventBus.character_discovered.is_connected(_on_character_discovered):
+		EventBus.character_discovered.connect(_on_character_discovered)
 	_signals_connected = true
 	set_process(true)
 
@@ -177,12 +190,23 @@ func _disconnect_signals() -> void:
 		EventBus.settlement_ownership_changed.disconnect(
 			_on_settlement_ownership_changed
 		)
+	if EventBus.character_discovered.is_connected(_on_character_discovered):
+		EventBus.character_discovered.disconnect(_on_character_discovered)
 	_signals_connected = false
 
 
 # ---------------------------------------------------------------------------
 # 事件 → 简短提示文本
 # ---------------------------------------------------------------------------
+
+
+func _on_character_discovered(person_id: String) -> void:
+	# 发现状态由 CharacterDiscoveryManager 幂等控制；这里只负责显示固定文案。
+	_enqueue(
+		"发现新人物！",
+		"character:%s" % person_id,
+		false
+	)
 
 
 func _on_kingdom_war_declared(

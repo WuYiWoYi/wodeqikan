@@ -48,6 +48,9 @@ signal settlement_economy_settled(settlement_id: String)
 ## 玩家实际进入/离开小场景的事实，供世界日志等系统消费。
 signal settlement_entered(settlement_id: String, party_id: String)
 signal settlement_exited(settlement_id: String, party_id: String)
+## 玩家首次与某位 NPC 成功进入对话并解锁其百科信息的事实。
+## 由 CharacterDiscoveryManager 幂等判定并只广播一次；UI 只显示提示，不写人物数据。
+signal character_discovered(person_id: String)
 
 signal battle_started(battle_id: String)
 ## 战斗最终结果对象已生成、俘虏已归属后的事实；外交系统据此结算战争指数。

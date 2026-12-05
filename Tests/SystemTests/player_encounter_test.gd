@@ -179,8 +179,8 @@ func _run() -> void:
 		"取消遭遇不会清除其他暂停原因"
 	)
 	_check(
-		is_equal_approx(TimeManager.get_base_world_speed(), TimeManager.SPEED_DOUBLE),
-		"取消遭遇保留基础倍率"
+		is_zero_approx(TimeManager.get_base_world_speed()),
+		"取消遭遇后基础倍率落到暂停，等待玩家下一步主动操作"
 	)
 	_check(
 		context.encounter_manager.get_pending_player_encounter().is_empty(),
@@ -188,8 +188,8 @@ func _run() -> void:
 	)
 	TimeManager.pop_pause(OTHER_PAUSE)
 	_check(
-		is_equal_approx(TimeManager.get_effective_world_scale(), TimeManager.SPEED_DOUBLE),
-		"移除其他暂停后恢复 2x"
+		is_zero_approx(TimeManager.get_effective_world_scale()),
+		"移除其他暂停后仍保持暂停"
 	)
 
 	# 再次触发并选择战斗，验证进入战斗场景。
@@ -233,13 +233,13 @@ func _run() -> void:
 			"强盗位于战斗侧 1"
 		)
 		_check(
-			is_equal_approx(TimeManager.get_base_world_speed(), TimeManager.SPEED_DOUBLE),
-			"进入战斗后基础倍率保持不变"
+			is_zero_approx(TimeManager.get_base_world_speed()),
+			"进入战斗后基础倍率保持暂停"
 		)
 		context.battle_manager.abort_battle(session.battle_id)
 	_check(
-		is_equal_approx(TimeManager.get_effective_world_scale(), TimeManager.SPEED_DOUBLE),
-		"战斗结束后恢复 2x"
+		is_zero_approx(TimeManager.get_effective_world_scale()),
+		"战斗结束后仍保持暂停"
 	)
 
 

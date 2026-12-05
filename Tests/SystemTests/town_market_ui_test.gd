@@ -101,7 +101,42 @@ func _test_entry_visibility() -> void:
 	_prepare_player_far(_castle, Vector2(20.0, 0.0))
 	_click_and_arrive(_castle)
 	_check(_settlement_panel.visible, "城堡面板打开")
-	_check(not _market_button.visible, "城堡不显示市场入口")
+	_check(_market_button.visible, "城堡显示驻军交易入口")
+	_check(
+		_market_button.text == "和城堡驻军进行交易",
+		"城堡入口文案为和城堡驻军进行交易"
+	)
+	var castle_stock_before: int = _context.market_manager.get_stock(
+		_castle.settlement_id, HORSE_ID
+	)
+	var castle_horse_before: int = _context.player_profile.get_item_count(
+		HORSE_ID
+	)
+	_check(castle_stock_before > 0, "城堡驻军拥有可交易货物")
+	_market_button.pressed.emit()
+	_check(_market.visible, "点击和城堡驻军进行交易打开市场面板")
+	var castle_title := _market.find_child(
+		"MarketTitleLabel", true, false
+	) as Label
+	_check(
+		castle_title != null
+			and castle_title.text.contains(_castle.display_name)
+			and castle_title.text.contains("驻军交易"),
+		"城堡市场标题显示驻军交易"
+	)
+	_press_first("MarketBuyButton_%s_*" % HORSE_ID)
+	_press_button("MarketConfirmButton")
+	_check(
+		_context.market_manager.get_stock(_castle.settlement_id, HORSE_ID)
+			== castle_stock_before - 1,
+		"城堡市场确认后驻军库存真实减少"
+	)
+	_check(
+		_context.player_profile.get_item_count(HORSE_ID)
+			== castle_horse_before + 1,
+		"城堡市场确认后玩家获得货物"
+	)
+	_market.call("close")
 	_close_settlement_panel()
 
 	_prepare_player_far(_town, Vector2(20.0, 0.0))
@@ -112,7 +147,11 @@ func _test_entry_visibility() -> void:
 	var enter_button := _map.find_child(
 		"SettlementEnterButton", true, false
 	) as Button
-	_check(enter_button != null and not enter_button.visible, "城镇不显示进入村庄入口")
+	_check(
+		enter_button != null and enter_button.visible
+			and enter_button.text == "进入城镇",
+		"城镇显示进入城镇入口"
+	)
 	_close_settlement_panel()
 
 

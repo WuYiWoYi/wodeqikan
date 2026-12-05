@@ -457,7 +457,8 @@ func try_talk_merchant() -> bool:
 			{"text": "离开", "action": Callable()},
 		],
 		"%s的商人" % town_name,
-		_merchant_visual.unit_data if _merchant_visual != null else null
+		_merchant_visual.unit_data if _merchant_visual != null else null,
+		merchant.notable_id if merchant != null else ""
 	)
 
 
@@ -480,7 +481,8 @@ func try_talk_blacksmith() -> bool:
 			{"text": "离开", "action": Callable()},
 		],
 		"%s的铁匠" % town_name,
-		_blacksmith_visual.unit_data if _blacksmith_visual != null else null
+		_blacksmith_visual.unit_data if _blacksmith_visual != null else null,
+		blacksmith.notable_id if blacksmith != null else ""
 	)
 
 

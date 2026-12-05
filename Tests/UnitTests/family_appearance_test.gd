@@ -395,14 +395,17 @@ func _test_unified_world_map_speed() -> void:
 	player.target_position = player.world_position + Vector2(200.0, 0.0)
 	player.movement_state = PartyData.MovementState.MOVING
 	player.current_order = PartyData.OrderType.MOVE
+	var effective_speed: float = _context.world_map_manager.get_effective_movement_speed(
+		player
+	)
 	_context.world_map_manager.update_party_movement(1.0)
 	_check(
-		is_equal_approx(player.world_position.x, 900.0 + player.movement_speed * 0.08),
-		"大地图实际移动速度统一为数据速度的 0.08 倍"
+		is_equal_approx(player.world_position.x, 900.0 + effective_speed),
+		"大地图实际移动速度与统一公式一致"
 	)
 	_check(
 		is_equal_approx(player.movement_speed, WorldInitializer.PLAYER_MOVE_SPEED),
-		"不直接改写 PartyData.movement_speed，避免重复减半"
+		"旧基础速度字段不被移动结算改写"
 	)
 	_check(
 		is_equal_approx(unit_before.move_speed, unit_speed_before),

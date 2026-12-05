@@ -57,6 +57,22 @@ func _run() -> void:
 	)
 	GameManager.world_context = _context
 	GameManager.player_party_id = _context.player_party_id
+	# 平民身份本身没有贵族记录；补建玩家贵族身份，用于验证
+	# “玩家始终已发现且详情显示当前角色贴图”的百科分支。
+	if _context.noble_manager.get_player_noble() == null:
+		var player_party_for_noble := _context.get_player_party()
+		var player_noble_fixture := _context.noble_manager.create_noble(
+			"玩家",
+			WorldInitializer.PLAYER_FACTION_ID,
+			player_party_for_noble.party_id if player_party_for_noble != null else "",
+			HOUSE_PLAYER,
+			NobleData.Rank.KNIGHT,
+			true
+		)
+		if player_noble_fixture != null:
+			_context.player_lord_id = player_noble_fixture.lord_id
+			if player_party_for_noble != null:
+				player_party_for_noble.leader_noble_id = player_noble_fixture.lord_id
 
 	var packed := load("res://Scenes/WorldMap/world_map.tscn") as PackedScene
 	_map = packed.instantiate() as Node2D
@@ -340,17 +356,96 @@ func _run() -> void:
 		var person_portrait = person_row.find_child(
 			"EncyclopediaPortrait_%s" % moxixi_leader.lord_id, true, false
 		) if person_row != null else null
-		_check(person_portrait != null, "人物条目包含角色美术")
+		_check(person_portrait != null, "人物条目保留头像占位")
 		_check(
 			person_portrait != null and person_portrait.has_leader_visual(),
-			"人物美术绑定该 NPC 的真实领队单位"
+			"未发现人物列表仍使用真实人物贴图"
+		)
+		_check(
+			person_portrait != null
+				and person_portrait.modulate.is_equal_approx(Color.BLACK),
+			"未发现人物列表用黑色遮罩覆盖真实贴图"
+		)
+		_check(_node_has_text(person_row, "未发现"), "未发现人物列表显示占位文本")
+		_check(
+			not _node_has_text(person_row, moxixi_leader.display_name),
+			"未发现人物列表不泄露姓名"
 		)
 		if person_button != null:
+			# 人物迷雾：未发现时只显示“未发现”，不泄露姓名与身份。
 			person_button.pressed.emit()
+			await get_tree().process_frame
+			_check(_detail_has_text("未发现"), "未发现人物详情显示未发现")
+			var undiscovered_portrait := _detail_leader_portrait()
+			_check(
+				undiscovered_portrait != null,
+				"未发现人物详情仍使用真实人物贴图"
+			)
+			_check(
+				undiscovered_portrait != null
+					and undiscovered_portrait.modulate.is_equal_approx(Color.BLACK),
+				"未发现人物详情用黑色遮罩覆盖真实贴图"
+			)
+			_check(
+				not _detail_has_text(moxixi_leader.display_name),
+				"未发现人物详情不泄露姓名"
+			)
+			_check(
+				not _detail_has_text("人物类型："),
+				"未发现人物详情不泄露身份"
+			)
+			# 模拟首次对话：统一发现入口更新状态、写日志并广播 TIPS。
+			var log_count_before: int = \
+				_context.world_log_manager.get_entry_count()
+			var banner = _map.call("get_important_event_banner")
+			_check(
+				_context.character_discovery_manager.discover_character(
+					moxixi_leader.lord_id
+				),
+				"首次对话成功发现人物"
+			)
+			_check(
+				_context.world_log_manager.get_entry_count()
+					== log_count_before + 1,
+				"首次发现写入一条人物日志"
+			)
+			_check(
+				banner != null
+					and banner.get_display_text() == "发现新人物！",
+				"首次发现显示屏幕上方 TIPS"
+			)
+			_check(
+				not _context.character_discovery_manager.discover_character(
+					moxixi_leader.lord_id
+				),
+				"同一人物重复发现被幂等拦截"
+			)
+			_check(
+				_context.world_log_manager.get_entry_count()
+					== log_count_before + 1,
+				"重复发现不重复写日志"
+			)
+			_map.call("_refresh_encyclopedia_if_needed")
+			await get_tree().process_frame
 			await get_tree().process_frame
 			_check(
 				_title.text.contains(moxixi_leader.display_name),
-				"点击人物后右侧详情更新"
+				"发现后右侧详情恢复真实姓名"
+			)
+			var discovered_row := _map.find_child(
+				"EncyclopediaPersonRow_%s" % moxixi_leader.lord_id, true, false
+			) as PanelContainer
+			var discovered_portrait = discovered_row.find_child(
+				"EncyclopediaPortrait_%s" % moxixi_leader.lord_id, true, false
+			) if discovered_row != null else null
+			_check(
+				discovered_portrait != null
+					and discovered_portrait.has_leader_visual(),
+				"发现后列表恢复真实人物贴图"
+			)
+			_check(
+				_node_has_text(discovered_row, moxixi_leader.display_name),
+				"发现后列表恢复真实姓名"
 			)
 			_check(_list_has_text("墨西西家族"), "人物详情显示所属家族")
 			_check(
@@ -390,6 +485,37 @@ func _run() -> void:
 				_list_has_text("所有权属于家族"),
 				"人物详情明确领地归家族所有"
 			)
+	# 玩家本人始终视为已发现：详情使用玩家部队当前角色贴图，且不叠加黑色遮罩。
+	var player_noble: NobleData = _context.noble_manager.get_player_noble()
+	_check(player_noble != null, "存在玩家贵族身份")
+	if player_noble != null:
+		var player_row := _map.find_child(
+			"EncyclopediaPersonRow_%s" % player_noble.lord_id, true, false
+		) as PanelContainer
+		var player_row_portrait = player_row.find_child(
+			"EncyclopediaPortrait_%s" % player_noble.lord_id, true, false
+		) if player_row != null else null
+		_check(
+			player_row_portrait != null
+				and player_row_portrait.has_leader_visual()
+				and player_row_portrait.modulate.is_equal_approx(Color.WHITE),
+			"玩家在人物列表始终显示真实贴图且无遮罩"
+		)
+		await _click("EncyclopediaPerson_%s" % player_noble.lord_id)
+		_check(
+			_list_has_text(player_noble.display_name),
+			"玩家人物详情显示真实姓名"
+		)
+		var player_detail_portrait = _detail_leader_portrait()
+		_check(
+			player_detail_portrait != null,
+			"玩家人物详情显示玩家当前角色贴图"
+		)
+		_check(
+			player_detail_portrait != null
+				and player_detail_portrait.modulate.is_equal_approx(Color.WHITE),
+			"玩家人物详情不叠加黑色遮罩"
+		)
 	await _test_people_filters_and_relations()
 	_test_relation_text_rules()
 	_back_button.pressed.emit()
@@ -585,6 +711,7 @@ func _test_people_filters_and_relations() -> void:
 		_context.relationship_manager.set_relationship(noble_id, 41),
 		"设置贵族个人关系用于百科展示"
 	)
+	_context.character_discovery_manager.discover_character(noble_id)
 	_map.call("_refresh_encyclopedia_if_needed")
 	await get_tree().process_frame
 	await _click("EncyclopediaPerson_%s" % noble_id)
@@ -613,6 +740,7 @@ func _test_people_filters_and_relations() -> void:
 		),
 		"设置头人个人关系用于百科展示"
 	)
+	_context.character_discovery_manager.discover_character(elder.elder_id)
 	_map.call("_refresh_encyclopedia_if_needed")
 	await get_tree().process_frame
 	await _click("EncyclopediaPerson_%s" % elder.elder_id)
@@ -679,6 +807,9 @@ func _test_people_filters_and_relations() -> void:
 	_check(town != null, "世界存在城镇商人")
 	if town != null:
 		var merchant: SettlementNotableData = town.town_merchant
+		_context.character_discovery_manager.discover_character(
+			merchant.notable_id
+		)
 		await _click("EncyclopediaPerson_%s" % merchant.notable_id)
 		_check(
 			_person_identity_relation_text()
@@ -735,6 +866,9 @@ func _test_people_filters_and_relations() -> void:
 
 		if town.town_blacksmith != null:
 			var blacksmith: SettlementNotableData = town.town_blacksmith
+			_context.character_discovery_manager.discover_character(
+				blacksmith.notable_id
+			)
 			await _click("EncyclopediaPerson_%s" % blacksmith.notable_id)
 			_check(
 				_person_identity_relation_text()
@@ -862,6 +996,37 @@ func _list_has_text(needle: String) -> bool:
 		if (label as Label).text.contains(needle):
 			return true
 	return false
+
+
+func _node_has_text(root: Node, needle: String) -> bool:
+	if root == null:
+		return false
+	for label: Node in root.find_children("*", "Label", true, false):
+		if (label as Label).text.contains(needle):
+			return true
+	return false
+
+
+func _detail_has_text(needle: String) -> bool:
+	var detail := _map.find_child("EncyclopediaDetailList", true, false)
+	if detail == null:
+		return false
+	for label: Node in detail.find_children("*", "Label", true, false):
+		if (label as Label).text.contains(needle):
+			return true
+	return false
+
+
+## 详情区中第一个已渲染真实角色贴图的头像控件。
+func _detail_leader_portrait() -> Control:
+	var detail := _map.find_child("EncyclopediaDetailList", true, false)
+	if detail == null:
+		return null
+	for node: Node in detail.find_children("*", "Control", true, false):
+		if node.has_method("has_leader_visual") \
+				and bool(node.call("has_leader_visual")):
+			return node as Control
+	return null
 
 
 func _find_settlement_id(display_name: String) -> String:

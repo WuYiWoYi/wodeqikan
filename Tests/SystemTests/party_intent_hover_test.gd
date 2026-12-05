@@ -166,7 +166,8 @@ func _test_recruiting_intent() -> void:
 	var old_state := lord.current_state
 	var old_target := lord.current_target_settlement_id
 	var old_position := knight.world_position
-	knight.world_position = Vector2(4200.0, 2400.0)
+	# 悬浮命中要求部队在玩家视野内；临时移到玩家附近空地。
+	knight.world_position = _player.world_position + Vector2(100.0, 0.0)
 	var settlement := _context.settlement_manager.get_all_settlements()[0]
 	lord.current_state = "RECRUITING"
 	lord.current_target_settlement_id = settlement.settlement_id
@@ -247,7 +248,8 @@ func _detail_labels() -> Array[String]:
 		var label := child as Label
 		if label.name == "PartyHoverName" or label.name == "PartyHoverActivity" \
 				or label.name == "PartyHoverPolitics" \
-				or label.name == "PartyHoverSpeed":
+				or label.name == "PartyHoverSpeed" \
+				or label.name == "AltDetailHint":
 			continue
 		# 步兵/远程/骑兵分类与俘虏区属于默认常驻信息，不计入 Alt 明细。
 		if label.name.begins_with("PartyHoverComposition_") \
@@ -257,9 +259,14 @@ func _detail_labels() -> Array[String]:
 	return result
 
 
+func _probe_position() -> Vector2:
+	# 悬浮命中要求部队在玩家视野内；固定测试部队放在玩家上方空地。
+	return _player.world_position + Vector2(0.0, -80.0)
+
+
 func _make_probe_party() -> PartyData:
 	var party := _context.party_manager.create_party(
-		FactionManager.LOCAL_FACTION_ID, Vector2(4000.0, 2500.0), "悬浮测试部队"
+		FactionManager.LOCAL_FACTION_ID, _probe_position(), "悬浮测试部队"
 	)
 	party.target_position = party.world_position
 	party.movement_state = PartyData.MovementState.IDLE
@@ -273,7 +280,7 @@ func _make_probe_party() -> PartyData:
 func _reset_probe() -> void:
 	if _probe == null:
 		return
-	_probe.world_position = Vector2(4000.0, 2500.0)
+	_probe.world_position = _probe_position()
 	_probe.target_position = _probe.world_position
 	_probe.movement_state = PartyData.MovementState.IDLE
 	_probe.ai_type = PartyData.PartyAIType.NONE

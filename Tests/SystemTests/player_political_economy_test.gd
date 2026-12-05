@@ -238,14 +238,39 @@ func _test_vaila_leader_economy(context: WorldContext) -> void:
 		"家族税收不写玩家部队金币"
 	)
 
-	# 真实每日税收路径同样覆盖玩家。
-	var expected_tax: float = 0.0
+	# 真实每日税收路径同样覆盖玩家。本测试聚焦家族分配，
+	# 将封地驻军工资清零以稳定构造“税收盈余”场景；工资结算由专项测试覆盖。
 	for settlement: SettlementData in context.house_manager.get_house_settlements(
 		HOUSE_VAILA
 	):
-		if settlement != null:
-			expected_tax += maxf(0.0, settlement.tax_income_per_day)
+		if settlement == null:
+			continue
+		for unit: UnitData in context.garrison_manager.get_garrison_units(
+			settlement.settlement_id
+		):
+			unit.wage = 0
+	var expected_tax: float = 0.0
+	var expected_distributed: float = 0.0
+	for settlement: SettlementData in context.house_manager.get_house_settlements(
+		HOUSE_VAILA
+	):
+		if settlement == null or settlement.is_destroyed():
+			continue
+		var tax: float = GoldUtils.normalize(
+			maxf(0.0, settlement.tax_income_per_day)
+		)
+		expected_tax += tax
+		if tax <= 0.0:
+			continue
+		# 每个封地独立舍入：成员与金库各一份，舍入差额不补发。
+		var share: float = GoldUtils.from_cents(roundi(
+			float(GoldUtils.to_cents(tax)) / float(lords.size() + 1)
+		))
+		expected_distributed += GoldUtils.normalize(
+			share * float(lords.size() + 1)
+		)
 	expected_tax = GoldUtils.normalize(expected_tax)
+	expected_distributed = GoldUtils.normalize(expected_distributed)
 	if expected_tax > 0.0:
 		context.player_profile.gold = 0.0
 		if npc_party != null:
@@ -261,13 +286,13 @@ func _test_vaila_leader_economy(context: WorldContext) -> void:
 				_house_economic_total(context, HOUSE_VAILA)
 					+ (context.house_manager.get_house(HOUSE_VAILA).treasury_gold
 						- house_treasury_before),
-				expected_tax
+				expected_distributed
 			),
-			"每日税收由玩家、NPC 与兜底财政完整分摊"
+			"每日净税收由玩家、NPC 与家族金库完整分摊"
 		)
 
 
-## 无有效 NPC 贵族的家族：税收进入金库，不会全部发给同家族的玩家。
+## 家族只有玩家一名经济成员：玩家与家族金库各得一份，玩家不会独吞全部税收。
 func _test_no_npc_house_tax(context: WorldContext) -> void:
 	var family := context.family_economy_manager
 	var player_noble := context.get_player_noble()
@@ -285,23 +310,30 @@ func _test_no_npc_house_tax(context: WorldContext) -> void:
 		return
 	var original_owner: String = settlement.owner_house_id
 	settlement.owner_house_id = house.house_id
+	# 本测试验证无 NPC 成员的兜底分配；清零该封地工资以隔离工资结算。
+	for unit: UnitData in context.garrison_manager.get_garrison_units(
+		settlement.settlement_id
+	):
+		unit.wage = 0
 	_check(
 		context.house_manager.attach_noble(house.house_id, player_noble),
 		"玩家加入无 NPC 家族"
 	)
 	context.player_profile.gold = 0.0
 	var day: int = int(TimeManager.get_date_parts()["total_days"]) + 20
+	# 只有玩家一名经济成员时：净收入在玩家与家族金库之间各分一份。
+	var expected_share: float = GoldUtils.from_cents(roundi(
+		float(GoldUtils.to_cents(settlement.tax_income_per_day)) / 2.0
+	))
 	family.initialize_last_day(day)
 	family.settle_day(day + 1)
 	_check(
-		is_equal_approx(
-			house.treasury_gold, settlement.tax_income_per_day
-		),
-		"无 NPC 贵族时封地税收全部进入家族金库"
+		is_equal_approx(house.treasury_gold, expected_share),
+		"只有玩家成员时家族金库获得等额一份"
 	)
 	_check(
-		is_equal_approx(context.player_profile.gold, 0.0),
-		"玩家不会在无 NPC 贵族时领取全部税收"
+		is_equal_approx(context.player_profile.gold, expected_share),
+		"玩家只获得与金库等额的一份税收"
 	)
 	_check(
 		house.last_tax_settled_day == day + 1,
@@ -319,7 +351,7 @@ func _test_no_npc_house_tax(context: WorldContext) -> void:
 		is_equal_approx(
 			house.treasury_gold,
 			GoldUtils.normalize(
-				treasury_after_first_day + settlement.tax_income_per_day
+				treasury_after_first_day + expected_share
 			)
 		),
 		"下一游戏日重新结算一次"

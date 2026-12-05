@@ -6,6 +6,80 @@
 
 ---
 
+## 2026-12-05 · 统一大地图实际移速、夜间惩罚、金币悬浮收支与马匹草料拆分
+
+### 变更
+
+- **统一移速**：`WorldMapManager.get_effective_movement_speed()` 改为所有部队共用的唯一公式 `V0 = 30 - S + C + H - P`；`S = max(0, 存活成员数 - 30) × 0.1`、`C = 骑兵数 × 0.2`、`H = min(背包马匹数, 未骑马步兵数) × 0.1`、`P = 俘虏数 × 0.1`。白天四舍五入一位小数，夜间（19:00–24:00、00:00–05:00）整体 ×0.75，最终不低于 1.0。
+- **旧字段退役**：`PartyData.movement_speed` 只保留为存档兼容字段，不再参与实际移动；旧的 0.08 内部换算不再向玩家展示。
+- **ALT 明细**：顶部移速提示与所有部队悬浮面板的 ALT 详情都读取同一份 `get_movement_speed_breakdown()`，显示基础移速 +30、部队规模、骑兵、空闲的马、俘虏、夜间行军与实际最终移速；UI 不再自行重算。
+- **夜间刷新**：每个 world tick 实时读取世界时间，19:00/05:00 切换后移动中的部队立即使用新速度，无需重设目标。
+- **金币悬浮**：普通悬浮即显示金币余额、预计每日收入、预计每日支出与净收支；ALT 追加分项。预览只统计玩家本人实际承担的封地税收/驻军工资缺口；部队工资只统计不扣除，不再计入预计支出。
+- **草料拆分**：`SupplyManager` 按“实际编入部队的马匹 2/日、背包独立马匹 1/日”结算，玩家、NPC 贵族、村民队伍、商队及其他部队共用；村民队伍仍不消耗人员面包。
+
+### 验证
+
+- 新增 `world_map_speed_test`（38 人/20 骑兵/5 俘虏/10 未骑马步兵/15 背包马：白天 33.7、夜间 25.3；18:59/19:00/04:59/05:00 边界；五类部队同公式；实际移动距离 = ALT 最终移速；夜间切换即时生效）。
+- 更新 `supply_manager_test`（骑乘 2 + 背包 1；5+3=13 验收；NPC 7 天储备 14；村民仅草料）、`main_map_info_test`（金币悬浮四项、移速 ALT 无内部系数）、`stage13_world_map_ui_test`（NPC ALT 移速构成）、`fief_tax_wage_settlement_test`（预览收入/支出/净额）、`world_map_layout_test`、`family_appearance_test`、`world_map_input_test`、`player_pursuit_encounter_test`。
+
+---
+
+## 2026-12-05 · 城堡采邑占位隐藏、城镇/城堡户数自然增长与对话结束保持暂停
+
+### 变更
+
+- **城堡信息面板**：`SettlementFiefLabel` 对城镇/村庄/城堡统一隐藏；城堡不再显示“采邑储备：不适用”，百科地点详情也只对村庄显示采邑储备。村庄储备数据与征召按钮保持不变。
+- **城镇/城堡户数自然增长**：`SettlementEconomyManager._apply_household_dynamics()` 在原有“繁荣度相对户数偏差 ±1/2/3/5”之外，同日叠加 `household_natural_growth`（默认 +1），并以 `natural_growth` 独立明细记录；村庄原有自然增长/低繁荣流失规则不变。仍由 `last_food_settled_day` 按日去重，暂停、倍率、AI 更新与读档不会重复结算。
+- **对话结束时间状态**：`WorldMap` 关闭部队对话、底部 NPC 遭遇对话、旧遭遇面板及异常取消时，释放本次覆盖层暂停后把基础倍率落到 `SPEED_PAUSED`，不再自动恢复对话前的 1x/2x；玩家下一次主动点击由既有地图交互规则处理（移动/跟随切 1x、双击切 2x、地点面板保持暂停）。其他 UI 面板的暂停/恢复行为不变。
+
+### 验证
+
+- 更新 `settlement_household_dynamics_test`（城镇/城堡实际 +1、自然增长明细、同游戏日幂等、暂停/倍率不重复、读档不补算、村庄规则回归）。
+- 更新 `party_dialogue_test`、`world_map_input_test`、`player_encounter_test`、`player_pursuit_encounter_test` 的对话结束时间断言，并覆盖“下一步主动点击切 1x”。
+- `main_map_info_test` 新增城堡/城镇/村庄均不显示采邑储备行与“不适用”的断言。
+- 实际运行并通过：`settlement_household_dynamics_test`、`party_dialogue_test`、`world_map_input_test`、`player_encounter_test`、`player_pursuit_encounter_test`、`neutral_party_interaction_test`、`main_map_info_test`、`encyclopedia_ui_test`、`fief_adventurer_ui_test`、`encounter_dialogue_flow_test`。
+
+---
+
+## 2026-12-05 · 城镇驻军 50–100 与家族封地“税收→工资→成员/金库”结算
+
+### 变更
+
+- **城镇驻军初始化**：新游戏每座城镇通过既有 `GarrisonManager._ensure_garrison()` 一次性生成 50–100 名真实 `UnitData` 并写入 `SettlementData.garrison_unit_ids`；`garrison_initialized` 随存档持久化，读档/再次随机不再重置。旧存档已有城镇驻军保持原样；缺少驻军字段的旧档只在加载时按兼容流程补齐一次。城堡 15–25 人规则不变。
+- **工资唯一入口**：删除 `GarrisonManager.update_daily()` 的独立扣款，`WorldSimulation` 不再单独调用；`GarrisonManager.get_garrison_wage()` 只提供逐名 `UnitData.wage` 的真实工资查询。
+- **逐封地日结算**：`FamilyEconomyManager` 每个未毁封地每日只结算一次：税收 `tax_income_per_day` → 支付真实驻军工资 → 净收入按 `Round(R/(N+1))` 给每名有效经济成员一份、家族金库等额一份。税收不足时金库先支付 `min(余额, 差额)`，剩余由成员平均承担，成员最多扣到 0，缺口写世界日志。舍入差额只记录、不补发、不追扣。
+- **玩家明细**：`WorldContext.get_daily_balance_preview()` 使用玩家实际份额；盈余显示“埃克托尼亚的税收 +20”，不足显示“埃克托尼亚驻军待支付薪资 -5”，与真实金币变化一致。
+- **存档**：复用 `HouseData.last_tax_settled_day`、`FamilyEconomyManager.last_settled_day` 与 `DiplomacyManager` 的 `tax_last_settled_day` 恢复；不新增 Schema 字段，v20 存档兼容。
+
+### 验证
+
+- 新增 `fief_tax_wage_settlement_test`（测试 A–F：城镇驻军 50–100/存档/旧档补齐；B 盈余 120-20 四人各 +20 且金库 +20；C 缺额 20 四人各 -5；D 金库 12 后四人各 -2；E 同日幂等；F 存档恢复金币/金库/驻军工资且同日不重复结算）。
+- 更新 `castle_garrison_system_test`（城镇 50–100 与统一日结算）、`player_political_economy_test`（玩家+金库等额分配）、`diplomacy_war_test`（家族税后净额）。
+- 实际运行并通过：`--import`、`fief_tax_wage_settlement_test`、`castle_garrison_system_test`、`player_political_economy_test`、`main_map_info_test`、`family_panel_ui_test`、`save_persistence_test`。`diplomacy_war_test` 仍在既有“存在可用于测试的接壤王国对”准备检查处失败（与本次改动无关，未进入家族税收断言）。
+- 需求正文写作 `P=Round(R/N)`，但验收示例 B（R=100、N=4、金库 +20）要求 `P=20`，与 `R/(N+1)` 一致；实现按验收示例执行。
+
+---
+
+## 2026-12-05 · 百科头像、村民初始驻留、城堡驻军市场与城镇要人商队
+
+### 变更
+
+- **百科头像**：未发现人物列表与详情不再替换为剪影，保留真实人物贴图并在展示层叠加不透明黑色 `modulate` 遮罩；玩家本人始终已发现，玩家详情读取玩家部队当前 `leader_unit_id` 的单位外观（回退 `player_unit_id`），无遮罩。不新增人物/贴图资源，不改变发现状态。
+- **村民初始位置**：新游戏村民队伍直接生成在所属村庄坐标并处于待命阶段，开局即显示村庄下方驻留旗帜；旧存档保持原位置与阶段，不重新散布。
+- **城堡驻军交易**：城堡信息面板新增“和城堡驻军进行交易”，复用 `MarketManager` / `MarketPanel` / `MarketData`；城堡沿用城镇零售范围并拥有独立持久库存，玩家可真实买卖，村民与商队出售的货物进入城堡库存，旧存档安全补建。
+- **城镇要人商队**：新增 `TownCaravanManager` 与 `PartyKind.CARAVAN`；每名存活城镇商人/铁匠恰好一支“XXX的商队”，10–20 人、独立 `PartyData.gold`、村庄采购→城镇/城堡出售，优先非食物，食物/草料保留生存储备；按库存紧缺度使用商队专属收购价，强敌逃离，低频决策，存档幂等且旧档补建。家族商队仅预留类型/归属字段，不创建、不结算、不提供 UI。
+- **市场结算**：修复 `net_gold` 负值被 `GoldUtils.normalize()` 压成 0 的问题，卖出多于买入时金币真实返还；玩家与村民价格口径不变。
+- **归属与 AI**：`FactionManager` 将商队视为民用部队并按所属城镇当前 `owner_house_id` 动态解析关系；`AIManager` 跳过 `CARAVAN`，由专用管理器驱动。
+- **大地图命中**：悬浮/描边跳过停留部队，避免村内村民遮挡同坐标玩家或建筑；设施进入按钮三类型均保留。
+
+### 验证
+
+- 新增 `town_caravan_castle_economy_test`，覆盖生成/命名/成员/资金/归属、自动规划与真实买卖、累计采购成本/销售收入/利润、食物储备、逃离、目标稳定、存档往返与旧档补建、城堡市场独立库存。
+- 实际运行并通过：`town_caravan_castle_economy_test`、`encyclopedia_ui_test`、`villager_settlement_station_test`、`town_market_ui_test`、`village_caravan_economy_test`、`save_persistence_test`、`milestone1_test`、`milestone1_restart_test`（save/load）、`milestone1_flow_test`、`political_hierarchy_test`、`world_map_layout_test`、`character_discovery_test`、`party_intent_hover_test`、`world_map_milestone6_test`、`stage13_world_map_ui_test`、`settlement_interaction_test`、`faction_bandit_hostility_test`、`encounter_dialogue_flow_test`、`player_encounter_test`、`ai_encounter_flow_test`、`neutral_party_interaction_test`、`world_log_ui_test`、`world_map_observation_visibility_test`、`world_map_move_target_test`、`world_map_input_test`、`world_map_click_passability_test`、`main_map_info_test`、`party_panel_test`、`identity_startup_test`、`world_map_battle_marker_test`、`settlement_scene_flow_test`、`castle_garrison_system_test`。
+- 未进行非 headless 视觉验收（商队图标、驻留旗帜、黑色遮罩观感需人工确认）。
+
+---
+
 ## 2026-12-05 · 大地图按钮放大、驻留旗帜去底色描边与人数文本放大
 
 ### 变更

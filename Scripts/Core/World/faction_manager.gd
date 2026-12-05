@@ -527,6 +527,15 @@ func get_party_relation(a_party_id: String, b_party_id: String) -> Relation:
 		return Relation.HOSTILE
 	if _is_deserter_party(party_b) and _is_noble_party(party_a, house_a):
 		return Relation.HOSTILE
+	# 商队与村民同属平民部队：强盗/逃兵始终敌对，不受城镇所有者家族影响。
+	if _is_bandit_party(party_a) and _is_civilian_party(party_b):
+		return Relation.HOSTILE
+	if _is_bandit_party(party_b) and _is_civilian_party(party_a):
+		return Relation.HOSTILE
+	if _is_deserter_party(party_a) and _is_civilian_party(party_b):
+		return Relation.HOSTILE
+	if _is_deserter_party(party_b) and _is_civilian_party(party_a):
+		return Relation.HOSTILE
 	if not house_a.is_empty() and not house_b.is_empty():
 		return get_house_relation(house_a, house_b)
 	return get_relation(party_a.faction_id, party_b.faction_id)
@@ -547,28 +556,43 @@ func _is_deserter_party(party: PartyData) -> bool:
 		or party.faction_id == DESERTER_FACTION_ID
 
 
-## 村民队伍的政治归属只用于敌对识别：取所属村庄的 owner_house_id。
-## 不写入 PartyData，也不让村民参与宣战/家族关系维护。
+func _is_civilian_party(party: PartyData) -> bool:
+	if party == null:
+		return false
+	return party.party_kind == PartyData.PartyKind.VILLAGER \
+		or party.party_kind == PartyData.PartyKind.CARAVAN
+
+
+## 平民部队（村民/商队）的政治归属只用于敌对识别：
+## 村民取所属村庄、商队取所属城镇的当前 owner_house_id。
+## 不写入 PartyData，也不让平民参与宣战/家族关系维护；城镇易主后自动生效。
 func _get_villager_owner_house_id(party: PartyData) -> String:
 	if party == null or _settlement_manager == null:
 		return ""
-	if party.party_kind != PartyData.PartyKind.VILLAGER:
+	var settlement_id: String = ""
+	match party.party_kind:
+		PartyData.PartyKind.VILLAGER:
+			settlement_id = party.village_id
+		PartyData.PartyKind.CARAVAN:
+			settlement_id = party.caravan_home_settlement_id
+		_:
+			return ""
+	if settlement_id.is_empty():
 		return ""
-	if party.village_id.is_empty():
+	var settlement := _settlement_manager.get_settlement(settlement_id)
+	if settlement == null:
 		return ""
-	var village := _settlement_manager.get_settlement(party.village_id)
-	if village == null:
-		return ""
-	return village.owner_house_id
+	return settlement.owner_house_id
 
 
 ## 政治家族贵族部队：家族骑士、王国贵族与玩家家族部队都算。
 ## 有有效政治家族即可；只有部队类型 FAMILY 时也视为贵族部队。
-## 村民与逃兵即使能解析出归属家族，也不是贵族部队。
+## 村民、商队与逃兵即使能解析出归属家族，也不是贵族部队。
 func _is_noble_party(party: PartyData, house_id: String) -> bool:
 	if party == null:
 		return false
 	if party.party_kind == PartyData.PartyKind.VILLAGER \
+			or party.party_kind == PartyData.PartyKind.CARAVAN \
 			or party.party_kind == PartyData.PartyKind.DESERTER:
 		return false
 	if not house_id.is_empty():

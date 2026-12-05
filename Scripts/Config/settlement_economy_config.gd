@@ -142,6 +142,28 @@ extends Resource
 ## 初始位置与其他部队的最小距离，避免明显重叠。
 @export var caravan_spawn_min_spacing: float = 70.0
 
+@export_category("Town Caravan")
+## 城镇要人商队初始成员数量范围（含端点，按队伍随机一次并持久化）。
+@export var town_caravan_member_min: int = 10
+@export var town_caravan_member_max: int = 20
+## 商队独立贸易启动资金；与要人个人金币、玩家金币、家族金库分离。
+@export var town_caravan_initial_gold: float = 600.0
+## 商队总载货量（件）；只统计可交易货物，不含口粮/草料储备。
+@export var town_caravan_capacity: int = 80
+## 商队移动速度与识敌半径；复用大地图现有移动接口。
+@export var town_caravan_move_speed: float = 315.0
+@export var town_caravan_sight_range: float = 320.0
+## 商队自身需要预留的食物/草料天数，低于该储备时不出售。
+@export var town_caravan_food_reserve_days: int = 7
+## 只有货源库存达到该数量时，才允许把食物/草料作为贸易货物。
+@export var town_caravan_food_min_source_stock: int = 150
+## 单件最低利润与整趟最低利润，过滤无意义的频繁往返。
+@export var town_caravan_min_unit_profit: float = 0.1
+@export var town_caravan_min_trip_profit: float = 2.0
+## 每次完成交易后的重新评估延迟（世界秒，含随机区间）。
+@export var town_caravan_decision_min_seconds: float = 5.0
+@export var town_caravan_decision_max_seconds: float = 15.0
+
 
 func sanitize() -> void:
 	fief_group_size = maxi(1, fief_group_size)
@@ -239,3 +261,21 @@ func sanitize() -> void:
 		0.0, caravan_spawn_settlement_clearance
 	)
 	caravan_spawn_min_spacing = maxf(0.0, caravan_spawn_min_spacing)
+	town_caravan_member_min = maxi(1, town_caravan_member_min)
+	town_caravan_member_max = maxi(town_caravan_member_min, town_caravan_member_max)
+	town_caravan_initial_gold = maxf(0.0, town_caravan_initial_gold)
+	town_caravan_capacity = maxi(1, town_caravan_capacity)
+	town_caravan_move_speed = maxf(1.0, town_caravan_move_speed)
+	town_caravan_sight_range = maxf(1.0, town_caravan_sight_range)
+	town_caravan_food_reserve_days = maxi(0, town_caravan_food_reserve_days)
+	town_caravan_food_min_source_stock = maxi(
+		0, town_caravan_food_min_source_stock
+	)
+	town_caravan_min_unit_profit = maxf(0.0, town_caravan_min_unit_profit)
+	town_caravan_min_trip_profit = maxf(0.0, town_caravan_min_trip_profit)
+	town_caravan_decision_min_seconds = maxf(
+		0.0, town_caravan_decision_min_seconds
+	)
+	town_caravan_decision_max_seconds = maxf(
+		town_caravan_decision_min_seconds, town_caravan_decision_max_seconds
+	)

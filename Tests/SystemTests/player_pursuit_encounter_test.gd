@@ -128,19 +128,18 @@ func _run() -> void:
 		"撤退后清理待处理遭遇"
 	)
 	_check(
-		is_equal_approx(
-			TimeManager.get_effective_world_scale(), TimeManager.SPEED_NORMAL
-		),
-		"撤退后恢复基础倍率"
+		is_zero_approx(TimeManager.get_effective_world_scale()),
+		"撤退后保持暂停，等待玩家下一步主动操作"
 	)
 	_check(
 		_player.movement_state == PartyData.MovementState.IDLE,
 		"撤退后玩家不会停留在移动状态"
 	)
+	# 统一移速后双方基础速度接近，强盗可能在玩家接触前已经走到原目标并停下；
+	# 放行时恢复的是拦截前的真实目标与状态，仍须指向原目标 2500。
 	_check(
-		_bandit.movement_state == PartyData.MovementState.MOVING
-		and _bandit.target_position.distance_to(Vector2(2500.0, 1200.0)) < 1.0,
-		"放行劫匪后恢复其拦截前的移动目标"
+		_bandit.target_position.distance_to(Vector2(2500.0, 1200.0)) < 1.0,
+		"放行劫匪后恢复其拦截前的移动目标（实际 %s）" % _bandit.target_position
 	)
 
 	# 阶段 10 补充：地图点击、目标变向、目标参战、战后冷却与 AI 恢复。

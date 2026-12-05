@@ -56,6 +56,21 @@ enum PartyKind {
 	VILLAGER,
 	## 逃兵队伍：由战死领主残部转化，独立特殊阵营，不拥有贵族身份。
 	DESERTER,
+	## 商队：大地图普通部队，拥有独立贸易资金与货物，由 TownCaravanManager 驱动。
+	## 本次实际生成城镇要人商队；家族商队仅预留类型与归属字段。
+	CARAVAN,
+}
+
+## 商队类型：城镇要人商队本次实现；家族商队仅预留，不创建、不结算收益。
+enum CaravanType {
+	TOWN_NOTABLE,
+	FAMILY,
+}
+
+## 商队当前行程腿：先去货源买入，再前往目的地卖出。
+enum CaravanTradeLeg {
+	BUY,
+	SELL,
 }
 
 ## 村民队伍的日循环阶段（持久化）。夜间回到村庄后停在 AT_VILLAGE。
@@ -148,6 +163,29 @@ var caravan_depart_seconds: float = -1.0
 ## 最近一次完成交易对应的出发日（caravan_last_depart_day）。
 ## 与出发日比较可防止同一趟行程重复交易，跨午夜也不会重复。
 var caravan_traded_day: int = -1
+
+## 商队专用（持久化）。贸易资金使用 PartyData.gold，与要人个人金币、
+## 玩家金币及家族金库完全独立；以下字段只由 TownCaravanManager 写入。
+var caravan_type: CaravanType = CaravanType.TOWN_NOTABLE
+## 所属城镇要人的稳定 notable_id；一支要人最多拥有一支商队。
+var caravan_owner_notable_id: String = ""
+## 所属城镇的稳定 settlement_id；阵营关系据此读取城镇当前统治家族。
+var caravan_home_settlement_id: String = ""
+## 当前贸易商品与行程腿；空商品表示正在重新评估目标。
+var caravan_target_item_id: String = ""
+var caravan_trade_leg: CaravanTradeLeg = CaravanTradeLeg.BUY
+## 本趟买入实际花费与件数；部分卖出时按件数比例分摊成本。
+var caravan_trip_cost: float = 0.0
+var caravan_trade_amount: int = 0
+## 累计贸易账目：采购成本、销售收入与已实现利润。
+## 只记录，不发放给要人个人金币或家族金库。
+var caravan_total_purchase_cost: float = 0.0
+var caravan_total_sales_revenue: float = 0.0
+var caravan_trade_profit: float = 0.0
+## 商队建立时的初始贸易资金；为未来家族商队收益分配预留。
+var caravan_initial_gold: float = 0.0
+## 未来家族商队归属家族 ID；城镇要人商队为空。
+var caravan_owner_family_id: String = ""
 
 ## 运行时攻击/拦截意图，不进入存档；由 AIManager 维护，供大地图遭遇判定使用。
 var attack_intent: bool = false
@@ -361,6 +399,8 @@ func get_kind_key() -> String:
 			return "VILLAGER"
 		PartyKind.DESERTER:
 			return "DESERTER"
+		PartyKind.CARAVAN:
+			return "CARAVAN"
 		_:
 			return "GENERIC"
 
@@ -449,6 +489,18 @@ func to_dict() -> Dictionary:
 		"caravan_trade_seconds": caravan_trade_seconds,
 		"caravan_depart_seconds": caravan_depart_seconds,
 		"caravan_traded_day": caravan_traded_day,
+		"caravan_type": int(caravan_type),
+		"caravan_owner_notable_id": caravan_owner_notable_id,
+		"caravan_home_settlement_id": caravan_home_settlement_id,
+		"caravan_target_item_id": caravan_target_item_id,
+		"caravan_trade_leg": int(caravan_trade_leg),
+		"caravan_trip_cost": caravan_trip_cost,
+		"caravan_trade_amount": caravan_trade_amount,
+		"caravan_total_purchase_cost": caravan_total_purchase_cost,
+		"caravan_total_sales_revenue": caravan_total_sales_revenue,
+		"caravan_trade_profit": caravan_trade_profit,
+		"caravan_initial_gold": caravan_initial_gold,
+		"caravan_owner_family_id": caravan_owner_family_id,
 		"inventory": inventory_data.to_dict(),
 		"gold": gold,
 		"supply_purchase_active": supply_purchase_active,
@@ -469,7 +521,7 @@ static func from_dict(data: Dictionary) -> PartyData:
 		control_value = ControlType.AI
 	party.control_type = control_value as ControlType
 	var kind_value: int = int(data.get("party_kind", PartyKind.GENERIC))
-	if kind_value < PartyKind.GENERIC or kind_value > PartyKind.DESERTER:
+	if kind_value < PartyKind.GENERIC or kind_value > PartyKind.CARAVAN:
 		kind_value = PartyKind.GENERIC
 	party.party_kind = kind_value as PartyKind
 	party.banner_texture_path = str(data.get("banner_texture_path", ""))
@@ -547,6 +599,46 @@ static func from_dict(data: Dictionary) -> PartyData:
 		data.get("caravan_depart_seconds", -1.0)
 	)
 	party.caravan_traded_day = int(data.get("caravan_traded_day", -1))
+	party.caravan_type = _read_enum(
+		data.get("caravan_type", CaravanType.TOWN_NOTABLE),
+		CaravanType.TOWN_NOTABLE,
+		CaravanType.FAMILY
+	) as CaravanType
+	party.caravan_owner_notable_id = str(
+		data.get("caravan_owner_notable_id", "")
+	)
+	party.caravan_home_settlement_id = str(
+		data.get("caravan_home_settlement_id", "")
+	)
+	party.caravan_target_item_id = str(
+		data.get("caravan_target_item_id", "")
+	)
+	party.caravan_trade_leg = _read_enum(
+		data.get("caravan_trade_leg", CaravanTradeLeg.BUY),
+		CaravanTradeLeg.BUY,
+		CaravanTradeLeg.SELL
+	) as CaravanTradeLeg
+	party.caravan_trip_cost = GoldUtils.normalize(
+		maxf(0.0, float(data.get("caravan_trip_cost", 0.0)))
+	)
+	party.caravan_trade_amount = maxi(
+		0, int(data.get("caravan_trade_amount", 0))
+	)
+	party.caravan_total_purchase_cost = GoldUtils.normalize(
+		maxf(0.0, float(data.get("caravan_total_purchase_cost", 0.0)))
+	)
+	party.caravan_total_sales_revenue = GoldUtils.normalize(
+		maxf(0.0, float(data.get("caravan_total_sales_revenue", 0.0)))
+	)
+	party.caravan_trade_profit = GoldUtils.normalize(
+		float(data.get("caravan_trade_profit", 0.0))
+	)
+	party.caravan_initial_gold = GoldUtils.normalize(
+		maxf(0.0, float(data.get("caravan_initial_gold", 0.0)))
+	)
+	party.caravan_owner_family_id = str(
+		data.get("caravan_owner_family_id", "")
+	)
 
 	# 阶段 12：旧存档没有部队背包/资金；默认空背包与 0 金币。
 	var inventory_value: Variant = data.get("inventory", {})

@@ -91,6 +91,7 @@ func begin_encounter(
 		_closed = false
 		_opponent_noble_id = noble.lord_id
 		_setup_speaker(party, noble)
+		_mark_character_discovered(noble)
 		if reason == EncounterManager.EncounterReason.ENEMY_PURSUIT:
 			_show_lord_pursuit()
 		else:
@@ -110,6 +111,7 @@ func begin_lord_interaction(party_id: String) -> bool:
 	_closed = false
 	_opponent_noble_id = noble.lord_id
 	_setup_speaker(party, noble)
+	_mark_character_discovered(noble)
 	_show_lord_greeting()
 	return true
 
@@ -650,6 +652,14 @@ func _reset() -> void:
 	_close_action = ""
 	_battle_requested = false
 	_closed = true
+
+
+## 对话真正开始后调用统一发现入口；控制器不自行维护发现状态。
+func _mark_character_discovered(noble: NobleData) -> void:
+	if noble == null or _context == null \
+			or _context.character_discovery_manager == null:
+		return
+	_context.character_discovery_manager.discover_character(noble.lord_id)
 
 
 func _setup_speaker(party: PartyData, noble: NobleData = null) -> void:

@@ -100,9 +100,21 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(not panel.visible, "点击离开后关闭对话 UI")
 	_check(
-		is_equal_approx(TimeManager.get_effective_world_scale(), TimeManager.SPEED_DOUBLE),
-		"离开后恢复此前世界时间状态"
+		is_zero_approx(TimeManager.get_effective_world_scale()),
+		"离开后保持暂停，等待玩家下一步主动操作"
 	)
+
+	# 下一步主动点击仍走现有大地图交互规则：跟随部队切回 1x；
+	# 随后恢复暂停基线，继续验证重新接近与战斗流程。
+	_check(
+		bool(_map.call("request_player_follow", enemy.party_id)),
+		"对话结束后的下一步点击仍可正常下达跟随指令"
+	)
+	_check(
+		is_equal_approx(TimeManager.get_base_world_speed(), TimeManager.SPEED_NORMAL),
+		"下一步主动点击按现有规则切为 1x"
+	)
+	TimeManager.set_base_world_speed(TimeManager.SPEED_PAUSED)
 
 	# 离开交互范围后再次接近，验证可重复打开。
 	player.world_position = enemy.world_position + Vector2(-100.0, 0.0)
@@ -140,8 +152,8 @@ func _run() -> void:
 	_check(player.battle_state == PartyData.BattleState.AVAILABLE, "中止后玩家部队解锁")
 	_check(enemy.battle_state == PartyData.BattleState.AVAILABLE, "中止后敌方部队解锁")
 	_check(
-		is_equal_approx(TimeManager.get_effective_world_scale(), TimeManager.SPEED_DOUBLE),
-		"中止后恢复世界时间状态"
+		is_zero_approx(TimeManager.get_effective_world_scale()),
+		"中止后仍保持暂停：对话结束不会自动恢复原有倍率"
 	)
 
 

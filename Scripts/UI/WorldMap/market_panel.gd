@@ -52,7 +52,7 @@ func setup(context: WorldContext) -> void:
 	_build()
 
 
-## 打开指定村庄/城镇市场；城堡或市场不可用时返回 false。
+## 打开指定村庄/城镇/城堡市场；市场不可用时返回 false。
 func open(settlement: SettlementData) -> bool:
 	if _context == null or settlement == null:
 		return false
@@ -157,6 +157,8 @@ func refresh() -> void:
 func _title_for(settlement: SettlementData) -> String:
 	if settlement.settlement_type == SettlementData.SettlementType.VILLAGE:
 		return "%s · 村庄补给" % settlement.display_name
+	if settlement.settlement_type == SettlementData.SettlementType.CASTLE:
+		return "%s · 驻军交易" % settlement.display_name
 	return "%s · 交易市场" % settlement.display_name
 
 

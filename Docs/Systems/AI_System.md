@@ -122,7 +122,8 @@ Idle
 
 ### 3.2 商队往返
 
-- 路线由 `WorldInitializer` 写入巴里与墨西西的 `settlement_id`（`["bari", "moxixi"]`）。当前正式新游戏不生成商队；只有测试/调试入口 `WorldInitializer.spawn_transient_map_parties()` 会显式创建。
+- 本节描述测试/调试入口 `WorldInitializer.spawn_transient_map_parties()` 显式创建的旧式路线商队；正式新游戏的城镇要人商队由 `TownCaravanManager` 独立驱动，`AIManager` 跳过 `PartyKind.CARAVAN` 与 `PartyKind.VILLAGER`。
+- 路线由 `WorldInitializer` 写入巴里与墨西西的 `settlement_id`（`["bari", "moxixi"]`）。旧式商队仍按固定路线往返；城镇要人商队的买/卖目标由真实市场库存与价格决定（见 `World_Map_System.md` §3.2.1）。
 - 商队初始化在巴里，`ai_route_index = 0`；首次决策前往下一个路线地点，之后在巴里与墨西西之间持续往返。
 - `AIManager` 通过 `SettlementManager.get_settlement(id)` 读取真实地点坐标（来自 `WorldMapDefinition`），不使用数组下标或硬编码坐标。
 - 两个地点之间持续循环，无额外等待。

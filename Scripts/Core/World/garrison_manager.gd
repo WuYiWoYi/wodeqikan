@@ -4,13 +4,13 @@ extends RefCounted
 ##
 ## - 驻军由 SettlementData.garrison_unit_ids 持有成员关系；驻军单位仍是
 ##   UnitManager 中的真实 UnitData，current_party_id 为空，不创建普通 Party。
-## - 城堡拥有完整驻军；城镇拥有少量巡逻守军。小场景只读取这些真实单位，
+## - 城堡拥有完整驻军；城镇新游戏时随机拥有 50–100 名巡逻守军。小场景只读取这些真实单位，
 ##   不创建第二套人数，也不会因为进入/离开场景增减驻军。
 ## - 村庄的采邑与冒险者机制不受影响。
 ## - 士兵在“玩家部队 ↔ 城堡驻军”之间转移时保留经验、装备、生命值与外观，
 ##   只按新归属更新 faction_id，不复制也不删除单位。
-## - 驻军每日工资由城堡所属家族的有效经济成员平均分摊，复用
-##   FamilyEconomyManager 的成员查询与金币扣除规则。
+## - 驻军每日工资已并入 FamilyEconomyManager 的封地税收结算：先由封地税收支付，
+##   不足再由家族金库和家族成员承担；本管理器只提供真实驻军工资查询，不再独立扣款。
 
 const INFANTRY_CONFIG_PATH: String = "res://Data/Units/infantry_militia.tres"
 const ARCHER_CONFIG_PATH: String = "res://Data/Units/archer_militia.tres"
@@ -22,9 +22,9 @@ const POPULATION_MIN: int = 80
 const POPULATION_MAX: int = 120
 const GARRISON_COUNT_MIN: int = 15
 const GARRISON_COUNT_MAX: int = 25
-## 城镇巡逻守军初始人数；明显少于城堡驻军。
-const TOWN_GARRISON_COUNT_MIN: int = 5
-const TOWN_GARRISON_COUNT_MAX: int = 8
+## 城镇驻军初始人数；新游戏每座城镇独立随机生成 50–100 名真实单位。
+const TOWN_GARRISON_COUNT_MIN: int = 50
+const TOWN_GARRISON_COUNT_MAX: int = 100
 
 var _unit_manager: UnitManager = null
 var _party_manager: PartyManager = null
@@ -431,32 +431,11 @@ func _rollback_transfers_to_party(
 # ---------------------------------------------------------------------------
 
 
-## 每日结算一次：汇总所有城堡驻军与城镇守军工资，按所属家族成员平均分摊。
-## 只按游戏日推进；调兵当天不会重复收取或返还工资。
+## 兼容入口：只同步结算日，不再独立扣款。
+## 驻军工资统一由 FamilyEconomyManager 在“封地税收结算”中先税后薪一次完成，
+## 避免税收已全额发放后再重复扣一次工资。调兵当天不会重复收取或返还工资。
 func update_daily() -> void:
-	var day: int = _current_day()
-	if day <= last_settled_day:
-		return
-	last_settled_day = day
-	if _settlement_manager == null or _family_economy_manager == null:
-		return
-	for settlement: SettlementData in _settlement_manager.get_all_settlements():
-		if settlement == null:
-			continue
-		if settlement.settlement_type != SettlementData.SettlementType.CASTLE \
-				and settlement.settlement_type != SettlementData.SettlementType.TOWN:
-			continue
-		var total: int = get_garrison_wage(settlement.settlement_id)
-		if total <= 0:
-			continue
-		if settlement.owner_house_id.is_empty():
-			continue
-		var payment: Dictionary = _family_economy_manager.collect_house_expense(
-			settlement.owner_house_id, total
-		)
-		var shortfall: int = int(payment.get("shortfall", 0))
-		if shortfall > 0:
-			_log_wage_shortage(settlement, int(payment.get("paid", 0)), shortfall)
+	last_settled_day = _current_day()
 
 
 func _log_wage_shortage(

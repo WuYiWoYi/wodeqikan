@@ -603,7 +603,10 @@ static func create_new_world(
 		push_error("城堡人口/驻军初始化失败")
 		return false
 	# 每村一支村民队伍；此时村庄、所属城镇/城堡与市场都已建立。
-	context.village_caravan_manager.ensure_caravans()
+	# 新世界初始化时村民队伍直接生成在所属村庄内部；读档不经过此入口。
+	context.village_caravan_manager.ensure_caravans(true)
+	# 城镇要人商队：每名商人与铁匠各一支，读取已建立的市场与要人数据。
+	context.town_caravan_manager.ensure_caravans(true)
 
 	return context.is_valid_world()
 

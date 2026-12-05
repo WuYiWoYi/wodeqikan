@@ -1,6 +1,6 @@
 extends Node
 ## 村民队伍 L2 测试：
-## - 新世界初始化时生成在所属村庄外围的野外，初始为普通队伍状态；
+## - 新世界初始化时生成在所属村庄内部，初始即显示驻留旗帜；
 ## - 抵达城镇/城堡但未进入时仍显示普通图标，不提前生成旗帜；
 ## - 进入 TRADING 驻留后图标隐藏、建筑下方显示村民旗帜；
 ## - 返村休息（AT_VILLAGE）同样隐藏图标并在村庄下方显示旗帜；
@@ -240,14 +240,12 @@ func _run() -> void:
 	_check_villager_appearance_and_badges()
 
 
-## 新世界初始化：村民队伍必须生成在所属村庄外围的野外，而不是村庄内部；
-## 初始显示普通队伍图标，不提前进入驻留状态。
+## 新世界初始化：每支村民队伍必须生成在自己所属村庄内部，
+## 初始即判定为驻留，并在地图上显示该村庄的驻留旗帜。
 func _check_initial_field_spawn() -> void:
 	var checked: int = 0
 	var failures: Array[String] = []
-	var clearance: float = (
-		_context.economy_config.caravan_spawn_settlement_clearance
-	)
+	var radius: float = WorldMapManager.PARTY_SETTLEMENT_RADIUS
 	var sample: PartyData = null
 	for party: PartyData in _context.party_manager.get_all_parties():
 		if party.party_kind != PartyData.PartyKind.VILLAGER:
@@ -264,30 +262,28 @@ func _check_initial_field_spawn() -> void:
 		var distance: float = party.world_position.distance_to(
 			village.world_position
 		)
-		if distance < clearance - 0.01:
+		if distance > radius:
 			failures.append(
-				"%s 距村庄 %.1f < %.1f"
-				% [party.party_id, distance, clearance]
+				"%s 距所属村庄 %.1f > %.1f"
+				% [party.party_id, distance, radius]
 			)
 		if party.caravan_phase != PartyData.CaravanPhase.AT_VILLAGE:
 			failures.append("%s 初始阶段异常" % party.party_id)
 		if party.movement_state != PartyData.MovementState.IDLE:
 			failures.append("%s 初始移动状态异常" % party.party_id)
-		if not _context.world_map_manager.get_party_settlement_id(
+		if _context.world_map_manager.get_party_settlement_id(
 			party
-		).is_empty():
-			failures.append("%s 初始就在建筑判定范围内" % party.party_id)
-		if bool(_map.call("is_party_stationed", party.party_id)):
-			failures.append("%s 初始被判为驻留" % party.party_id)
+		) != village.settlement_id:
+			failures.append("%s 初始不在所属村庄判定范围内" % party.party_id)
 	_check(
 		checked > 0 and failures.is_empty(),
-		"新世界村民队伍生成在村庄外野外且初始为普通队伍"
+		"新世界村民队伍均生成在自己所属村庄内部"
 	)
 	if not failures.is_empty():
 		for failure: String in failures:
 			push_error("[villager_station] 初始位置: %s" % failure)
 
-	# 代表性队伍在玩家视野内应显示普通图标，而不是驻留旗帜。
+	# 代表性队伍在玩家视野内应显示村庄驻留旗帜，而不是野外普通图标。
 	# 只临时移动玩家，检查后恢复，避免影响后续测试的观测范围。
 	if sample != null:
 		var player := _context.get_player_party()
@@ -298,10 +294,21 @@ func _check_initial_field_spawn() -> void:
 		player.movement_state = PartyData.MovementState.IDLE
 		for _i: int in range(40):
 			_map.call("_process", 0.016)
-		_check(_icon(sample).visible, "初始化后村民队伍显示普通大地图图标")
 		_check(
-			not bool(_map.call("is_party_stationed", sample.party_id)),
-			"初始化后村民队伍不处于驻留状态"
+			bool(_map.call("is_party_stationed", sample.party_id)),
+			"初始化后村民队伍处于所属村庄驻留状态"
+		)
+		_check(not _icon(sample).visible, "初始化后隐藏普通村民部队图标")
+		var sample_bar := _map.call(
+			"get_stationed_bar",
+			_context.settlement_manager.get_settlement(
+				sample.village_id
+			).settlement_id
+		) as SettlementStationedBar
+		_check(
+			sample_bar != null and sample_bar.visible
+				and sample_bar.get_banner_party_ids().has(sample.party_id),
+			"初始化后村庄下方显示村民驻留旗帜"
 		)
 		player.world_position = saved_position
 		player.target_position = saved_target
@@ -401,12 +408,39 @@ func _check_home_village_stay() -> void:
 func _check_unified_party_hover() -> void:
 	var villager: PartyData = null
 	for party: PartyData in _context.party_manager.get_all_parties():
-		if party.party_kind == PartyData.PartyKind.VILLAGER \
-				and not party.member_unit_ids.is_empty():
+		if party.party_kind != PartyData.PartyKind.VILLAGER \
+				or party.member_unit_ids.is_empty():
+			continue
+		# 初始化后队伍都在村庄内；优先选择已经出发、位于野地的一支，
+		# 保证悬浮命中检测的是部队而不是建筑。
+		var home := _context.settlement_manager.get_settlement(
+			party.village_id
+		)
+		if home != null and party.world_position.distance_to(
+			home.world_position
+		) > WorldMapManager.PARTY_SETTLEMENT_RADIUS:
 			villager = party
 			break
+		if villager == null:
+			villager = party
 	if villager == null:
 		return
+	if villager == null:
+		return
+	var villager_home := _context.settlement_manager.get_settlement(
+		villager.village_id
+	)
+	# 无论村民当前在村内还是野地，都移到玩家视野内的空地，
+	# 确保命中检测的视野过滤不会排除该村民。
+	var player := _context.get_player_party()
+	if player != null:
+		villager.world_position = player.world_position + Vector2(0.0, -50.0)
+	elif villager_home != null:
+		villager.world_position = villager_home.world_position + Vector2(
+			160.0, 120.0
+		)
+	villager.target_position = villager.world_position
+	villager.movement_state = PartyData.MovementState.IDLE
 	var villager_classes := _class_keys(villager)
 	var reference: PartyData = null
 	for party: PartyData in _context.party_manager.get_all_parties():
@@ -446,6 +480,8 @@ func _check_unified_party_hover() -> void:
 			)
 
 	# 野地中的村民与普通 NPC 一样可被悬浮命中。
+	# 新游戏村民初始在村内，移至野地后需刷新停留判定，否则仍按停留部队过滤。
+	_map.call("_update_stationed_parties")
 	_map.call("_hide_party_hover")
 	_map.call("_apply_party_hover", villager.world_position)
 	_check(

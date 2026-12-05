@@ -558,6 +558,11 @@ func _test_town() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 
+	var event_banner := town.find_child(
+		"ImportantEventBanner", true, false
+	) as ImportantEventBanner
+	_check(event_banner != null, "城镇场景挂载重要事件 TIPS")
+
 	await _test_small_scene_log(town, "城镇")
 	_check(town.get_settlement_name() == _town_data.display_name,
 		"城镇名称来自地点数据")
@@ -665,8 +670,36 @@ func _test_town() -> void:
 	town.set_player_position(TownScene.MERCHANT_POSITION + Vector2(0.0, 90.0))
 	var saved_house_id: String = _context.player_house_id
 	_context.player_house_id = ""
+	var merchant_data := _town_data.town_merchant
+	_check(merchant_data != null, "城镇存在商人数据")
+	if merchant_data != null:
+		_check(
+			not _context.character_discovery_manager.is_discovered(
+				merchant_data.notable_id
+			),
+			"商人对话前尚未被发现"
+		)
 	_check(town.try_talk_merchant(), "接近商人后打开对话")
 	_check(town.is_dialogue_open(), "商人对话已打开")
+	if merchant_data != null:
+		_check(
+			_context.character_discovery_manager.is_discovered(
+				merchant_data.notable_id
+			),
+			"商人对话后发现商人"
+		)
+		_check(
+			event_banner != null
+				and event_banner.get_display_text() == "发现新人物！",
+			"商人首次对话显示发现 TIPS"
+		)
+		_check(
+			_log_has_text(
+				"你新结识了%s的商人%s"
+					% [_town_data.display_name, merchant_data.display_name]
+			),
+			"首次发现写入商人身份日志"
+		)
 	var merchant_text := town.find_child(
 		"SettlementDialogueTextLabel", true, false
 	) as Label
@@ -722,7 +755,30 @@ func _test_town() -> void:
 	# 铁匠对话：普通招呼、身份行与人物贴图；统治家族切换专属招呼。
 	town.set_player_position(TownScene.BLACKSMITH_POSITION + Vector2(0.0, 90.0))
 	_context.player_house_id = ""
+	var blacksmith_data := _town_data.town_blacksmith
+	_check(blacksmith_data != null, "城镇存在铁匠数据")
+	if blacksmith_data != null:
+		_check(
+			not _context.character_discovery_manager.is_discovered(
+				blacksmith_data.notable_id
+			),
+			"铁匠对话前尚未被发现"
+		)
 	_check(town.try_talk_blacksmith(), "接近铁匠后打开对话")
+	if blacksmith_data != null:
+		_check(
+			_context.character_discovery_manager.is_discovered(
+				blacksmith_data.notable_id
+			),
+			"铁匠对话后发现铁匠"
+		)
+		_check(
+			_log_has_text(
+				"你新结识了%s的铁匠%s"
+					% [_town_data.display_name, blacksmith_data.display_name]
+			),
+			"首次发现写入铁匠身份日志"
+		)
 	var smith_text := town.find_child(
 		"SettlementDialogueTextLabel", true, false
 	) as Label
@@ -842,6 +898,15 @@ func _test_empty_town_garrison() -> void:
 # ---------------------------------------------------------------------------
 # 工具
 # ---------------------------------------------------------------------------
+
+
+func _log_has_text(needle: String) -> bool:
+	if _context == null:
+		return false
+	for entry: WorldLogEntry in _context.world_log_manager.get_entries():
+		if entry != null and entry.text.contains(needle):
+			return true
+	return false
 
 
 func _find_settlement(type: SettlementData.SettlementType) -> SettlementData:

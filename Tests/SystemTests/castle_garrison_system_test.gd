@@ -59,13 +59,30 @@ func _run() -> void:
 
 func _test_castle_initialization() -> void:
 	var castle_count: int = 0
+	var town_count: int = 0
 	var population_ok: bool = true
 	var count_ok: bool = true
+	var town_count_ok: bool = true
 	var composition_ok: bool = true
 	var membership_ok: bool = true
 	for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
-		if settlement == null \
-				or settlement.settlement_type != SettlementData.SettlementType.CASTLE:
+		if settlement == null:
+			continue
+		if settlement.settlement_type == SettlementData.SettlementType.TOWN:
+			town_count += 1
+			var town_units: Array[UnitData] = \
+				_context.garrison_manager.get_garrison_units(
+					settlement.settlement_id
+				)
+			if town_units.size() < GarrisonManager.TOWN_GARRISON_COUNT_MIN \
+					or town_units.size() > GarrisonManager.TOWN_GARRISON_COUNT_MAX:
+				town_count_ok = false
+			if not settlement.garrison_initialized:
+				town_count_ok = false
+			if town_units.size() != settlement.garrison_unit_ids.size():
+				town_count_ok = false
+			continue
+		if settlement.settlement_type != SettlementData.SettlementType.CASTLE:
 			continue
 		castle_count += 1
 		if settlement.population < GarrisonManager.POPULATION_MIN \
@@ -120,8 +137,13 @@ func _test_castle_initialization() -> void:
 		):
 			membership_ok = false
 	_check(castle_count > 0, "世界包含城堡")
+	_check(town_count > 0, "世界包含城镇")
 	_check(population_ok, "城堡人口初始化为 80–120 且带初始化标记")
 	_check(count_ok, "城堡驻军初始化为 15–25 名真实单位")
+	_check(
+		town_count_ok,
+		"城镇驻军初始化为 50–100 名真实单位并带初始化标记"
+	)
 	_check(composition_ok, "驻军构成为步兵 55–65%、弓手 30–40%、骑兵 0–1")
 	_check(membership_ok, "驻军单位属于 UnitManager 且 current_party_id 为空")
 
@@ -453,55 +475,39 @@ func _test_wage_settlement() -> void:
 	_check(total_wage > 0, "玩家家族城堡/城镇存在驻军工资")
 
 	_context.player_profile.gold = 100000.0
-	var lords: Array[NobleData] = (
-		_context.family_economy_manager.get_valid_economic_lords_of_house(
-			_context.player_house_id
-		)
+	var family := _context.family_economy_manager
+	var lords: Array[NobleData] = family.get_valid_economic_lords_of_house(
+		_context.player_house_id
 	)
 	_check(not lords.is_empty(), "玩家家族存在有效经济领主")
-	var gold_before: Dictionary = {}
 	for noble: NobleData in lords:
-		if not noble.is_player_lord:
-			var lord_party := _context.party_manager.get_party(noble.party_id)
-			if lord_party != null:
-				lord_party.gold = 100000.0
-		gold_before[noble.lord_id] = _lord_available_gold(noble)
-	var before: float = _context.player_profile.gold
-	# 初始化世界时已经把结算日同步为当天；先跨日再验证只扣一次。
-	TimeManager.world_elapsed_seconds += DAY_SECONDS
-	manager.update_daily()
-	var paid_once: float = before - _context.player_profile.gold
-	@warning_ignore("integer_division")
-	var share_base: int = total_wage / maxi(1, lords.size())
-	_check(
-		paid_once > 0.0
-			and paid_once >= float(share_base)
-			and paid_once <= float(share_base + 1),
-		"驻军工资按家族有效经济成员平均分摊"
-	)
-	var paid_total: float = 0.0
-	for noble: NobleData in lords:
-		paid_total += float(gold_before[noble.lord_id]) \
-			- _lord_available_gold(noble)
-	_check(
-		is_equal_approx(paid_total, float(total_wage)),
-		"家族成员合计支付等于驻军工资总额"
-	)
-	manager.update_daily()
-	_check(
-		is_equal_approx(_context.player_profile.gold, before - paid_once),
-		"同一游戏日不会重复扣款"
-	)
+		if noble.is_player_lord:
+			continue
+		var lord_party := _context.party_manager.get_party(noble.party_id)
+		if lord_party != null:
+			lord_party.gold = 100000.0
 
-	TimeManager.world_elapsed_seconds += DAY_SECONDS
-	manager.update_daily()
+	# 工资已并入封地税收日结算：跨日只结算一次，同日重复调用不再变化。
+	var day: int = int(TimeManager.get_date_parts()["total_days"])
+	family.initialize_last_day(day - 1)
+	family.settle_day(day)
 	_check(
-		is_equal_approx(
-			_context.player_profile.gold,
-			before - paid_once * 2.0
-		),
-		"跨日后再次结算驻军工资"
+		family.last_wage_paid > 0.0,
+		"封地税收日结算包含真实驻军工资"
 	)
+	var after_first: float = _context.player_profile.gold
+	family.settle_day(day)
+	_check(
+		is_equal_approx(_context.player_profile.gold, after_first),
+		"同一游戏日不会重复结算驻军工资"
+	)
+	var saw_player_family_wage: bool = false
+	for result: Dictionary in family.get_last_settlement_results():
+		if str(result.get("owner_house_id", "")) \
+				== _context.player_house_id \
+				and float(result.get("wage", 0.0)) > 0.0:
+			saw_player_family_wage = true
+	_check(saw_player_family_wage, "玩家家族封地结算包含驻军工资")
 	_check(_context.player_profile.gold >= 0.0, "工资结算不会出现负金币")
 	_check(
 		not player.member_unit_ids.is_empty(),

@@ -32,6 +32,8 @@ var _garrison_manager: GarrisonManager = null
 var _settlement_economy_manager = null
 ## 每村一支村民队伍的日循环状态机。
 var _village_caravan_manager = null
+## 城镇要人商队的贸易/逃离状态机；与其他世界部队共用移动接口。
+var _town_caravan_manager = null
 ## 领主战死残部转逃兵的延迟刷新；只按世界时间推进。
 var _deserter_manager = null
 
@@ -55,7 +57,8 @@ func bind(
 	garrison_manager: GarrisonManager = null,
 	settlement_economy_manager = null,
 	village_caravan_manager = null,
-	deserter_manager = null
+	deserter_manager = null,
+	town_caravan_manager = null
 ) -> void:
 	_unit_manager = unit_manager
 	_party_manager = party_manager
@@ -76,6 +79,7 @@ func bind(
 	_settlement_economy_manager = settlement_economy_manager
 	_village_caravan_manager = village_caravan_manager
 	_deserter_manager = deserter_manager
+	_town_caravan_manager = town_caravan_manager
 
 
 func on_world_tick(fixed_delta: float) -> void:
@@ -114,6 +118,10 @@ func on_world_tick(fixed_delta: float) -> void:
 	if _village_caravan_manager != null:
 		_village_caravan_manager.update(fixed_delta)
 
+	# 城镇要人商队：低频选择贸易目标、到达后真实买卖；移动由同一世界地图执行。
+	if _town_caravan_manager != null:
+		_town_caravan_manager.update(fixed_delta)
+
 	# 战死领主残部：到达预计时间后生成独立逃兵队伍。
 	if _deserter_manager != null:
 		_deserter_manager.tick()
@@ -122,14 +130,11 @@ func on_world_tick(fixed_delta: float) -> void:
 	if _settlement_economy_manager != null:
 		_settlement_economy_manager.update_daily()
 
-	# 每日世界模拟：家族税收 → 和平指数 → 自动宣战 → 议和 → 贡金。
+	# 每日世界模拟：家族税收（含驻军工资）→ 和平指数 → 自动宣战 → 议和 → 贡金。
+	# 驻军工资已并入 FamilyEconomyManager 的封地税收结算，不再单独扣款。
 	# 只按游戏日推进；暂停不调用 tick，2 倍速也只结算一次/日。
 	if _diplomacy_manager != null:
 		_diplomacy_manager.update_daily()
-
-	# 驻军工资在家族税收之后结算，避免同一天先扣款后发放。
-	if _garrison_manager != null:
-		_garrison_manager.update_daily()
 
 	# 伤兵治疗同样只依赖 WorldTime；放在战斗/遭遇处理前，
 	# 避免同一 tick 内刚产生的伤兵立刻获得整小时治疗。

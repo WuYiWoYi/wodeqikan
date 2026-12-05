@@ -126,10 +126,10 @@ GameManager (Autoload)
 | `HouseManager` | `HouseData` 增删查、领袖/贵族/封地成员关系、家族按旗帜映射 | 王国战争决策、UI |
 | `KingdomManager` | `KingdomData` 增删查、统治家族/国王/附庸、对称战争/结盟关系、战争传播 | 和平/战争指数、贡金结算、外交 UI、战役指挥 |
 | `DiplomacyManager` | 每对王国一条双边记录、双向和平/战争指数、道路接壤判定、每日自动宣战/议和、贡金协议与战争指数损失 | 修改 `KingdomManager` 的战争权威字段（除 `declare_war/end_war` 接口外）、UI |
-| `FamilyEconomyManager` | 家族税收每日发放、贡金按有效 AI 领主分摊/收取、家族/王国财政兜底 | 决定税率、修改封地税收缓存、UI |
+| `FamilyEconomyManager` | 逐封地“税收 → 真实驻军工资 → 成员/金库分配”、贡金按有效 AI 领主分摊/收取、家族/王国财政兜底 | 决定税率、修改封地税收缓存、UI |
 | `SettlementEconomyManager` | 地点存粮/户数/繁荣度每日结算、税收缓存刷新、来源明细与 `settlement_economy_settled` 广播 | 修改所有权/驻军/市场库存、UI |
 | `VillageCaravanManager` | 每村一支村民队伍的装货/出发/到达/返程/逃离状态机，调用现有移动与市场接口 | 直接写坐标、市场库存或地点存粮（交付经 `SettlementEconomyManager`） |
-| `GarrisonManager` | 城堡人口/驻军一次性初始化、驻军成员关系、玩家↔驻军双向调动、每日驻军工资结算 | 普通部队 AI、采邑征召、UI、战斗结算 |
+| `GarrisonManager` | 城堡/城镇人口与驻军一次性初始化（城镇 50–100）、驻军成员关系、玩家↔驻军双向调动、真实驻军工资查询 | 普通部队 AI、采邑征召、UI、战斗结算、独立工资扣款 |
 | `FactionManager` | 阵营与政治身份的统一关系查询（敌对/友好/中立）、玩家关系接口、玩家主动宣战记录与存档 | 修改家族/王国静态数据 |
 | `FiefRecruitmentManager` | 封地归属校验、采邑储备/补充、成组征召、资源成本、税收缓存 | UI、场景节点、世界日志 |
 | `AdventurerRecruitmentManager` | 村庄候选人池、刷新、按 tier 定价招募、离开清理 | UI、场景节点、AI |
@@ -367,6 +367,7 @@ Continue / Load Game
 | `player_war_declared` | `kingdom_id`, `target_house_id`, `player_has_house` | `FactionManager`（无王国玩家主动攻击后） | 世界日志、重要事件提示 |
 | `settlement_under_attack` | `settlement_id`, `attacker_house_id` | `DiplomacyManager.report_settlement_under_attack()`（围城/攻防流程入口） | 世界日志、重要事件提示 |
 | `settlement_ownership_changed` | `settlement_id`, `old_house_id`, `new_house_id` | `DiplomacyManager.on_settlement_ownership_changed()` | 世界日志、重要事件提示 |
+| `character_discovered` | `person_id` | `CharacterDiscoveryManager.discover_character()`（仅在首次发现 NPC 时） | 重要事件提示；百科发现状态由管理器查询，不依赖该信号重放 |
 | `battle_participant_joined` | `battle_id`, `party_id`, `side_index` | `BattleManager` | UI、统计、后续战斗场景 |
 | `party_reinforced` | `battle_id`, `party_id`, `noble_id`, `side_index` | `BattleManager`（`try_join_battle` / `add_reinforcement`） | 战斗场景增援表现、日志、统计 |
 | `fief_recruited` | `recruiter_party_id`, `settlement_id`, `groups`, `is_player_recruiter` | `FiefRecruitmentManager` | 世界日志、部队 UI |

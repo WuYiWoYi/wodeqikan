@@ -29,7 +29,7 @@
 |---|---|
 | 坐标系 | 2D 世界坐标，原点左上，+X 向右，+Y 向下 |
 | 位置字段 | `PartyData.world_position`、`target_position`，单位：像素 |
-| 速度 | `PartyData.movement_speed`（原始速度）；有效移速 = 原始 × 0.08，单位：世界像素 / 游戏秒 |
+| 速度 | 统一公式实时计算（基础 30 ± 规模/骑兵/空闲马/俘虏，夜间 ×0.75），单位：世界像素 / 游戏秒；`movement_speed` 仅存档兼容 |
 | 地图范围 | `WorldContext.world_size`；`WorldMapManager.world_bounds` 为同尺寸的矩形外框，仅用于传送/极端坐标兜底 |
 | 可通行区域 | `WorldTerrain`：不规则边界内、湖泊与山脉之外（含 6 像素安全边距） |
 | 存档格式 | `Vector2` 序列化为 `[x, y]`；`world_size` 随存档保存 |
@@ -66,23 +66,33 @@ AI 部队由 `AIManager` 调用同一接口设置目标，不直接改字段：
 
 - **范围**：每个未毁村庄恰好一支，`PartyKind.VILLAGER`、阵营 `FACTION_VILLAGER`；身份是普通村民外出运送货物，不是商业组织。UI/日志/悬浮统一称“村民队伍”，旧存档中的“村民商队”名称在读档时迁移。全体村民队伍统一使用 `村民通用旗帜.png`（移动图标与驻留旗帜同源），不再读取所属村庄家族旗帜；底座色与外圈敌我颜色仍按所属村庄政治归属表现（见 §16.2）。
 - **数据**：`PartyData.village_id`、`caravan_phase`、`caravan_target_settlement_id`、`caravan_last_depart_day`、`caravan_loaded`、`caravan_arrive_seconds`、`caravan_trade_seconds`、`caravan_depart_seconds`、`caravan_traded_day` 随存档持久化；仍使用 `PartyManager` / `IdGenerator` 的稳定 ID。
-- **初始生成**：新世界创建时由 `VillageCaravanManager._initial_field_position()` 在所属村庄外围的野外生成（`caravan_spawn_min_radius` / `caravan_spawn_max_radius`，默认 120–320，且距任意建筑 ≥ `caravan_spawn_settlement_clearance`、与其他部队 ≥ `caravan_spawn_min_spacing`，可通行并优先避开建筑占用区）。初始成员人数一次性随机 5–10（`caravan_member_min` / `caravan_member_max`），写入真实队员列表并随存档保存；刷新 UI、AI 决策或读档均不重新随机。初始 `caravan_phase` 仍为 `AT_VILLAGE` 以沿用当日行程，但位置不在任何建筑判定半径内，因此显示普通大地图队伍图标，不生成驻留旗帜；只有清晨按日程出发后才离开该初始位置。旧存档已有队伍保持原位置与阶段，不重新散布。
-- **速度**：使用独立配置 `caravan_move_speed`，由 `VillageCaravanManager` 创建时写入；当前 315，有效移速 315 × 0.08 = 25.2 世界像素/游戏秒（上一版 630 / 50.4，降低 50%）。只影响村民队伍，不修改领主、强盗、商队或玩家速度。
+- **初始生成**：新世界创建时直接生成在所属村庄坐标（`village.world_position`），处于 `AT_VILLAGE` 待命阶段，因此按 §16.2 在地点名称下方显示村民通用驻留旗帜，不显示普通圆形图标。初始成员人数一次性随机 5–10（`caravan_member_min` / `caravan_member_max`），写入真实队员列表并随存档保存；刷新 UI、AI 决策或读档均不重新随机。旧存档已有队伍保持原位置与阶段，不重新散布；只有清晨按日程出发后才离开村庄。
+- **速度**：村民队伍与其他部队一样使用统一移速公式；`caravan_move_speed` 等旧专属基础速度不再参与实际移动。
 - **日循环**：清晨（默认 6:00）从村庄市场实际库存按 `caravan_load_ratio`（30%）补货到 `caravan_capacity`；目的地固定为村庄 `parent_settlement_id` 指向的城镇/城堡，绝不按距离改选。
 - **地点停留**：抵达后立即停止移动，先等待 `caravan_trade_delay_hours`（默认 2 游戏小时）再实际交易；交易完成后至少等待 `caravan_post_trade_stay_hours`（默认 1 游戏小时），且正常交易日不早于 `caravan_earliest_depart_hour`（15:00）离开。
 - **返程时间**：离开时刻 = `max(交易时刻 + 交易后停留, 当日 15:00, 当日 caravan_return_hour - 实际返程耗时)`；短途队伍接近 18:00 回村，长途队伍允许 15:00 后出发并晚归，绝不瞬移。`caravan_return_hour` 不再作为“未到达就放弃”的硬截止。
-- **到达交易**：粮食按 1:1 转入地点存粮（受容量限制）；城镇剩余商品通过现有 `MarketManager.execute_npc_trade()` 出售，金币进入队伍；城堡没有市场，剩余货物带回村庄后出售。
+- **到达交易**：粮食按 1:1 转入地点存粮（受容量限制）；城镇与城堡均通过现有 `MarketManager.execute_npc_trade()` 出售剩余商品，金币进入队伍，货物进入对应城镇/城堡的独立市场库存。
 - **TIPS**：实际发生交付/出售后由 `EventBus.villager_trade_completed` 通知大地图；文本只使用实际地点、数量与货物名，交易为 0 时不显示。进入所属城镇/城堡并处于 `TRADING`、或返村后处于 `AT_VILLAGE` 时圆形图标隐藏、建筑下方显示村民通用旗帜（§16.2），TIPS 改为在建筑位置浮出，确保提示仍可见；尚未进入地点时沿用 `PartyIcon.show_floating_text()`。
 - **敌对识别**：村民自身没有政治身份，但 `FactionManager.get_party_relation()` 会按所属村庄 `owner_house_id` 解析家族/王国战争关系；敌对 NPC 领主、逃兵等据此进入 `VisionManager` 的可见敌对列表。村民不会因数量更多而主动攻击或追击任何部队。
 - **逃离**：每 tick 查询视野内可见敌对部队，按统一加权兵力（1/2/3 级 = 1/2/4，只计存活非俘虏）比较；只有当某支敌军兵力 `> 自身 + 8` 时，选择**最强**的那支（同兵力取更近）逃跑，向远离方向或村庄移动；威胁解除后只有仍在地点附近才继续停留，否则放弃本次交易返村。不主动追击，不直接写坐标。
 - **异常与存档**：停留期间目标被毁或所属关系变化时放弃交易；被消灭后不再执行交易并记录 `PARTY_ELIMINATED` 日志，货物不返还；读档按绝对世界时间恢复剩余停留，`caravan_traded_day` 防止同日重复交易。
 - **重建**：仅在原队伍永久消失后，由 `SettlementData.villager_caravan_eliminated` / `villager_caravan_rebuild_at` 记录等待状态；随机 24–48 游戏小时后扣除所属村庄 4 户并生成新的 5–10 人队伍。每村最多一支，读档不重新随机等待时间、不重复扣户；已有队伍时只清理残留排期。
-- **表现**：圆形标记尺寸与点击区域不变，圆内统一绘制村民通用旗帜；外圈敌我颜色由 `FactionManager.get_player_relation_for_party()` 按所属村庄 `owner_house_id` 解析（自己家族/所在王国绿色、敌对红色、中立无外圈），与 NPC 领主一致，关系变化后由统一关系刷新入口更新。悬浮信息与普通 NPC 部队完全一致：只显示名称、移动速度、统领贵族/家族（有则显示）、行动、兵力构成、俘虏与 ALT 明细，不显示所属村庄、目的地、阶段、预计返程、载货等村民专属字段。返村休息（`AT_VILLAGE` 且位于自家村庄）或进入所属城镇/城堡（`TRADING` 且位于目标）时按 §16.2 切换为建筑下方同一面村民通用旗帜；此时驻留旗帜不提供悬浮面板，点击/悬浮让位于建筑。其他位置（含新世界初始野外位置）与普通 NPC 一样显示图标并正常响应悬浮/点击。
+- **表现**：圆形标记尺寸与点击区域不变，圆内统一绘制村民通用旗帜；外圈敌我颜色由 `FactionManager.get_player_relation_for_party()` 按所属村庄 `owner_house_id` 解析（自己家族/所在王国绿色、敌对红色、中立无外圈），与 NPC 领主一致，关系变化后由统一关系刷新入口更新。悬浮信息与普通 NPC 部队完全一致：只显示名称、移动速度、统领贵族/家族（有则显示）、行动、兵力构成、俘虏与 ALT 明细，不显示所属村庄、目的地、阶段、预计返程、载货等村民专属字段。返村休息（`AT_VILLAGE` 且位于自家村庄）或进入所属城镇/城堡（`TRADING` 且位于目标）时按 §16.2 切换为建筑下方同一面村民通用旗帜；此时驻留旗帜不提供悬浮面板，点击/悬浮让位于建筑。其他位置（离开村庄后的行程）与普通 NPC 一样显示图标并正常响应悬浮/点击。
+
+### 3.2.1 城镇要人商队（2026-12-05 新增）
+
+- **生成**：每个未毁城镇的存活商人、铁匠各一支，共 `PartyKind.CARAVAN`、`CaravanType.TOWN_NOTABLE`；名称固定为“<要人姓名>的商队”。`TownCaravanManager.ensure_caravans()` 以 `caravan_owner_notable_id` 幂等补建，新世界与读档不会重复生成；旧存档缺少商队时安全补建。
+- **数据**：`caravan_owner_notable_id`、`caravan_home_settlement_id`、`caravan_type` 持久化；成员 10–20 人，使用村民外观与 `caravan_unit_config_id`，初始资金 `town_caravan_initial_gold`，与要人个人金币、玩家金币、家族金库完全分离。家族商队只预留 `CaravanType.FAMILY`、`caravan_owner_family_id` 等字段，本次不创建、不结算、不提供 UI。
+- **归属**：队伍阵营使用 `FACTION_LOCAL`；家庭/王国关系由 `FactionManager` 按 `caravan_home_settlement_id` 对应城镇当前 `owner_house_id` 动态解析，城镇易主后无需改写商队。
+- **移动与状态**：复用 `WorldMapManager.set_party_target()` 与现有大地图移动；`AI_Manager` 跳过 `CARAVAN`，由 `TownCaravanManager` 驱动 `AT_VILLAGE → TO_DESTINATION` 状态。到达后停止并执行买入或卖出；决策按 `town_caravan_decision_min_seconds` / `max_seconds` 低频触发，行进中不重复选点，避免抖动。
+- **贸易**：在村庄（产地）与城镇/城堡（消费地）之间低买高卖。商队结算使用 `MarketManager.PriceProfile.CARAVAN`：目的地收购价按库存紧缺度折算，玩家与村民价格不变；城镇/城堡作为商队目的地可收购村庄货物（不改变玩家市场商品范围）。优先非食物货物（战马、猪、盐、木材、铁）；面包/草料只在货源库存 ≥ `town_caravan_food_min_source_stock` 时买入，卖出时始终保留成员/坐骑生存所需储备。
+- **逃离**：每 tick 检查视野内可见敌对部队，按统一加权兵力比较；强于自身 +8 时向远离威胁方向移动，威胁解除后恢复原贸易目标。商队不主动追击。
+- **表现**：使用普通大地图队伍图标与悬浮信息；家庭旗帜/外圈颜色按所属城镇统治家族解析；驻留时遵守 §16.2 旗帜条规则。
 
 ### 3.1.1 玩家速度、输入与跟随
 
-- 新游戏玩家部队移动速度：原始 450，有效 36 世界像素/游戏秒（×0.08）。
-- 治安队：原始 300（有效 24）；强盗：250（有效 20）；商队：200（有效 16）。速度关系为治安队 > 强盗 > 商队。
+- 新游戏玩家部队使用统一公式：基础 30 + 空闲马/骑兵等修正，当前初始编制约为 30.1 世界像素/游戏秒（夜间 ×0.75）。
+- 治安队：原始 300（有效 24）；强盗：250（有效 20）；城镇要人商队/村民队伍：315（有效 25.2）。速度关系为城镇要人商队=村民队伍 > 治安队 > 强盗。
 - 旧存档通过 `PartyData.movement_speed` 保留原速度，读档不会按新常量重置。
 - 顶部数字键 `1` / `2` / `3` 分别暂停 / 1x / 2x；小键盘不响应，echo 不重复触发。
 - UI 面板打开时快捷键和地图点击都被屏蔽；地图点击只经 `_unhandled_input`，UI 控件自行消费的点击不会落到地图。
@@ -167,7 +177,7 @@ set_party_follow(follower, target)
 - 路径按 `PATH_REFRESH_DISTANCE = 32` 世界像素的终点变化重新求解；路径是运行时缓存，不进入存档。
 - 目标点位于湖泊/山脉/边界外时，先收敛到最近可通行点；完全无路可走时原地停止，绝不退化为穿山直线。
 - 到达阈值 2 像素；到达后精确对齐目标，置 `IDLE`，清理 `current_order`。
-- 每 tick 移动距离 = `get_effective_movement_speed(party) * fixed_delta`，即 `movement_speed * WORLD_MAP_SPEED_SCALE * fixed_delta`。
+- 每 tick 移动距离 = `get_effective_movement_speed(party) * fixed_delta`；速度由统一公式实时计算，所有部队类型共用。
 - 大地图暂停或倍率变化时，tick 本身被 `TimeManager` 控制，移动逻辑不感知倍率。
 - 未绑定地形的旧存档/测试世界保持直线移动，目标点和每 tick 的下一位置经过矩形 `world_bounds` clamp。
 
@@ -330,7 +340,7 @@ WorldSimulation 更新 PartyData.world_position
 - 离开面板只移除暂停原因，不恢复基础倍率；玩家需主动选择 1x / 2x。
 - 村庄面板提供“进入村庄”：`WorldMap.enter_village()` 校验 `scene_path`、压入 `small_scene`、释放 `ui_panel` 并切换场景。
 - 从小场景返回时，`GameManager.pending_settlement_latch_id` 记录当前村口村庄，供地点面板的进入按钮使用；返回后不会自动打开面板，也不会残留 pending。
-- 城镇/城堡与村庄共用同一套点击、移动、到达规则；只有村庄显示“进入村庄”按钮。
+- 城镇/城堡与村庄共用同一套点击、移动、到达规则；三者都显示对应小场景入口（进入村庄/进入城镇/进入城堡）。
 
 ### 5.1 封地信息与采邑征召（阶段 7 新增）
 
@@ -344,7 +354,7 @@ WorldSimulation 更新 PartyData.world_position
 | `SettlementPopulationRow` / `SettlementPopulationLabel` | 人口图标 + `X 户（±N）`；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
 | `SettlementProsperityRow` / `SettlementProsperityLabel` | 繁荣度图标 + `当前值（±N）`；日变化始终显示带符号预览，零变化固定为 `（+0）`；图标按非透明区域缩放到 28px；悬浮显示独立提示面板 |
 | `SettlementTaxLabel` | `tax_income_per_day`（统一由 `TaxCalculator` 按繁荣度计算）；城镇面板隐藏，村庄/城堡保留 |
-| `SettlementFiefLabel` | 采邑储备/上限与补充状态；城镇/村庄隐藏，城堡沿用“不适用” |
+| `SettlementFiefLabel` | 采邑储备/上限与补充状态；城镇/村庄/城堡均隐藏（村庄储备数据与征召按钮保留，城堡不再显示“不适用”） |
 | `SettlementRecruitStatusLabel` | 上次征召结果或失败原因 |
 | `SettlementRecruitFiefButton` | 仅在玩家自有村庄显示；储备为 0 时禁用；文本为 `征召采邑（剩余X组储备）`，按当前储备动态刷新 |
 
@@ -386,7 +396,7 @@ WorldSimulation 更新 PartyData.world_position
   → 距离 <= 40 像素：停止玩家部队、压入 ui_panel 暂停
   → 目标是家族领主：打开通用 EncounterDialoguePanel（按个人关系度问候）
   → 其他中立/友好部队：打开 PartyDialoguePanel
-  → 离开面板：移除暂停原因，恢复此前基础倍率
+  → 离开面板：移除暂停原因，基础倍率落到暂停（不恢复对话前的 1x/2x）；玩家下一次主动点击按既有地图交互规则处理
   → 目标部队不在任何战斗中、玩家也不在战斗中：
       → BattleManager.start_battle([玩家], [敌方], 位置)
       → 先压入 battle 暂停，再释放 ui_panel
@@ -473,9 +483,9 @@ WorldSimulation 更新 PartyData.world_position
 - 敌对 AI 领主主动追击按关系分级开场，仅提供“我们会死战到底。”；任意键后开战。
 - 战斗请求由控制器一次性取出，配合 `_battle_transition_started` 防止重复开战。
 - 在离开 `ENCOUNTER_DECLINE_EXIT_RADIUS (90)` 之前，同一敌对部队不会重复触发遭遇；离开范围后可再次触发。
-- 遭遇对话只移除自身的暂停原因；基础倍率不变，其他暂停原因不受影响。
+- 遭遇对话只移除自身的暂停原因；关闭后基础倍率落到暂停，不自动恢复对话前的 1x/2x，其他暂停原因不受影响；玩家下一次主动点击按既有地图交互规则处理。
 - 待处理遭遇非空时不会重复触发；WorldSimulation 在该 tick 跳过 AI，旧追击指令不会覆盖当前状态。
-- 对话异常退出或场景销毁时清理暂停与待处理遭遇，避免世界永久暂停。
+- 对话异常退出或场景销毁时清理暂停与待处理遭遇，并保持暂停状态，避免自动恢复时间或世界永久暂停。
 
 ### 7.4 玩家接近进行中的离屏战斗
 
@@ -618,15 +628,15 @@ WorldSimulation 更新 PartyData.world_position
 - 每个标签按 `SettlementData.settlement_id` 独立创建；同名村庄不会合并。
 - 名称标签完全不拦截鼠标，不影响地图点击、地点点击或部队悬浮。
 
-### 11.4 统一大地图速度倍率与移速基准
+### 11.4 统一大地图实际移速
 
-- `WorldMapManager.WORLD_MAP_SPEED_SCALE = 0.08`（2026-11-27 大地图重建后，配合放大 5 倍的世界坐标与行程标定；同日时间流速改为 1x 下 2 世界秒 = 1 游戏小时）。
-- 所有部队（玩家、商队、巡逻、强盗、家族骑士）都经过 `update_party_movement()`，在该唯一入口乘一次 0.08。
-- `PartyData.movement_speed` 保存原始基础速度，不写回、不重复缩放；有效移速 = 原始速度 × 0.08。
-- 2026-11-27 移速基准由 20 调整为 30：全体部队当前速度 ×1.5；NPC 原始速度统一 ×5/2（相对最初配置：商队 80→200、巡逻 120→300、强盗 100→250、家族骑士 110→275），相对差异与排序保持不变。
-- 玩家按需求单列：原始速度 300→450，有效移速 24→36，不参与 ×5/2 换算。
+- 所有部队（玩家、NPC 贵族、村民队伍、商队、强盗、家族骑士等）都经过 `update_party_movement()` 与同一个 `get_effective_movement_speed()`。
+- 统一公式：`V0 = 30 - S + C + H - P`；白天 `Round1(V0)`，夜间（19:00–24:00、00:00–05:00）`Round1(V0 × 0.75)`，最终不低于 `MIN_MAP_SPEED`（1.0）。
+- `S = max(0, 存活成员数 - 30) × 0.1`，`C = 骑兵数 × 0.2`，`H = min(背包马匹数, 未骑马步兵数) × 0.1`，`P = 俘虏数 × 0.1`。
+- 骑兵读取真实 `UnitConfig.unit_class`；背包马匹只统计独立马匹实例，已装备马不会重复计入空闲马。
+- `PartyData.movement_speed` 仅为旧存档兼容字段，不再参与实际移动；旧的 0.08 内部换算不再向玩家展示。
 - 小地图/战斗中的 `UnitData.move_speed` 与 `StatCalculator` 不受影响。
-- 旧存档部队读取原有 `movement_speed` 后按当前统一倍率移动，不按新常量重置。
+- 夜间切换由每个 world tick 实时读取世界时间，移动中的部队无需重设目标即可生效。
 
 ### 11.5 新部队
 
@@ -815,7 +825,7 @@ WorldSimulation 更新 PartyData.world_position
 - 每支停留部队只绘制旗帜 PNG 本身，**不绘制圆形底盘、底色矩形或阵营色描边**；PNG 的 Alpha 透明区域保持透明。多个旗帜从左到右排列，单行超过 `MAX_ROW_WIDTH` 后自动换行并居中，排列间距仍为 `BANNER_GAP` / `ROW_GAP`。
 - 停留判定只看**当前世界坐标**与建筑距离（`WorldMapManager.PARTY_SETTLEMENT_RADIUS`），不看移动目标；移动中、战斗中、无成员或不可用部队不算停留。`WorldMapManager.get_party_settlement_id()` 是与追踪失效共用的权威判定。
 - 停留部队从大地图普通圆形标记中隐藏，旗帜条出现；离开范围、解散、转移、被摧毁或恢复可移动后，圆形标记恢复、旗帜条对应条目移除。
-- 村民队伍与玩家/NPC 领主共用同一套停留判定与旗帜条，但“成功进入”以村民管理器的权威驻留阶段为准：`VillageCaravanManager._begin_stay()` 只有真实抵达目标建筑后才把 `caravan_phase` 置为 `TRADING`，`_tick_returning()` 只有真实返村后才置为 `AT_VILLAGE`。因此前往途中、抵达但尚未进入、遇敌离开时仍显示普通图标且不生成旗帜；只有以下两种情况才隐藏普通图标并在建筑下方显示驻留旗帜：① `TRADING` 且所在建筑等于 `caravan_target_settlement_id`；② `AT_VILLAGE` 且所在建筑等于 `party.village_id`。该判定同时要求未移动、未参战、成员非空。新世界初始位置在村庄外围野外，不满足任何建筑判定半径，因此初始显示普通图标。
+- 村民队伍与玩家/NPC 领主共用同一套停留判定与旗帜条，但“成功进入”以村民管理器的权威驻留阶段为准：`VillageCaravanManager._begin_stay()` 只有真实抵达目标建筑后才把 `caravan_phase` 置为 `TRADING`，`_tick_returning()` 只有真实返村后才置为 `AT_VILLAGE`。因此前往途中、抵达但尚未进入、遇敌离开时仍显示普通图标且不生成旗帜；只有以下两种情况才隐藏普通图标并在建筑下方显示驻留旗帜：① `TRADING` 且所在建筑等于 `caravan_target_settlement_id`；② `AT_VILLAGE` 且所在建筑等于 `party.village_id`。该判定同时要求未移动、未参战、成员非空。新世界初始位置直接位于所属村庄坐标，满足地点判定，因此开局即在村庄下方显示驻留旗帜。
 - 驻留旗帜与 NPC 贵族旗帜使用同一 `SettlementStationedBar` 与同一条目结构，位置、尺寸、显隐规则一致；旗帜只用于识别，不接收鼠标事件，也不弹出部队信息面板（与 NPC 驻留旗帜一致）。
 - **旗帜来源**：村民不使用独立货车图案或家族旗帜。全体村民队伍统一使用 `art/正式人物美术/村民相关美术/村民通用旗帜.png`；移动图标与驻留旗帜使用同一面通用旗帜。底座色与敌我外圈仍按所属村庄当前所有者家族/王国政治关系显示，但不改变旗帜。村庄视觉家族或政治归属变化时由 `EventBus.settlement_ownership_changed` 刷新该村村民队伍图标的底色、外圈与通用旗帜，驻留旗帜按条目签名在下一帧重建。
 - 驻军旗帜条同时受玩家观测范围限制：以玩家 `world_position` 为圆心、`get_observation_radius()` 为半径，建筑在范围外时隐藏旗帜条，建筑图标与地点数据不受影响；DEBUG 全图视野开启时覆盖该限制。判定复用 `is_world_position_in_observation()`，不维护第二套半径，也不每帧重建旗帜节点。
@@ -852,7 +862,7 @@ WorldSimulation 更新 PartyData.world_position
 
 ## 17. 统一最终移动速度显示（阶段 13）
 
-- `WorldMapManager.get_effective_movement_speed(party)` 是大地图最终速度的唯一读取入口，返回 `party.movement_speed * WORLD_MAP_SPEED_SCALE`。
+- `WorldMapManager.get_effective_movement_speed(party)` 是大地图最终速度的唯一读取入口，返回统一公式的最终结果。
 - 玩家信息栏与所有部队（玩家/NPC）的悬浮面板都调用该入口，显示格式统一为 `移动速度：%.1f`。
 - 显示与实际移动使用同一数据来源；部队停止、待命或战斗中仍显示当前最终速度，不显示 0 或隐藏该行。
 - 悬浮内容为只读，不修改移动速度、装备或 AI 状态；速度相关配置变化后悬浮面板自动刷新。
@@ -885,10 +895,11 @@ WorldSimulation 更新 PartyData.world_position
 ### 18.3 悬浮提示与 ALT 明细
 
 - 悬浮事件挂在每个 `<标签名>Entry` 容器上，图标与数值子节点忽略鼠标；移入图标或数值任意位置都显示同一提示，移出条目关闭。
-- 悬浮金币简述显示 `预计每日收入：<带符号净额>`；数据来自 `WorldContext.get_daily_balance_preview()`。
-- `get_daily_balance_preview()` 复用现有缓存：`PartyManager.get_total_wage()` 与玩家封地 `SettlementData.tax_income_per_day`，不另写经济公式。
-- 按住 ALT 时切换为明细：`每日收支`、`总计`、逐项 `标签 + 带符号金额`；无项目时显示空状态。
-- 悬浮移速简述显示 `当前部队移速：%.1f`；ALT 明细来自 `WorldMapManager.get_movement_speed_breakdown(party)`，包含基础移速、大地图移动系数与最终移速，最终值复用实际有效移速。
+- 普通悬浮金币提示即显示余额与 `预计每日收入：+…`、`预计每日支出：-…`、`预计净收支：±…`，数据来自 `WorldContext.get_daily_balance_preview()`；按住 ALT 追加分项明细。
+- `get_daily_balance_preview()` 复用现有规则：玩家封地的税收缓存与真实驻军工资，并按 `FamilyEconomyManager.preview_player_settlement_items()` 只展示玩家本人实际获得/承担的份额（例如 `埃克托尼亚的税收：+20`、`埃克托尼亚驻军待支付薪资：-5`），不直接展示封地税收总额；部队工资只统计、不自动扣除，因此不计入预计支出。
+- 明细逐项使用 `标签 + 带符号金额`；收入为正、支出为负，净额允许显示负号；无项目时只保留汇总行。
+- 悬浮移速简述显示 `当前部队移速：%.1f`；ALT 明细来自 `WorldMapManager.get_movement_speed_breakdown(party)`，显示 `基础移速 +30`、`部队规模`、`部队中的骑兵`、`空闲的马`、`俘虏`（夜间追加 `夜间行军`）与 `最终部队移速`，最终值复用实际有效移速，不再显示内部大地图移动系数。
+- 所有部队悬浮面板按住 ALT 同样展开移速构成，与实际移动、顶栏共用同一份 breakdown。
 - 悬浮部队人数显示标题 `部队`，随后为 `可战斗人数`、`伤员`、`俘虏`；数据分别来自成员真实状态与 `PartyData.prisoner_unit_ids`，互不重复统计。
 - 所有支持 ALT 的顶部信息提示在普通状态最下方左对齐显示“按住 ALT 查看详细信息”，字号小于正文且使用弱化颜色；ALT 状态隐藏，松开后无需移动鼠标立即恢复。
 - ALT 松开立即恢复简述；鼠标移出关闭提示。ALT 处理集中在 `world_map._input()`，与地点悬浮 Alt 共用 `set_alt_detail_active()`。
@@ -990,7 +1001,7 @@ WorldSimulation 更新 PartyData.world_position
 | 不规则边界（46 点） | `boundary_points` |
 | 湖泊（11 点） | `lake_points` |
 | 山脉（5 座） | `mountains`：中心、长短半轴、旋转角 |
-| 时间标定 | `calibration_reference_distance = 86.2`、`calibration_travel_hours = 5.8`（1x 下 2 世界秒/游戏小时、移速基准 30）、`world_map_speed_scale = 0.08` |
+| 时间标定 | `calibration_reference_distance = 86.2`、`calibration_travel_hours = 5.8`（1x 下 2 世界秒/游戏小时、统一基础移速 30）；旧 `world_map_speed_scale = 0.08` 已停用 |
 
 - 参考图像素坐标乘 `reference_scale` 得到世界坐标；`WorldMapDefinition` 只做换算，场景与运行时实体不保存参考图坐标。
 - 世界坐标画布足够容纳全部地点与标签；不再使用阶段 9 的 5000×3000 坐标表。
@@ -1015,7 +1026,7 @@ WorldSimulation 更新 PartyData.world_position
 
 - 道路只来自 `roads` 的 36 条显式连接；每条道路连接一个村庄与一个城堡/城镇，36 个村庄各有一条附属虚线。塞洛斯要塞与巴达洛斯要塞没有显式道路，允许没有附属村庄。
 - 村庄附属关系由 `SettlementManager.apply_village_attachments()` 从同一份剩余道路推导，写入 `SettlementData.parent_settlement_id`；虚线绘制、附属关系与读档回填共用该数据，不存在只隐藏线条而保留错误底层关系的路径。0 个或多个候选端点的村庄保持未分配并由 `validate_village_attachments()` 报告，不擅自猜测。
-- 最近地点对的世界距离约 415 像素；玩家实际速度 = 450 × 0.08 = 36 世界像素/游戏秒；1x 下 1 游戏小时 = 2 世界秒，因此约 5.8 游戏小时（现实约 11.5 秒）。移动速度未随时间流速调整。
+- 最近地点对的世界距离约 415 像素；统一公式基础速度和修正决定实际速度，1x 下 1 游戏小时 = 2 世界秒。移动速度不随时间流速调整，夜间按 75% 计算。
 - 道路当前不提供速度加成，只作为地图连接、村庄附属依据与视觉依据。
 
 ### 20.5 校验
@@ -1027,7 +1038,7 @@ WorldSimulation 更新 PartyData.world_position
 - 61 个地点名称/坐标唯一，全部位于边界内且不在湖泊/山脉中，任意两点间距 ≥ 250 世界像素；
 - 边界外、湖泊中心、每座山脉中心均不可通行；目标收敛到可通行点；
 - 穿越山脉的路线会绕行且全程可通行，无障碍路线保持两点直线；
-- 最近地点对行程 5.77±0.6 游戏小时（现实约 11.5 秒），`WORLD_MAP_SPEED_SCALE == 0.08`；
+- 最近地点对行程按统一移速公式换算，`MAP_BASE_SPEED == 30`，夜间使用 25% 惩罚；
 - 17 个正式家族、6 王国、50 名 NPC 贵族（默认贵族身份替代一名预设骑士，共 51 名贵族含玩家）、55 支部队（平民身份为 51 名 NPC、56 支部队）、59 处家族所有权；六方势力名称/民族/统治家族/附庸正确且初始无战争；
 - 51 支家族部队初始位置全部可通行、避开建筑占用区、彼此保持最小间距且位于所属家族驻地附近；
 - 地点引用到的家族旗帜资源存在，克里卡与伯克纳旗帜命名/引用正确。

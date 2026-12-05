@@ -1,8 +1,8 @@
 class_name MarketManager
 extends RefCounted
-## 村庄/城镇市场的库存与交易业务入口。
+## 村庄/城镇/城堡市场的库存与交易业务入口。
 ##
-## - 市场库存按地点独立保存；村庄只卖补给，城镇卖补给与马匹，城堡没有市场。
+## - 市场库存按地点独立保存；城堡由驻军经营，拥有与城镇隔离的实际库存。
 ## - 普通商品按数量堆叠；马匹按 MarketData.mount_instances 独立保存。
 ## - UI 只提交交易预览，真正修改金币/物品/库存必须经过本管理器。
 ## - 交易执行前完成全部校验，提交阶段失败会回滚到交易前快照。
@@ -11,6 +11,13 @@ extends RefCounted
 enum TradeSource {
 	PLAYER,
 	NPC,
+}
+
+## 交易价格口径：默认沿用玩家/村民现有规则；CARAVAN 仅用于商队 AI 结算，
+## 按目的地库存紧缺度折算收购价，不改变玩家与村民看到的市场价格。
+enum PriceProfile {
+	DEFAULT,
+	CARAVAN,
 }
 
 const MAX_SUBMITTED_TRADE_IDS: int = 256
@@ -162,12 +169,13 @@ func get_stock(settlement_id: String, item_id: String) -> int:
 	return market.get_stock(item_id) if market != null else 0
 
 
-## 村庄与城镇提供市场；城堡永远没有市场。
+## 村庄、城镇与城堡都提供实际市场；城堡由驻军经营，独立库存。
 func is_market_settlement(settlement: SettlementData) -> bool:
 	if settlement == null:
 		return false
 	return settlement.settlement_type == SettlementData.SettlementType.VILLAGE \
-		or settlement.settlement_type == SettlementData.SettlementType.TOWN
+		or settlement.settlement_type == SettlementData.SettlementType.TOWN \
+		or settlement.settlement_type == SettlementData.SettlementType.CASTLE
 
 
 # ---------------------------------------------------------------------------
@@ -239,9 +247,7 @@ func is_goods_available_at(
 	if config == null or settlement == null:
 		return false
 	match settlement.settlement_type:
-		SettlementData.SettlementType.CASTLE:
-			return false
-		SettlementData.SettlementType.TOWN:
+		SettlementData.SettlementType.TOWN, SettlementData.SettlementType.CASTLE:
 			return config.is_available_at(settlement.settlement_type)
 		_:
 			if not config.is_village_good():
@@ -251,6 +257,40 @@ func is_goods_available_at(
 			if config.base_floor_per_100_households > 0:
 				return true
 			return _is_associated_product(settlement, config.item_id)
+
+
+## 商队收购口径：城镇/城堡作为消费地会收购各地商品（包括本地零售不提供的
+## 村庄货物），村庄仍沿用其真实可售商品范围。玩家交易不经过此判断。
+func _is_caravan_destination_good(
+	config: MarketGoodsConfig, settlement: SettlementData
+) -> bool:
+	if config == null or settlement == null or not config.is_tradeable:
+		return false
+	if settlement.settlement_type == SettlementData.SettlementType.TOWN \
+			or settlement.settlement_type == SettlementData.SettlementType.CASTLE:
+		return true
+	return is_goods_available_at(config, settlement)
+
+
+## 收购校验：默认口径沿用地点真实商品范围；商队口径允许城镇/城堡收购
+## 村庄货物，形成“村庄采购—城镇/城堡出售”的贸易路线。
+func _is_sellable_good_at(
+	config: MarketGoodsConfig,
+	settlement: SettlementData,
+	price_profile: PriceProfile
+) -> bool:
+	if config == null or not config.can_sell():
+		return false
+	if price_profile == PriceProfile.CARAVAN:
+		return _is_caravan_destination_good(config, settlement)
+	return is_goods_available_at(config, settlement)
+
+
+## 商队 AI 查询：该城镇/城堡是否收购此商品（不改变玩家市场范围）。
+func is_caravan_trade_destination(
+	config: MarketGoodsConfig, settlement: SettlementData
+) -> bool:
+	return _is_caravan_destination_good(config, settlement)
 
 
 ## 猪特产会同时产出肉；关联关系来自猪的商品配置，不按名称硬编码。
@@ -286,7 +326,8 @@ func get_buy_price(settlement_id: String, item_id: String) -> float:
 	var settlement := get_settlement(settlement_id)
 	if settlement == null or not is_goods_available_at(config, settlement):
 		return 0.0
-	if settlement.settlement_type == SettlementData.SettlementType.TOWN:
+	if settlement.settlement_type == SettlementData.SettlementType.TOWN \
+			or settlement.settlement_type == SettlementData.SettlementType.CASTLE:
 		return GoldUtils.normalize(config.buy_price)
 	var stock_max: int = _config_stock_max(settlement, config)
 	if stock_max <= 0:
@@ -303,6 +344,48 @@ func get_sell_price(_settlement_id: String, item_id: String) -> float:
 	if config == null or not config.can_sell():
 		return 0.0
 	return GoldUtils.normalize(config.sell_price)
+
+
+## 商队向市场出售时的价格：以零售价为基准，按目的地库存紧缺度折算。
+## 只由商队 AI 使用，不改变玩家/村民交易价格；库存越少价格越高。
+func get_caravan_sell_price(settlement_id: String, item_id: String) -> float:
+	var config := get_goods_config(item_id)
+	if config == null or not config.can_sell():
+		return 0.0
+	var settlement := get_settlement(settlement_id)
+	if settlement == null \
+			or not _is_caravan_destination_good(config, settlement):
+		return 0.0
+	var target: int = get_caravan_stock_target(settlement, config)
+	var stock: int = get_stock(settlement_id, item_id)
+	var ratio: float = 0.0 if target <= 0 else clampf(
+		float(stock) / float(target), 0.0, 1.0
+	)
+	# 满库存约 55% 零售价，空库存接近零售价，形成跨地点价差。
+	var factor: float = lerpf(1.0, 0.55, ratio)
+	var retail: float = config.buy_price if config.buy_price > 0.0 \
+		else config.sell_price
+	return GoldUtils.normalize(maxf(0.01, retail * factor))
+
+
+## 交易结算使用的收购单价；商队口径按目的地库存紧缺度折算。
+func _sale_price_for(
+	settlement: SettlementData, item_id: String, price_profile: PriceProfile
+) -> float:
+	if price_profile == PriceProfile.CARAVAN:
+		return get_caravan_sell_price(settlement.settlement_id, item_id)
+	return get_sell_price(settlement.settlement_id, item_id)
+
+
+## 商队判断目的地还能吸收多少货物：城镇/城堡按配置与初始库存推导容量。
+func get_caravan_stock_target(
+	settlement: SettlementData, config: MarketGoodsConfig
+) -> int:
+	if settlement == null or config == null:
+		return 0
+	if settlement.settlement_type == SettlementData.SettlementType.VILLAGE:
+		return _config_stock_max(settlement, config)
+	return maxi(config.initial_stock * 3, 30)
 
 
 func _config_stock_max(
@@ -596,7 +679,8 @@ func execute_npc_trade(
 	purchase_mount_instance_ids: Array[String] = [],
 	sale_mount_instance_ids: Array[String] = [],
 	purchase_item_instance_ids: Array[String] = [],
-	sale_item_instance_ids: Array[String] = []
+	sale_item_instance_ids: Array[String] = [],
+	price_profile: PriceProfile = PriceProfile.DEFAULT
 ) -> Dictionary:
 	return execute_trade(
 		TradeSource.NPC,
@@ -608,7 +692,8 @@ func execute_npc_trade(
 		purchase_mount_instance_ids,
 		sale_mount_instance_ids,
 		purchase_item_instance_ids,
-		sale_item_instance_ids
+		sale_item_instance_ids,
+		price_profile
 	)
 
 
@@ -623,7 +708,8 @@ func execute_trade(
 	purchase_mount_instance_ids: Array[String] = [],
 	sale_mount_instance_ids: Array[String] = [],
 	purchase_item_instance_ids: Array[String] = [],
-	sale_item_instance_ids: Array[String] = []
+	sale_item_instance_ids: Array[String] = [],
+	price_profile: PriceProfile = PriceProfile.DEFAULT
 ) -> Dictionary:
 	last_error = ""
 	if holder == null:
@@ -664,7 +750,7 @@ func execute_trade(
 	var extraction_error: String = _extract_legacy_instance_ids(
 		market, holder, settlement, purchase_items, sale_items,
 		purchase_mount_ids, sale_mount_ids,
-		purchase_item_ids, sale_item_ids
+		purchase_item_ids, sale_item_ids, price_profile
 	)
 	if not extraction_error.is_empty():
 		return _failure(extraction_error)
@@ -713,27 +799,29 @@ func execute_trade(
 	for item_id: String in sale_items:
 		var config := get_goods_config(item_id)
 		var count: int = int(sale_items[item_id])
-		if config == null or not config.can_sell() \
-				or not is_goods_available_at(config, settlement):
+		if not _is_sellable_good_at(config, settlement, price_profile):
 			return _failure("商品不可出售: %s" % item_id)
 		if int(holder.get_item_count(item_id)) < count:
 			return _failure("背包物品不足: %s" % get_item_display_name(item_id))
-		sale_total += get_sell_price(settlement_id, item_id) * float(count)
+		sale_total += _sale_price_for(
+			settlement, item_id, price_profile
+		) * float(count)
 	var sale_instance_items: Dictionary = {}
 	for instance_id: String in sale_mount_ids:
 		var instance: MountInstanceData = holder.get_mount_instance(instance_id)
 		if instance == null:
 			return _failure("背包中没有该匹马")
 		var config := get_goods_config(instance.equipment_id)
-		if config == null or not config.can_sell() \
-				or not is_goods_available_at(config, settlement):
+		if not _is_sellable_good_at(config, settlement, price_profile):
 			return _failure("该马匹不可出售: %s" % instance.equipment_id)
 		var mount_cap: int = _stock_cap_for(settlement, instance.equipment_id)
 		if mount_cap >= 0 and market.get_stock(instance.equipment_id) \
 				+ int(sale_instance_items.get(instance.equipment_id, 0)) >= mount_cap:
 			return _failure("村庄库存已满，无法出售: %s"
 				% get_item_display_name(instance.equipment_id))
-		sale_total += get_sell_price(settlement_id, instance.equipment_id)
+		sale_total += _sale_price_for(
+			settlement, instance.equipment_id, price_profile
+		)
 		sale_instance_items[instance.equipment_id] = int(
 			sale_instance_items.get(instance.equipment_id, 0)
 		) + 1
@@ -742,20 +830,25 @@ func execute_trade(
 		if instance == null:
 			return _failure("背包中没有该件商品")
 		var config := get_goods_config(instance.item_id)
-		if config == null or not config.can_sell() \
-				or not is_goods_available_at(config, settlement):
+		if not _is_sellable_good_at(config, settlement, price_profile):
 			return _failure("该商品不可出售: %s" % instance.item_id)
 		var item_cap: int = _stock_cap_for(settlement, instance.item_id)
 		if item_cap >= 0 and market.get_stock(instance.item_id) \
 				+ int(sale_instance_items.get(instance.item_id, 0)) >= item_cap:
 			return _failure("村庄库存已满，无法出售: %s"
 				% get_item_display_name(instance.item_id))
-		sale_total += get_sell_price(settlement_id, instance.item_id)
+		sale_total += _sale_price_for(
+			settlement, instance.item_id, price_profile
+		)
 		sale_instance_items[instance.item_id] = int(
 			sale_instance_items.get(instance.item_id, 0)
 		) + 1
 
-	var net_gold: float = GoldUtils.normalize(purchase_total - sale_total)
+	# 净额必须保留符号：卖出多于买入时应向持有者支付金币。
+	# GoldUtils.normalize() 会把负数压成 0，因此这里先按分求有符号差额。
+	var net_gold: float = float(
+		GoldUtils.to_cents(purchase_total) - GoldUtils.to_cents(sale_total)
+	) / 100.0
 	if net_gold > 0.0 and not GoldUtils.can_afford(float(holder.gold), net_gold):
 		return _failure("金币不足，需要 %s，当前 %s" % [
 			GoldUtils.format(net_gold),
@@ -885,7 +978,8 @@ func _extract_legacy_instance_ids(
 	purchase_mount_ids: Array[String],
 	sale_mount_ids: Array[String],
 	purchase_item_ids: Array[String],
-	sale_item_ids: Array[String]
+	sale_item_ids: Array[String],
+	price_profile: PriceProfile = PriceProfile.DEFAULT
 ) -> String:
 	for item_id_value: Variant in purchase_items.keys():
 		var item_id: String = str(item_id_value)
@@ -918,7 +1012,7 @@ func _extract_legacy_instance_ids(
 			continue
 		var count: int = int(sale_items[item_id])
 		var config := get_goods_config(item_id)
-		if config == null or not is_goods_available_at(config, settlement):
+		if not _is_sellable_good_at(config, settlement, price_profile):
 			return "该地点不收购该商品"
 		if is_mount_item(item_id):
 			var owned: Array[MountInstanceData] = holder.get_mount_instances(item_id)

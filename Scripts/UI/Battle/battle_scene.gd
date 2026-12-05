@@ -932,6 +932,8 @@ func _build_ui() -> void:
 
 	_build_control_transfer_ui()
 	_build_prisoner_selection_ui()
+	# 重要事件提示最后加入，保证小战斗场景也能显示屏幕上方 TIPS。
+	ImportantEventBanner.mount(_ui_root, _context)
 
 
 func _build_prisoner_selection_ui() -> void:

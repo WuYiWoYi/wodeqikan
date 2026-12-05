@@ -53,6 +53,9 @@ const PERSON_IDENTITY_GROUP_ROW_GAP: int = 6
 
 const COLOR_SELECTED := Color(0.95, 0.78, 0.36)
 const COLOR_MUTED := Color(1.0, 1.0, 1.0, 0.7)
+## 未发现人物遮罩：保留原始人物贴图与透明区域，仅把像素颜色压为黑色。
+## 使用 modulate 而不是替换贴图/覆盖矩形，避免破坏人物贴图的 alpha。
+const UNDISCOVERED_MASK_MODULATE := Color(0.0, 0.0, 0.0, 1.0)
 
 var _context: WorldContext = null
 var _dim: ColorRect = null
@@ -413,6 +416,11 @@ func _build_signature() -> String:
 		str(_people_filters.get("headman", true)),
 		str(_people_filters.get("notable", true)),
 	]
+	# 发现状态变化会改变人物详情解锁与列表分组，必须进入签名以触发重建。
+	if _context.character_discovery_manager != null:
+		parts.append("discovered:" + ",".join(PackedStringArray(
+			_context.character_discovery_manager.get_discovered_ids()
+		)))
 	for kingdom: KingdomData in _context.kingdom_manager.get_all_kingdoms():
 		parts.append("kingdom:%s;%s;%s;%s;%s" % [
 			kingdom.kingdom_id, kingdom.kingdom_name,
@@ -902,7 +910,8 @@ func _collect_person_entries() -> Array[Dictionary]:
 		return entries
 	if _context.noble_manager != null:
 		for noble: NobleData in _context.noble_manager.get_all_nobles():
-			if noble == null or noble.is_player_lord or not noble.alive:
+			# 玩家贵族身份本人也收录；玩家本人始终视为已发现，不参与发现判定。
+			if noble == null or not noble.alive:
 				continue
 			var category: String = "ruler" if noble.is_king else "noble"
 			if not bool(_people_filters.get(category, true)):
@@ -915,6 +924,7 @@ func _collect_person_entries() -> Array[Dictionary]:
 				"priority": _person_priority(noble),
 				"sort_rank": int(noble.rank),
 				"name": noble.display_name,
+				"discovered": _is_person_discovered(noble.lord_id),
 			})
 	if bool(_people_filters.get("headman", true)) and _context.settlement_manager != null:
 		for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
@@ -933,6 +943,7 @@ func _collect_person_entries() -> Array[Dictionary]:
 				"priority": 3,
 				"sort_rank": 0,
 				"name": elder.display_name,
+				"discovered": _is_person_discovered(elder.elder_id),
 			})
 	if bool(_people_filters.get("notable", true)) and _context.settlement_manager != null:
 		for settlement: SettlementData in _context.settlement_manager.get_all_settlements():
@@ -954,12 +965,18 @@ func _collect_person_entries() -> Array[Dictionary]:
 					"priority": 4,
 					"sort_rank": 0,
 					"name": notable.display_name,
+					"discovered": _is_person_discovered(notable.notable_id),
 				})
 	entries.sort_custom(_person_entry_sort)
 	return entries
 
 
 func _person_entry_sort(a: Dictionary, b: Dictionary) -> bool:
+	# 唯一新增排序规则：已发现人物始终排在未发现人物之前；组内继续保持原规则。
+	var discovered_a: bool = bool(a.get("discovered", false))
+	var discovered_b: bool = bool(b.get("discovered", false))
+	if discovered_a != discovered_b:
+		return discovered_a
 	var priority_a: int = int(a.get("priority", 9))
 	var priority_b: int = int(b.get("priority", 9))
 	if priority_a != priority_b:
@@ -995,6 +1012,40 @@ func _resolve_selected_person() -> String:
 	return _selected_person_id
 
 
+## 发现状态只读查询；玩家本人由管理器直接视为已发现。
+func _is_person_discovered(person_id: String) -> bool:
+	if _context == null or _context.character_discovery_manager == null:
+		return false
+	return _context.character_discovery_manager.is_discovered(person_id)
+
+
+## 未发现人物详情：保留带黑色遮罩的真实头像，但不输出姓名、身份、
+## 家族、文化、爵位或关系等任何可辨认信息。
+func _build_undiscovered_person_detail(person_id: String) -> void:
+	_title.text = "百科 · 人物"
+	_subtitle.text = "该人物的详细信息尚未解锁。"
+	var holder := VBoxContainer.new()
+	holder.name = "EncyclopediaPersonUndiscovered"
+	holder.alignment = BoxContainer.ALIGNMENT_CENTER
+	holder.add_theme_constant_override("separation", 12)
+	var portrait_center := CenterContainer.new()
+	portrait_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var portrait := _make_portrait_for_person_id(
+		person_id, PEOPLE_DETAIL_PORTRAIT_SIZE, PEOPLE_DETAIL_PORTRAIT_OFFSET_Y
+	)
+	if portrait != null:
+		portrait.modulate = UNDISCOVERED_MASK_MODULATE
+		portrait_center.add_child(portrait)
+	holder.add_child(portrait_center)
+	var notice := MapUiKitScript.make_label("未发现", 22)
+	notice.name = "EncyclopediaPersonUndiscoveredText"
+	notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	notice.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	holder.add_child(notice)
+	_active_list.add_child(holder)
+
+
 func _add_person_row(entry: Dictionary) -> void:
 	var person_id: String = str(entry.get("id", ""))
 	var kind: String = str(entry.get("kind", ""))
@@ -1018,7 +1069,17 @@ func _add_person_row(entry: Dictionary) -> void:
 	var name_text: String
 	var subtitle_text: String
 	var detail_text: String
-	if kind == "headman":
+	if not bool(entry.get("discovered", false)):
+		# 未发现人物仍使用其真实贴图，只在展示层叠加黑色遮罩；
+		# 文本不渲染姓名、爵位、家族或所属地点。
+		portrait = _make_entry_portrait(
+			entry, PEOPLE_PORTRAIT_SIZE, PEOPLE_LIST_PORTRAIT_OFFSET_Y
+		)
+		portrait.modulate = UNDISCOVERED_MASK_MODULATE
+		name_text = "%s？？？（未发现）" % ("▶ " if selected else "")
+		subtitle_text = "未发现"
+		detail_text = ""
+	elif kind == "headman":
 		var elder: VillageElderData = entry.get("elder") as VillageElderData
 		var settlement: SettlementData = entry.get("settlement") as SettlementData
 		portrait = _make_villager_portrait(
@@ -1093,6 +1154,14 @@ func _add_person_row(entry: Dictionary) -> void:
 
 
 func _build_person_detail(person_id: String) -> void:
+	if person_id.is_empty():
+		_title.text = "百科 · 人物"
+		_add_label("请选择左侧人物查看详细信息。", 14)
+		return
+	# 人物迷雾：未发现人物只显示“未发现”，不渲染任何真实身份字段。
+	if not _is_person_discovered(person_id):
+		_build_undiscovered_person_detail(person_id)
+		return
 	var elder := _elder_for_id(person_id)
 	if elder != null:
 		_build_elder_detail(elder)
@@ -1484,6 +1553,64 @@ func _person_relation_color(tier_key: String) -> Color:
 			return Color("#f3ead6")
 
 
+## 按统一人物条目构建真实头像；条目自带的数据对象是唯一来源。
+## 只在真实数据缺失时才回退到通用剪影，不按姓名或贴图路径推断。
+func _make_entry_portrait(
+	entry: Dictionary,
+	portrait_size: Vector2,
+	vertical_offset_y: float = 0.0
+) -> Control:
+	var person_id: String = str(entry.get("id", ""))
+	match str(entry.get("kind", "")):
+		"headman":
+			var elder := entry.get("elder") as VillageElderData
+			if elder != null:
+				return _make_villager_portrait(
+					elder.elder_id, portrait_size, vertical_offset_y
+				)
+		"notable":
+			var notable := entry.get("notable") as SettlementNotableData
+			if notable != null:
+				return _make_notable_portrait(
+					notable, portrait_size, vertical_offset_y
+				)
+		_:
+			var noble := entry.get("noble") as NobleData
+			if noble != null:
+				return _make_noble_portrait(
+					noble, portrait_size, vertical_offset_y
+				)
+	return _make_person_silhouette(person_id, portrait_size)
+
+
+## 详情页按人物稳定 ID 解析真实头像，与列表条目使用同一套外观来源。
+func _make_portrait_for_person_id(
+	person_id: String,
+	portrait_size: Vector2,
+	vertical_offset_y: float = 0.0
+) -> Control:
+	if person_id.is_empty():
+		return null
+	var elder := _elder_for_id(person_id)
+	if elder != null:
+		return _make_villager_portrait(
+			elder.elder_id, portrait_size, vertical_offset_y
+		)
+	var notable := _notable_for_id(person_id)
+	if notable != null:
+		return _make_notable_portrait(
+			notable, portrait_size, vertical_offset_y
+		)
+	var noble: NobleData = null
+	if _context != null and _context.noble_manager != null:
+		noble = _context.noble_manager.get_noble(person_id)
+	if noble != null:
+		return _make_noble_portrait(
+			noble, portrait_size, vertical_offset_y
+		)
+	return _make_person_silhouette(person_id, portrait_size)
+
+
 func _make_person_silhouette(person_id: String, portrait_size: Vector2) -> Control:
 	var portrait = EncounterPortraitScript.new()
 	portrait.name = "EncyclopediaPortrait_%s" % _safe_suffix(person_id)
@@ -1752,13 +1879,12 @@ func _build_settlement(settlement_id: String) -> void:
 	_add_label("预计每日税收：%s" % GoldUtils.format(
 		settlement.tax_income_per_day
 	), 14)
+	# 只有村庄拥有采邑储备；城镇/城堡不再显示无意义的“不适用”占位。
 	if settlement.settlement_type == SettlementData.SettlementType.VILLAGE:
 		_add_label("采邑储备：%d / %d 组" % [
 			settlement.fief_recruitment_stock,
 			settlement.fief_recruitment_capacity,
 		], 14)
-	else:
-		_add_label("采邑储备：不适用", 14)
 
 
 ## 王国或家族详情的统一敌对势力区块。kingdom_id 与 house_id 二选一。
@@ -1973,8 +2099,21 @@ func _make_noble_portrait(
 
 
 ## 优先读取贵族所属部队的领袖单位；缺失时按 UnitData.noble_id 回退查找。
+## 玩家本人不写入 noble_id，必须直接读取玩家部队当前实际使用的角色单位，
+## 否则百科会把玩家头像回退成通用剪影。
 func _noble_unit(noble: NobleData) -> UnitData:
 	if noble == null or _context == null or _context.unit_manager == null:
+		return null
+	if noble.is_player_lord:
+		var player_party := _context.get_player_party()
+		if player_party != null and not player_party.leader_unit_id.is_empty():
+			var player_leader := _context.unit_manager.get_unit(
+				player_party.leader_unit_id
+			)
+			if player_leader != null:
+				return player_leader
+		if not _context.player_unit_id.is_empty():
+			return _context.unit_manager.get_unit(_context.player_unit_id)
 		return null
 	var party := _party_for_noble(noble)
 	if party != null and not party.leader_unit_id.is_empty():

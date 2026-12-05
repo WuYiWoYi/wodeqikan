@@ -384,14 +384,25 @@ func _test_family_tax() -> void:
 	_check(not _tax_house_id.is_empty(), "存在有税收的家族封地")
 	if _tax_house_id.is_empty():
 		return
-	var expected_tax: float = _house_expected_tax(_tax_house_id)
+	var house := _context.house_manager.get_house(_tax_house_id)
+	# 注资保证驻军工资缺额可足额支付，从而独立验证“税后净额”确实进入家族。
+	if house != null:
+		house.treasury_gold = 100000.0
+	for noble: NobleData in \
+			family_economy.get_valid_ai_lords_of_house(_tax_house_id):
+		var party := _context.party_manager.get_party(noble.party_id)
+		if party != null:
+			party.gold = 100000.0
+	var expected_change: float = _house_expected_net_settlement(_tax_house_id)
 	var before: float = _house_funds(_tax_house_id)
 	# 第 4 天已跳过税收，直接结算第 5 天。
 	_check(family_economy.last_settled_day == 4, "家族税收结算日已对齐")
 	family_economy.settle_day(5)
 	_check(
-		_house_funds(_tax_house_id) == before + expected_tax,
-		"家族税收汇总封地后完整发放给 AI 领主或家族财政"
+		is_equal_approx(_house_funds(_tax_house_id), GoldUtils.normalize(
+			before + expected_change
+		)),
+		"家族税收先支付驻军工资后按净额进入 AI 领主或家族财政"
 	)
 	_check(
 		family_economy.last_settled_day == 5,
@@ -539,6 +550,50 @@ func _house_expected_tax(house_id: String) -> float:
 			continue
 		total += maxf(0.0, settlement.tax_income_per_day)
 	return GoldUtils.normalize(total)
+
+
+## 独立复算“税收先支付驻军工资、净额在成员与金库间平均分配”的家族净变化。
+## 测试现场已为金库/成员注资，缺额必然足额支付；舍入差额按实际发放计入。
+func _house_expected_net_settlement(house_id: String) -> float:
+	var house := _context.house_manager.get_house(house_id)
+	if house == null:
+		return 0.0
+	var member_count: int = _context.family_economy_manager \
+		.get_valid_economic_lords_of_house(house_id).size()
+	var total: float = 0.0
+	for settlement: SettlementData in \
+			_context.house_manager.get_house_settlements(house_id):
+		if settlement == null or settlement.is_destroyed():
+			continue
+		if settlement.owner_house_id != house_id:
+			continue
+		var tax: float = GoldUtils.normalize(
+			maxf(0.0, settlement.tax_income_per_day)
+		)
+		var wage: float = float(
+			_context.garrison_manager.get_garrison_wage(
+				settlement.settlement_id
+			)
+		)
+		if tax <= 0.0 and wage <= 0.0:
+			continue
+		if member_count <= 0:
+			if tax >= wage:
+				total += GoldUtils.normalize(tax - wage)
+			else:
+				total -= GoldUtils.normalize(wage - tax)
+			continue
+		if tax >= wage:
+			var share: float = GoldUtils.from_cents(roundi(
+				float(GoldUtils.to_cents(tax - wage))
+					/ float(member_count + 1)
+			))
+			total += GoldUtils.normalize(
+				share * float(member_count + 1)
+			)
+		else:
+			total -= GoldUtils.normalize(wage - tax)
+	return float(roundi(total * 100.0)) / 100.0
 
 
 func _lords_total(lords: Array[NobleData]) -> int:

@@ -161,7 +161,7 @@ func _test_background_and_alignment() -> void:
 	)
 	if badge != null and badge.has_method("get_draw_center"):
 		_check(
-			badge.get_draw_center() == Vector2(18.0, 18.0),
+			badge.get_draw_center() == Vector2(20.0, 20.0),
 			"圆形徽章绘制中心位于控件内，而非左上角"
 		)
 
@@ -323,7 +323,12 @@ func _test_stationed_banners() -> void:
 			not bar.get_banner_party_ids().has(_merchant.party_id),
 			"离开建筑后移除旗帜"
 		)
-		_check(not bar.visible, "没有停留部队时旗帜条隐藏")
+		# 村庄常驻村民队伍也会进入旗帜条，因此只验证本部队已移除。
+		_check(
+			not bar.get_banner_party_ids().has(_merchant.party_id)
+				and (bar.get_banner_party_ids().is_empty() or bar.visible),
+			"离开建筑后旗帜条不再显示该部队"
+		)
 
 	# 移动中的部队即使位于建筑坐标上也不算停留。
 	_move_party_far(_merchant)
@@ -350,12 +355,14 @@ func _test_multiple_settlements() -> void:
 	_check(village_bar != null and castle_bar != null, "不同建筑各自维护旗帜条")
 	if village_bar != null and castle_bar != null:
 		_check(
-			village_bar.get_banner_party_ids() == [_merchant.party_id],
-			"村庄旗帜条只包含自己的停留部队"
+			village_bar.get_banner_party_ids().has(_merchant.party_id)
+				and _bar_only_contains_stationed_at(village_bar, _village),
+			"村庄旗帜条只包含本村停留部队"
 		)
 		_check(
-			castle_bar.get_banner_party_ids() == [_ally.party_id],
-			"城堡旗帜条只包含自己的停留部队"
+			castle_bar.get_banner_party_ids().has(_ally.party_id)
+				and _bar_only_contains_stationed_at(castle_bar, _castle),
+			"城堡旗帜条只包含本城堡停留部队"
 		)
 
 	# 多支部队时按行排列并换行；直接验证旗帜条组件，避免污染世界数据。
@@ -457,6 +464,21 @@ func _test_speed_display() -> void:
 		str(_map.call("get_hover_panel_text")).contains("移动速度："),
 		"停止时仍显示移速"
 	)
+	# ALT 详解展示统一移速构成，且不暴露旧版内部移动系数。
+	_map.call("set_alt_detail_active", true)
+	_map.call("apply_hover_for_test", _merchant.world_position)
+	var alt_text: String = str(_map.call("get_hover_panel_text"))
+	_check(alt_text.contains("基础移速"), "NPC ALT 详解显示基础移速 30")
+	_check(alt_text.contains("部队规模"), "NPC ALT 详解显示部队规模修正")
+	_check(
+		alt_text.contains("最终部队移速"),
+		"NPC ALT 详解显示与实际移动一致的最终移速"
+	)
+	_check(
+		not alt_text.contains("大地图移动系数"),
+		"NPC ALT 详解不再暴露内部移动系数"
+	)
+	_map.call("set_alt_detail_active", false)
 	_map.call("clear_hover_for_test")
 
 
@@ -601,6 +623,17 @@ func _place_party(party: PartyData, position: Vector2) -> void:
 
 func _move_party_far(party: PartyData) -> void:
 	_place_party(party, Vector2(4200.0, 2800.0))
+
+
+## 旗帜条中的每个 ID 都必须实际停留在指定地点。
+func _bar_only_contains_stationed_at(
+	bar: SettlementStationedBar, settlement: SettlementData
+) -> bool:
+	for party_id: String in bar.get_banner_party_ids():
+		if str(_map.call("get_stationed_settlement_id", party_id)) \
+				!= settlement.settlement_id:
+			return false
+	return true
 
 
 func _find_party(party_name: String) -> PartyData:

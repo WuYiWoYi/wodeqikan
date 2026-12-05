@@ -3369,3 +3369,37 @@
 **原因：** 旧公式同时依赖人口、繁荣度与 `tax_base`，城镇/城堡缺少税收，且无 NPC 贵族的家族会把全部税收发给同家族玩家。以户数为唯一基础可统一地点类型；把无 NPC 情况改为金库兜底，既满足“家族税收分给贵族”的规则，也避免玩家无条件拿走整笔税收。
 
 **影响：** `Scripts/Config/settlement_economy_config.gd`、`Scripts/Entities/Settlement/settlement_data.gd`、`Scripts/Entities/House/house_data.gd`、`Scripts/Core/World/settlement_manager.gd`、`world_initializer.gd`、`world_context.gd`、`fief_recruitment_manager.gd`、`family_economy_manager.gd`、`Scripts/Core/Gameplay/tax_calculator.gd`、`Scripts/Core/World/gold_utils.gd`、`Scripts/Core/Save/save_data.gd`、家族/交易/百科/大地图 UI、相关测试与文档。
+
+## D183 · 城堡驻军市场与商队专属收购口径
+
+**日期：** 2026-12-05
+**状态：** 已确认
+
+**决策：**
+
+- 城堡不再是无市场地点。城堡复用 `MarketManager` / `MarketData`，与城镇共用零售 `scope`，但库存按城堡独立持久化；玩家入口为地点面板“和城堡驻军进行交易”，UI 复用 `MarketPanel`。
+- 新增 `PriceProfile.CARAVAN`，只影响商队 AI 结算：城镇/城堡收购价按目的地库存相对目标量的紧缺度，在零售价 55%–100% 间折算。玩家与村民仍使用默认收购价，城镇零售商品范围不变。
+- 商队目的地允许收购村庄货物：`is_caravan_trade_destination()` 对城镇/城堡放行所有可交易商品，对村庄仍使用真实市场范围。这样“村庄采购非食物→城镇/城堡出售”成立，同时不把盐/铁/木材等加入玩家城镇零售。
+- 净额必须保留符号：`execute_trade()` 的 `net_gold` 用整数分相减，不再经 `GoldUtils.normalize()` 钳制；卖出多于买入时真实返还金币。
+- 城镇要人商队资金只写 `PartyData.gold`，利润只累计到商队自身字段，不发放给要人、家族金库或玩家；家族商队仅保留类型/归属字段，不实现生成与收益分配。
+
+**原因：** 原市场只有城镇/村庄零售范围，非食物商品仅村庄出售，商队无法在城镇/城堡之间形成低买高卖；若直接把商品加入城镇零售会扩大玩家市场范围并改变现有行为。独立价格口径与目的地判断把“商队 AI 需求”限制在结算参数内，保持玩家/村民规则不变。
+
+**影响：** `Scripts/Core/World/market_manager.gd`、`town_caravan_manager.gd`、`party_data.gd`、`faction_manager.gd`、`ai_manager.gd`、`settlement_economy_config.gd`、`world_context.gd`、`world_simulation.gd`、`world_map.gd`、`market_panel.gd`、相关测试与文档。
+
+## D184 · 大地图统一实际移速公式取代原始速度 × 0.08
+
+**日期：** 2026-12-05
+**状态：** 已确认
+
+**决策：**
+
+- 大地图所有部队（玩家、NPC 贵族、村民队伍、商队及其他普通部队）使用同一实际移速公式：`V0 = 30 - max(0, 人数 - 30) × 0.1 + 骑兵 × 0.2 + min(背包马, 未骑乘步兵) × 0.1 - 俘虏 × 0.1`；白天 `Round1(V0)`，夜间（19:00–24:00、00:00–05:00）在全部固定修正后 `Round1(V0 × 0.75)`，最终下限 1.0。
+- 唯一计算入口为 `WorldMapManager.get_movement_speed_breakdown(party)`；`get_effective_movement_speed()` 返回其中的 `effective`，实际移动、顶栏、部队悬浮与 ALT 明细全部读取同一结果，UI 不另写公式。
+- `WORLD_MAP_SPEED_SCALE(0.08)` 不再参与移动或显示；`PartyData.movement_speed` 退役为旧存档兼容字段，不再影响实际移速。
+- 骑兵按存活单位的 `UnitClass.CAVALRY` 统计；背包马按持有者 `get_mount_count("")` 统计；同一匹马只会在“编入士兵”或“背包实例”之一，空闲马加成再用未骑乘步兵数封顶，避免重复计算。
+- 夜间状态在每 tick 读取 `TimeManager` 当前小时，移动中的部队在 19:00/05:00 立即切换速度，不重置目标、不重建路径；战斗/小场景 `UnitData.move_speed` 不受影响。
+
+**原因：** 旧实现把原始速度（玩家 450）乘以地图系数 0.08 才能得到约 36，配置值与玩家可见数值脱节，且不同类型部队各自维护原始速度，无法保证同一公式。改为直接以实际速度 30 为基准后，配置、ALT 明细与实际移动一致，新增部队类型无需再换算原始速度。
+
+**影响：** `Scripts/Systems/WorldMap/world_map_manager.gd`、`world_context.gd`、`world_map.gd`、`party_data.gd`（字段退役说明）、`Docs/Systems/World_Map_System.md`、`Party_System.md`、相关测试。

@@ -345,13 +345,20 @@ func _apply_household_dynamics(
 	var dynamic_change: int = 0
 	if settlement.settlement_type == SettlementData.SettlementType.TOWN \
 			or settlement.settlement_type == SettlementData.SettlementType.CASTLE:
-		# 城镇/城堡：户数按“繁荣度相对当前户数”的偏差每日增减。
-		# 缺粮损失仍作为独立来源叠加，不改变原有缺粮规则。
-		dynamic_change = compute_prosperity_household_change(settlement)
-		if dynamic_change != 0:
+		# 城镇/城堡：保留“繁荣度相对当前户数”的偏差增减，
+		# 并在同一日结算中追加与村庄一致的自然增长 +1。
+		# 自然增长记录独立来源，UI 明细与实际户数使用同一份结算结果。
+		var growth: int = _config.household_natural_growth
+		var prosperity_dynamic: int = compute_prosperity_household_change(settlement)
+		dynamic_change = prosperity_dynamic + growth
+		if prosperity_dynamic != 0:
 			report["prosperity_dynamic"] = int(
 				report.get("prosperity_dynamic", 0)
-			) + dynamic_change
+			) + prosperity_dynamic
+		if growth != 0:
+			report["natural_growth"] = int(
+				report.get("natural_growth", 0)
+			) + growth
 	else:
 		# 村庄保持原有规则：自然增长 + 低繁荣额外流失。
 		var growth: int = 0

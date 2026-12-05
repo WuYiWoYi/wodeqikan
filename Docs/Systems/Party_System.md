@@ -24,14 +24,14 @@
 | `faction_id` | String | 所属阵营 |
 | `family_id` | String | 所属家族；可为空，只影响表现，不代表阵营关系 |
 | `control_type` | enum | PLAYER / AI；决定由玩家输入还是 AIManager 下达指令 |
-| `party_kind` | enum | GENERIC / PLAYER / FAMILY / MERCHANT / BANDIT / GUARD / VILLAGER / DESERTER；只用于配置、表现与对话文本 |
+| `party_kind` | enum | GENERIC / PLAYER / FAMILY / MERCHANT / BANDIT / GUARD / VILLAGER / DESERTER / CARAVAN；只用于配置、表现与对话文本 |
 | `banner_texture_path` | String | 部队旗帜贴图；为空时回退家族旗帜 |
 | `leader_unit_id` | String | 部队领袖的 `UnitData.unit_id`；玩家部队、家族部队与普通 NPC 均可拥有 |
 | `leader_noble_id` | String | 指挥该部队的贵族 `NobleData.lord_id`；用于政治关系、增援提示与百科 |
 | `leader_lord_id` | String | 旧领主字段，保留用于兼容旧存档；读档时回退到 `leader_noble_id` |
 | `world_position` | Vector2 | 大地图坐标（像素） |
 | `target_position` | Vector2 | 移动目标 |
-| `movement_speed` | float | 原始速度；大地图有效移速 = 原始 × 0.08 |
+| `movement_speed` | float | 旧存档兼容字段；大地图实际移速不再读取该值 |
 | `sight_range` | float | 视野半径 |
 | `member_unit_ids` | Array[String] | 成员单位 ID |
 | `prisoner_unit_ids` | Array[String] | 本部队关押的俘虏 Unit ID；与成员列表互斥，阶段 13 新增 |
@@ -47,6 +47,14 @@
 | `focus_party_id` | String | 玩家主动追逐/接近的目标部队；运行时，不进入存档 |
 | `village_id` | String | 村民队伍所属村庄的稳定 `settlement_id`；持久化，`VILLAGER` 专用 |
 | `caravan_phase` / `caravan_*` | enum / mixed | 村民队伍阶段、目的地、出发日、载货与停留计时；持久化，详见 `World_Map_System.md` §3.2 |
+| `caravan_type` | enum | `TOWN_NOTABLE`（本次实现）/ `FAMILY`（仅预留）；持久化 |
+| `caravan_owner_notable_id` | String | 城镇要人商队的所属要人稳定 ID；按此幂等补建，持久化 |
+| `caravan_home_settlement_id` | String | 商队所属城镇 ID；政治归属按该城镇当前 `owner_house_id` 动态解析，持久化 |
+| `caravan_target_item_id` / `caravan_trade_leg` | String / enum | 当前贸易商品与买卖阶段（BUY / SELL）；持久化 |
+| `caravan_trip_cost` / `caravan_trade_amount` | float / int | 本轮进货成本与待售数量；部分卖出时按件数分摊成本；持久化 |
+| `caravan_total_purchase_cost` / `caravan_total_sales_revenue` / `caravan_trade_profit` | float | 累计采购成本、累计销售收入与累计已实现利润；只记录，不发放给要人；持久化 |
+| `caravan_initial_gold` | float | 创建时初始贸易资金，用于识别/审计；持久化 |
+| `caravan_owner_family_id` | String | 家族商队预留归属字段；本次城镇要人商队恒为空 |
 | `chase_started_at` | float | 当前追击开始的世界秒；运行时，不进入存档 |
 | `chase_abandoned_target_id` / `chase_abandoned_until` | String / float | 刚放弃的目标与短期冷却截止；运行时，不进入存档 |
 
@@ -58,7 +66,7 @@ ID、成员、位置、速度、阵营、家族、旗帜、状态、路线、控
 
 - `control_type = PLAYER`：玩家输入；AIManager 跳过该部队。
 - `ai_type`：商队路线、巡逻、强盗追击、治安拦截等行为差异的唯一 AI 入口。
-- `party_kind`：只供初始配置、表现与遭遇文本选择，不参与移动/战斗/结算分支。
+- `party_kind`：只供初始配置、表现与遭遇文本选择，不参与移动/战斗/结算分支。`VILLAGER` 与 `CARAVAN` 由各自专用管理器驱动，`AIManager` 跳过这两类，避免与通用 AI 路线互相覆盖。
 - `family_id` 与 `faction_id` 相互独立，可同时存在。
 
 禁止为某一类部队新增独立的数据结构、成员管理器、移动入口或地图标记节点。
@@ -141,19 +149,24 @@ party.member_unit_ids.has(unit.unit_id)
 
 ## 5. 移动速度
 
-大地图移速基准为 30（有效移速）；`PartyData.movement_speed` 保存原始速度，有效移速 = 原始速度 × 0.08（D170）。
+大地图实际移速由 `WorldMapManager.get_effective_movement_speed()` 统一计算，所有部队类型共用：
 
-| 部队 | 阵营 | 初始位置 | 原始速度 / 有效移速 | AI |
-|---|---|---|---:|---|
-| 玩家部队 | 玩家 | 所选身份出生点附近 | 450 / 36 | 玩家控制 |
-| 河畔商队 | 商队 | (900, 1500) | 200 / 16.0 | `TRADE_ROUTE` |
-| 山道强盗 | 强盗 | (1650, 900) | 250 / 20.0 | `BANDIT` |
+```text
+V0 = 30 - S + C + H - P
+S  = max(0, 存活成员数 - 30) × 0.1
+C  = 骑兵数 × 0.2
+H  = min(背包马匹数, 未骑马步兵数) × 0.1
+P  = 俘虏数 × 0.1
+白天 V = Round1(V0)；夜间（19:00–24:00、00:00–05:00）V = Round1(V0 × 0.75)
+```
 
-NPC 原始速度按最初配置统一 ×5/2 换算，保持原相对差异；玩家按需求单列为原始 450（有效 36），不参与 ×5/2 换算。
-速度关系：玩家 > 家族骑士 > 强盗 > 商队。新世界不再预置治安队巡逻部队；`GUARD` AI 类型与速度常量保留供其他治安部队使用。
-旧存档通过 `PartyData.movement_speed` 保留原速度；新常量只用于新游戏初始化。
+- 最终移速下限为 `WorldMapManager.MIN_MAP_SPEED`（1.0），不会出现 0 或负速度。
+- 玩家、NPC 贵族、村民队伍、商队及其他普通部队全部经过同一入口；`PartyData.movement_speed` 仅为旧存档兼容字段，不再参与移动。
+- 骑兵读取 `UnitConfig.unit_class == CAVALRY` 的真实兵种构成；背包马匹只统计未装备的独立马匹实例，两类马互不重复。
+- 顶栏、部队悬浮与 ALT 明细都读取同一份 `get_movement_speed_breakdown()`，UI 不另写公式。
+- 夜间切换在每个 world tick 重新计算，移动中的部队无需重设目标即可生效。
 
-战斗场景的 `UnitController.BATTLE_MOVE_SPEED_MULTIPLIER = 0.6` 只作用于士兵战斗移动，不修改 `PartyData.movement_speed`，因此大地图部队移动速度与本次战斗降速相互独立。
+战斗场景的 `UnitController.BATTLE_MOVE_SPEED_MULTIPLIER = 0.6` 只作用于士兵战斗移动，不修改大地图移速，因此大地图部队移动速度与本次战斗降速相互独立。
 
 玩家点击有效部队（移动中或静止）会进入 `FOLLOW_PARTY`，每 0.5 世界秒读取目标最新位置；
 目标进入战斗或消失时自动取消跟随。主动点击的追击不因目标离开视野而中断（D088）。
@@ -332,7 +345,7 @@ NPC 原始速度按最初配置统一 ×5/2 换算，保持原相对差异；玩
 | 创建部队 | 已实现 |
 | 初始玩家/NPC 部队 | 已实现 |
 | 大地图直线移动 | 已实现 |
-| 移动速度 | 原始值：玩家 450 / 商队 200 / 治安队 300 / 强盗 250；有效移速 = 原始 × 0.08（固定值，公式待扩展） |
+| 移动速度 | 已实现：所有部队统一公式 `30 - S + C + H - P`，夜间 ×0.75；ALT 明细与实际移动一致 |
 | 转队与重复成员防护 | 已实现（D024） |
 | 重复部队 ID 防护 | 已实现（D024） |
 | 读档成员关系校验 | 已实现（D025） |

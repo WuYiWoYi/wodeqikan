@@ -374,6 +374,8 @@ func _build_ui() -> void:
 	_build_world_log_panel()
 	_build_dialogue_panel()
 	_build_market_panel()
+	# 重要事件提示最后加入，保证小场景也与大地图一样始终显示在最上层。
+	ImportantEventBanner.mount(_ui_root, _context)
 
 
 ## 村庄与大地图共用同一个 MarketPanel；打开时沿用 UI 面板暂停原因。
@@ -871,6 +873,8 @@ func _build_elder_dialogue(base: DialogueData) -> DialogueData:
 	data.dialogue_id = base.dialogue_id
 	# 姓名优先使用村庄头人的真实人物数据，配置名仅作为缺失兜底。
 	data.speaker_name = _elder_name(base.speaker_name)
+	var elder := _elder_data()
+	data.speaker_person_id = elder.elder_id if elder != null else ""
 	data.start_node_id = base.start_node_id
 	data.nodes = base.nodes.duplicate(true)
 	var start_node: Dictionary = data.get_node_data(data.start_node_id)

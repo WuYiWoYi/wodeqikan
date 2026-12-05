@@ -855,6 +855,8 @@ func _build_ui() -> void:
 	_build_tab_exit_ui()
 	_build_world_log_panel()
 	_build_dialogue_panel()
+	# 重要事件提示最后加入，保证城镇/城堡场景同样能显示屏幕上方 TIPS。
+	ImportantEventBanner.mount(_ui_root, _context)
 
 
 func _build_header() -> void:
@@ -1034,7 +1036,8 @@ func show_dialogue(
 	text: String,
 	options: Array,
 	identity_text: String = "",
-	portrait_unit: UnitData = null
+	portrait_unit: UnitData = null,
+	speaker_person_id: String = ""
 ) -> bool:
 	if _dialogue_open or _dialogue_panel == null:
 		return false
@@ -1063,6 +1066,9 @@ func show_dialogue(
 	if not _dialogue_pause_active:
 		TimeManager.push_pause(GameManager.PAUSE_REASON_WORLD_DIALOGUE)
 		_dialogue_pause_active = true
+	# 对话面板已成功显示后才解锁人物；距离不足/面板占用等提前返回不会触发。
+	if _context != null and _context.character_discovery_manager != null:
+		_context.character_discovery_manager.discover_character(speaker_person_id)
 	return true
 
 

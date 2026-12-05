@@ -227,6 +227,9 @@ func _tick_party_tactical() -> void:
 		# 村民队伍由 VillageCaravanManager 独立驱动，不参与普通 AI/补给采购。
 		if party.party_kind == PartyData.PartyKind.VILLAGER:
 			continue
+		# 商队由 TownCaravanManager 独立驱动；领主/强盗仍可将其视为敌对目标。
+		if party.party_kind == PartyData.PartyKind.CARAVAN:
+			continue
 		if not party.is_available_for_world():
 			continue
 		# 领主正在执行封地征召时，普通巡逻/路线 AI 不得覆盖移动目标；

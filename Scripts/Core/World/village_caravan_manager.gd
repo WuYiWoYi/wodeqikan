@@ -74,7 +74,9 @@ func set_appearance_config(config: AppearanceConfig) -> void:
 
 ## 新世界与读档后都调用：为每个缺少村民队伍的村庄补建一支。
 ## 已存在的队伍（含旧存档）保持原位置与阶段，不重复创建。
-func ensure_caravans() -> void:
+## initial_new_game 仅新世界初始化时为 true：村民队伍直接生成在所属村庄内部；
+## 读档补建/重建仍使用野外位置，不覆盖旧存档已有队伍。
+func ensure_caravans(initial_new_game: bool = false) -> void:
 	if _party_manager == null or _settlement_manager == null or _config == null:
 		return
 	_known_caravans.clear()
@@ -109,7 +111,7 @@ func ensure_caravans() -> void:
 			if settlement.villager_caravan_rebuild_at <= 0.0:
 				_schedule_caravan_rebuild(settlement)
 			continue
-		_create_caravan(settlement)
+		_create_caravan(settlement, initial_new_game)
 	# 旧存档中的村民单位（含已转存到其他部队的成员）缺少罩袍记录时补齐一次。
 	_ensure_all_villager_appearance()
 
@@ -500,8 +502,9 @@ func _execute_trade(
 				SupplyManager.BREAD_ID, removed
 			)
 			result["food_delivered"] = removed
-	# 城镇有市场，剩余商品按现有规则出售；城堡没有市场，带货返回村庄。
-	if destination.settlement_type == SettlementData.SettlementType.TOWN:
+	# 城镇与城堡都有实际市场；村民剩余货物按现有规则出售并计入目标地库存。
+	if _market_manager != null \
+			and _market_manager.is_market_settlement(destination):
 		result["sold_items"] = _sell_cargo_at(party, destination)
 	var food_delivered: int = int(result.get("food_delivered", 0))
 	var sold_items: Dictionary = result.get("sold_items", {})
@@ -625,12 +628,17 @@ func _ensure_all_villager_appearance() -> void:
 			UnitAppearance.ensure_villager_random(unit, _appearance_config)
 
 
-func _create_caravan(village: SettlementData) -> void:
+func _create_caravan(
+	village: SettlementData, spawn_inside_village: bool = false
+) -> void:
 	var destination := _destination_for(village)
-	# 新世界初始状态是“野外的普通队伍”：位置在村庄外围的野外，
-	# 不在建筑内部，也不显示驻留旗帜；AT_VILLAGE 只作为当日行程阶段，
-	# 让队伍在清晨按既有日程装货出发。旧存档中已有队伍不会重跑这里。
-	var spawn_position: Vector2 = _initial_field_position(village)
+	# 新世界初始化时，村民队伍直接生成在所属村庄内部（与村庄坐标一致），
+	# 初始即判定为驻留；之后的出发、交易与返程完全沿用既有日程。
+	# 读档补建/重建仍生成在村庄外围野外，避免改变旧存档已有行为。
+	var spawn_position: Vector2 = (
+		village.world_position if spawn_inside_village
+		else _initial_field_position(village)
+	)
 	var party := _party_manager.create_party(
 		VILLAGER_FACTION_ID,
 		spawn_position,
